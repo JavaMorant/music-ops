@@ -465,3 +465,35 @@ def test_commit_refuses_a_path_that_is_not_scratch(live, run_dir):
 
     with pytest.raises(RbError, match="commit refused"):
         rb_db._commit(Fake())
+
+
+def test_failure_at_the_swap_is_a_distinct_error(live, run_dir):
+    journal = Journal(run_dir / "journal.json")
+
+    def record(section):
+        if section["outcome"] == "swapped":
+            raise OSError("runs drive unplugged")
+        journal(section)
+
+    run = DbRun(live, run_dir, record=record, probes=fake_probes())
+    run.prepare()
+    run.apply([CreatePlaylist("X")])
+    with pytest.raises(rb_db.RbSwapError, match="Do not press Undo"):
+        run.swap()
+    assert not isinstance(rb_db.RbSwapError("x"), RbNotSwapped)
+    assert rb_db.sha256_file(live) == journal.load()["after_hash"]  # settled later by hashes
+    run.close()
+
+
+def test_real_probes_on_a_temp_file(tmp_path):
+    from librarian import rb_probes
+
+    db = make_file(tmp_path / "master.db")
+    make_file(tmp_path / "master.db-wal")
+    make_file(tmp_path / "._master.db-shm")
+    assert rb_probes.side_files(db) == ["master.db-wal"]
+    assert rb_probes.free_bytes(tmp_path / "missing" / "deeper") > 0
+    assert isinstance(rb_probes.rekordbox_processes(), list)
+    with open(db, "rb"):
+        held = rb_probes.holders([db])
+    assert any(f"({os.getpid()})" in h for h in held)
