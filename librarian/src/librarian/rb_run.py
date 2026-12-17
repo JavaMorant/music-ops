@@ -151,7 +151,11 @@ def settle_unfinished(runs_dir: Path, *, live: Path | None = None) -> list[str]:
         open_ = [s for s in _sections(journal) if s.get("outcome") is None]
         if not open_:
             continue
-        live_db = locate(live)
+        try:
+            live_db = locate(live)
+        except Exception as exc:  # never a refusal for good: report it and carry on
+            messages.append(f"Run {journal.run_id} is unfinished and could not be settled: {exc}")
+            continue
         for s in open_:
             if s.get("live_db") and fold(s["live_db"]) != fold(live_db):
                 messages.append(f"Run {journal.run_id} belongs to another Rekordbox library "

@@ -414,3 +414,13 @@ def test_case_only_rename_relinks_and_undoes(lib, live, runs):
     assert _rows(live)["3"][0] == str(lib / "C.mp3")
     _undo(journal, runs, live)
     assert _rows(live)["3"][0] == str(lib / "c.mp3")
+
+
+def test_settling_without_a_library_reports_and_does_not_block(lib, live, runs, monkeypatch):
+    journal = _apply(_plan(lib, edits=False), runs, live)
+    journal.rekordbox_db["outcome"] = None
+    write_journal(journal)
+    monkeypatch.setattr(rb_db, "locate_db", lambda home: None)
+    msgs = rb_run.settle_unfinished(runs)
+    assert msgs and "could not be settled" in msgs[0]
+    assert load_journal(journal.run_dir).rekordbox_db["outcome"] is None
