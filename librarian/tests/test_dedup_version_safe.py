@@ -475,3 +475,23 @@ def test_t9_review_candidates_are_visible_in_the_result(tmp_path):
     assert "length" in res.review[0].reason
     # both files stay in the library (and in the reorg/classify keepers)
     assert len(res.keepers) == 2
+
+
+def test_t9_organise_command_prints_and_writes_the_review_list(tmp_path):
+    import json
+
+    from typer.testing import CliRunner
+
+    from librarian.cli import app
+
+    lib = tmp_path / "lib"
+    wav(lib / "House" / "A - Song.mp3", 200.0)
+    wav(lib / "Other" / "A - Song.mp3", 210.0)
+    out = tmp_path / "out"
+    r = CliRunner().invoke(app, ["organise", str(lib), "--out", str(out)])
+    assert r.exit_code == 0, r.output
+    assert "review 1" in r.output
+    assert "possible duplicate: length differs by 10.0s" in r.output
+    (entry,) = json.loads((out / "dedup-review.json").read_text())
+    assert entry["reason"].startswith("possible duplicate")
+    assert json.loads((out / "dedup-plan.json").read_text())["actions"] == []
