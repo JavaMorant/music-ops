@@ -244,14 +244,18 @@ _ARTIST_FEAT_RE = re.compile(r"[\s(\[]*\b(?:feat|ft|featuring)\b\.?(.*)$", re.I 
 class Signature:
     """Everything that qualifies a title. ``words`` is a sorted multiset of hard
     words, ``numbers`` keeps its order (Transition 128-100 is not 100-128),
-    ``soft`` holds credits / original-mix / year markers (difference = review)."""
+    ``soft`` holds credits / original-mix / year markers (difference = review).
+    ``pairs`` ties each number to its word (the one before it in its segment,
+    else the one after), as a sorted multiset: "Intro 16 Outro 8" is not
+    "Outro 16 Intro 8". It only ever splits."""
     words: tuple[str, ...] = ()
     numbers: tuple[str, ...] = ()
     soft: tuple[str, ...] = ()
+    pairs: tuple[tuple[str, str], ...] = ()
 
     @property
     def hard(self) -> tuple:
-        return (self.words, self.numbers)
+        return (self.words, self.numbers, self.pairs)
 
     def text(self) -> str:
         return " ".join(self.words + self.numbers)
@@ -278,27 +282,31 @@ def _split_tail(title: str) -> tuple[str, str | None]:
     return title, None
 
 
-def _segment(seg: str, core_part: str) -> tuple[list[str], list[str], list[str]]:
-    """(hard words, numbers, soft markers) of one qualifier segment."""
+def _segment(seg: str, core_part: str) -> tuple[list, list, list, list]:
+    """(hard words, numbers, soft markers, word-number pairs) of one segment."""
     s = _NOISE_RE.sub(" ", _fold(seg))
     m = _CREDIT_RE.match(s)
     if m:
-        return [], [], [f"credit:{w}" for _, w in _tokens(m.group(1))]
+        return [], [], [f"credit:{w}" for _, w in _tokens(m.group(1))], []
     soft = [p.replace(" ", "") for p in _SOFT_RE.findall(s)]
     s = _SOFT_RE.sub(" ", s)
     y = _YEAR_RE.match(s)
     if y:
-        return [], [], soft + [f"year:{y.group(1)}"]
+        return [], [], soft + [f"year:{y.group(1)}"], []
     if core_part:
         s = _PART_RE.sub(lambda p: " " if f"{_PART_CANON[p.group(1)]}{p.group(2)}" == core_part
                          else p.group(0), s)
-    words, nums = [], []
-    for kind, w in _tokens(s):
+    words, nums, pairs = [], [], []
+    toks = [(k, _WORD_SYNONYMS.get(w, w) if k == "a" else w) for k, w in _tokens(s)]
+    for i, (kind, w) in enumerate(toks):
         if kind == "a":
-            words.append(_WORD_SYNONYMS.get(w, w))
-        else:
-            nums.append(w)
-    return words, nums, soft
+            words.append(w)
+            continue
+        nums.append(w)
+        before = [x for k, x in toks[:i] if k == "a"]
+        after = [x for k, x in toks[i + 1:] if k == "a"]
+        pairs.append((before[-1] if before else after[0] if after else "", w))
+    return words, nums, soft, pairs
 
 
 def _brackets(text: str) -> list[str]:
@@ -317,11 +325,13 @@ def signature(title: str, stem: str = "", *, core_part: str | None = None) -> Si
     words: list[str] = []
     nums: list[str] = []
     soft: list[str] = []
+    pairs: list[tuple[str, str]] = []
 
     def add(parts):
         words.extend(parts[0])
         nums.extend(parts[1])
         soft.extend(parts[2])
+        pairs.extend(parts[3])
 
     for seg in _brackets(body):
         add(_segment(seg, part))
@@ -342,15 +352,15 @@ def signature(title: str, stem: str = "", *, core_part: str | None = None) -> Si
     if ftail is not None:
         fsegs.append(ftail)
     for seg in fsegs:
-        w, n, s = _segment(seg, part)
+        w, n, s, pr = _segment(seg, part)
         if (collections.Counter(w) <= collections.Counter(words)
                 and collections.Counter(n) <= collections.Counter(nums)
-                and set(s) <= set(soft)):
+                and set(s) <= set(soft)
+                and collections.Counter(pr) <= collections.Counter(pairs)):
             continue
-        words.extend(w)
-        nums.extend(n)
-        soft.extend(s)
-    return Signature(tuple(sorted(words)), tuple(nums), tuple(sorted(set(soft))))
+        add((w, n, s, pr))
+    return Signature(tuple(sorted(words)), tuple(nums), tuple(sorted(set(soft))),
+                     tuple(sorted(pairs)))
 
 
 def describe(title: str, stem: str = "") -> TitleFacts:

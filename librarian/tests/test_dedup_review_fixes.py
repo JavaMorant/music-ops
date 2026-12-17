@@ -160,3 +160,25 @@ def test_source_words_inside_a_title_are_part_of_it(a, b):
                                    "Song Lyrics", "Song HD", "Song - Official Video"])
 def test_trailing_unbracketed_source_words_are_still_noise(noisy):
     assert len(drops(plan_groups([fi(noisy, name="x"), fi("Song", name="y")]))) == 1
+
+
+# ---- should-fix: a number belongs to its word (a split-only extension of R3)
+
+@pytest.mark.parametrize("a,b", [
+    ("Song (Intro 16 Outro 8)", "Song (Outro 16 Intro 8)"),
+    ("Song (Remix 2) (Edit 1)", "Song (Edit 2) (Remix 1)"),
+])
+def test_numbers_moved_between_words_are_different(a, b):
+    assert V.signature(a) != V.signature(b)
+    groups = plan_groups([fi(a, name="x"), fi(b, name="y")])
+    assert drops(groups) == [] and reviews(groups) == []
+
+
+@pytest.mark.parametrize("a,b", [
+    ("Song (Intro 16 Outro 8)", "Song (Intro 16) (Outro 8)"),
+    ("Song (2011 Remaster)", "Song (Remaster 2011)"),
+])
+def test_the_same_word_number_pairs_in_another_order_still_match(a, b):
+    """Pairing only adds a split; numbers still compare in order (R3), so
+    '(Edit 1) (Remix 2)' against '(Remix 2) (Edit 1)' stays different."""
+    assert V.signature(a) == V.signature(b)

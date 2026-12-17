@@ -138,8 +138,8 @@ def _facts(fi: FileInfo) -> _Facts:
     artist, credits = V.split_artist(fi.own_artist if fi.own_artist is not None
                                      else fi.artist)
     soft = tuple(sorted(set(sig.soft) | (set(credits) if artist else set())))
-    sig = V.Signature(sig.words, sig.numbers, soft)
-    scope = ("vt", artist, d.core, sig.words, sig.numbers)
+    sig = V.Signature(sig.words, sig.numbers, soft, sig.pairs)
+    scope = ("vt", artist, d.core) + sig.hard
     klass = scope + (soft, fi.video, fi.mbid or "",
                      d.stem if artist is None else None,      # R6: no artist → same file name
                      fi.size if d.generic else None)          # R6: generic → same byte size
