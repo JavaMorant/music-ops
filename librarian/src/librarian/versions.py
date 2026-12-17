@@ -274,7 +274,11 @@ def _part_sig(text: str) -> str:
     return f"{_PART_CANON[m.group(1)]}{m.group(2)}" if m else ""
 
 
+_DASH_SEP_RE = re.compile(r"\s+[\u2013\u2014]\s+")     # " – " / " — " read as " - "
+
+
 def _split_tail(title: str) -> tuple[str, str | None]:
+    title = _DASH_SEP_RE.sub(" - ", title)
     if " - " in title:
         head, tail = title.rsplit(" - ", 1)
         if head.strip() and _TAIL_RE.search(_fold(tail)):
@@ -344,13 +348,24 @@ def signature(title: str, stem: str = "", *, core_part: str | None = None) -> Si
         rest = rest[:fm.start()]
     for vm in _VERSION_LONG_RE.finditer(_fold(rest)):
         add(_segment(vm.group(1), part))
-    # Filename brackets, and a version-hinted " - X" tail of the filename's title
-    # part ("Artist - Song - Radio Edit"), add only what the title did not
-    # already say.
+    # Filename brackets, and a version-hinted " - X" tail of the filename, add
+    # only what the title did not already say. The tail is read from the
+    # stem's title part ("Artist - Song - Radio Edit"), or from the whole stem
+    # when what comes before it IS the title ("Song - Instrumental" beside tag
+    # title "Song"; only when the title has no tail of its own, since a title
+    # such as "Artist - Song (Remix)" already splits there). An unhinted tail
+    # ("- A COLORS SHOW", "- From Despicable Me 2") is not mined: on the real
+    # library those are the same recording under another naming habit.
     fsegs = _brackets(clean_stem(stem))
-    _fbody, ftail = _split_tail(_BRACKET_RE.sub(" ", title_from_stem(stem)).strip())
-    if ftail is not None:
-        fsegs.append(ftail)
+    tkey = norm_text(_BRACKET_RE.sub(" ", body))
+    for whole, fpart in ((False, title_from_stem(stem)), (True, clean_stem(stem))):
+        fpart = _DASH_SEP_RE.sub(" - ", _BRACKET_RE.sub(" ", fpart)).strip()
+        _fbody, ftail = _split_tail(fpart)
+        if whole and ftail is not None and (tail is not None or not tkey
+                                            or norm_text(_fbody) != tkey):
+            ftail = None
+        if ftail is not None and ftail not in fsegs:
+            fsegs.append(ftail)
     for seg in fsegs:
         w, n, s, pr = _segment(seg, part)
         if (collections.Counter(w) <= collections.Counter(words)

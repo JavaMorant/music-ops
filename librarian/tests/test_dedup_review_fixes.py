@@ -182,3 +182,58 @@ def test_the_same_word_number_pairs_in_another_order_still_match(a, b):
     """Pairing only adds a split; numbers still compare in order (R3), so
     '(Edit 1) (Remix 2)' against '(Remix 2) (Edit 1)' stays different."""
     assert V.signature(a) == V.signature(b)
+
+
+# ---- should-fix: filename version labels beside a tag title (cheap cases)
+
+def _tagged(stem, title="Song"):
+    return FileInfo(Path(f"/l/{stem}.mp3"), "A", title, tag_title=title,
+                    length_s=200.0, size=10)
+
+
+@pytest.mark.parametrize("a,b", [
+    ("A - Song – Acapella", "A - Song"),          # en dash tail
+    ("A - Song — Instrumental", "A - Song"),      # em dash tail
+    ("Song - Instrumental", "Song"),              # no artist part
+    ("Song - Instrumental", "A - Song"),
+])
+def test_a_filename_tail_after_the_tag_title_is_a_qualifier(a, b):
+    groups = plan_groups([_tagged(a), _tagged(b)])
+    assert drops(groups) == [] and reviews(groups) == []
+
+
+def test_the_same_filename_tail_on_both_copies_still_merges():
+    assert len(drops(plan_groups([_tagged("Song - Instrumental"),
+                                  _tagged("Song - Instrumental (1)")]))) == 1
+
+
+@pytest.mark.parametrize("a,b", [
+    # Real library (E1): the same recording under another naming habit.
+    ('Pharrell Williams - Happy - From "Despicable Me 2"', "Pharrell Williams - Happy"),
+    ("J Hus - Massacre - A COLORS SHOW", "J Hus - Massacre"),
+])
+def test_an_unhinted_filename_tail_is_not_mined(a, b):
+    assert len(drops(plan_groups([_tagged(a, "T"), _tagged(b, "T")]))) == 1
+
+
+def test_a_title_that_holds_the_artist_does_not_mine_a_truncated_stem():
+    """Real library (E1): no artist field, title 'Artist - Title (Remix)', and
+    a copy whose filename was cut short. Still a review pair, as before."""
+    t = "Jamie Jones - Hungry For The Power (Jamie Jones Ridge Street Remix)"
+    x = FileInfo(Path(f"/l/{t}.mp3"), "", t, tag_title=t, length_s=406.0, size=6509621)
+    y = FileInfo(Path("/l/Jamie Jones - Hungry For The Power (Jamie Jo.mp3"), "",
+                 t + " (128 kbps)", tag_title=t + " (128 kbps)", length_s=406.0, size=6518231)
+    groups = plan_groups([x, y])
+    assert drops(groups) == [] and len(reviews(groups)) == 1
+
+
+@pytest.mark.xfail(strict=True, reason="R3: unbracketed filename words beside a tag title "
+                   "are not mined; mining an unhinted ' - X' tail split 15 true copies "
+                   "on the real library (lead's decision)")
+def test_gap_an_unhinted_filename_tail_beside_the_tag_title():
+    groups = plan_groups([_tagged("A - Song - Amapiano"), _tagged("A - Song")])
+    assert drops(groups) == []
+
+
+def test_an_en_dash_tag_tail_reads_like_a_hyphen_tail():
+    assert V.signature("Song – Radio Edit") == V.signature("Song - Radio Edit")
