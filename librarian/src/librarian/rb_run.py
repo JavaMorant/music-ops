@@ -1,0 +1,287 @@
+"""rb_run: the engine's side of a run that updates Rekordbox's database.
+
+``engine.apply_plan`` and ``engine.undo_run`` call in here when a plan or a journal
+carries database work (rulings W5, W9, W10, W13). The database itself is only ever
+touched through ``rb_db``; the file moves stay the engine's. This module decides the
+order, keeps the journal's ``rekordbox_db`` section, and settles runs that a dead
+process left without an outcome.
+
+A run, in W9's order:  guard (here, before the journal exists) -> backup and hash ->
+scratch from the backup -> the edits on the scratch copy, read back and journaled
+(``DbApply.begin``) -> the engine's file moves -> verify -> guard -> swap
+(``DbApply.finish``).
+"""
+
+from __future__ import annotations
+
+import time
+from pathlib import Path
+
+from . import rb_db, rb_undo
+from .journal import APPLIED, DONE, REVERTED, UNDONE, Journal, list_runs, write_journal
+from .paths import db_runs_dir
+from .rb_db import OUT_NOT_SWAPPED, OUT_SWAPPED, OUT_UNDO_PARTIAL, DbRun, Relink, fold
+from .rb_probes import Probes, real_probes
+
+EXPLICIT_TYPES = ("genre", "playlist_add", "playlist_create", "track_add")
+
+
+def _engine_error(msg: str):
+    from .engine import EngineError
+
+    return EngineError(msg)
+
+
+def locate(live: Path | None) -> Path:
+    """The live master.db: the caller's (tests pass their own) or Rekordbox's own (W3)."""
+    found = Path(live) if live is not None else rb_db.locate_db(Path.home())
+    if found is None:
+        raise _engine_error("No Rekordbox library was found on this Mac, so nothing was changed.")
+    return found
+
+
+def plan_edits(plan) -> list:
+    """The edits a plan makes: a relink for every file it moves (W14.1, W15: every row
+    that points at the file follows it, quarantine moves included), then the plan's
+    explicit edits in order. Refuses what the rulings do not allow."""
+    from .engine import _within
+
+    if plan.rb_edits and not plan.rekordbox_db:
+        raise _engine_error("The plan lists Rekordbox edits but does not ask to update Rekordbox.")
+    # (A chain of moves, one onto a place another empties, is refused by the engine's
+    # preflight already: a destination must be free when the plan is applied.)
+    srcs = {fold(a.src) for a in plan.actions}
+    dests = {fold(a.dest) for a in plan.actions}
+    explicit = []
+    for i, d in enumerate(plan.rb_edits or [], 1):
+        kind = d.get("type") if isinstance(d, dict) else None
+        if kind not in EXPLICIT_TYPES:
+            raise _engine_error(f"Rekordbox edit {i} has type {kind!r}; a plan may list only "
+                                f"{', '.join(EXPLICIT_TYPES)} (relinks follow the file moves).")
+        try:
+            edit = rb_db.edit_from_dict(d)
+        except (TypeError, KeyError, ValueError) as exc:
+            raise _engine_error(f"Rekordbox edit {i} is malformed: {exc}") from None
+        if kind == "track_add":
+            p = Path(edit.path)
+            if fold(p) in srcs or fold(p) in dests:
+                raise _engine_error(f"{p} is moved by this run, so its track is added by a second run "
+                                    "after this one (W14.5).")
+            if not p.is_file() and not Path(rb_db.nfc(p)).is_file():
+                raise _engine_error(f"The file to add must already be in its final place: {p}")
+            if not _within(plan.library_root, p):
+                raise _engine_error(f"The file to add is outside the library {plan.library_root}: {p}")
+        explicit.append(edit)
+    return [Relink(str(a.src), str(a.dest)) for a in plan.actions] + explicit
+
+
+def check_runs_folder(plan, runs_dir: Path) -> Path:
+    """A database run lives in the library's own runs folder, on the library's drive (W5)."""
+    want = db_runs_dir(plan.library_root)
+    if fold(Path(runs_dir).absolute()) != fold(want):
+        raise _engine_error(f"A run that updates Rekordbox keeps its journal in the library's runs "
+                            f"folder ({want}), not in {runs_dir}.")
+    if not want.parent.is_dir():
+        raise _engine_error(f"The drive that holds the library ({want.parent}) is not connected. "
+                            "Connect it and try again; nothing was changed.")
+    want.mkdir(exist_ok=True)  # never parents: an unmounted drive must not become a folder here
+    return want
+
+
+class DbApply:
+    """The database half of one ``apply_plan`` run."""
+
+    def __init__(self, plan, runs_dir: Path, *, live: Path | None = None,
+                 probes: Probes | None = None) -> None:
+        self.edits = plan_edits(plan)
+        self.runs_dir = check_runs_folder(plan, runs_dir)
+        self.live = locate(live)
+        self.probes = probes or real_probes()
+        self.run: DbRun | None = None
+        found = rb_db.live_refusals(self.live, self.probes, backup_dir=self.runs_dir)
+        if found:  # W4 a, b, c, f before the journal exists: nothing has changed
+            raise _engine_error(str(found[0]))
+
+    def begin(self, journal: Journal) -> None:
+        """Backup and proof, scratch copy from the backup, the edits on it (journaled)."""
+        def record(section: dict) -> None:
+            journal.rekordbox_db = section
+            write_journal(journal)
+
+        self.run = DbRun(self.live, journal.run_dir, record=record, probes=self.probes)
+        self.run.section["started_ns"] = time.time_ns()
+        record(self.run.section)
+        self.run.prepare()
+        self.run.apply(self.edits)
+
+    def finish(self, journal: Journal) -> list[str]:
+        """Verify the scratch copy against the files as moved, then the final guard and
+        the swap. RbNotSwapped before the swap; RbSwapError at or after it."""
+        moved = [(str(a.action.src), str(a.action.dest)) for a in journal.actions if a.status == DONE]
+        self.run.verify(moved=moved)
+        return self.run.swap()
+
+    def not_swapped(self, journal: Journal) -> None:
+        """A failure before the swap: the live database has not changed (W9)."""
+        section = journal.rekordbox_db
+        if section is not None and section.get("outcome") is None:
+            section["outcome"], section["temp_file"] = OUT_NOT_SWAPPED, None
+
+    def close(self) -> None:
+        if self.run is not None:
+            self.run.close()
+
+
+# --- W10: settling runs a dead process left without an outcome -----------------------------
+def _sections(journal: Journal):
+    section = journal.rekordbox_db
+    if not section:
+        return []
+    return [section] + list(section.get("undos", []))
+
+
+def settle_unfinished(runs_dir: Path, *, live: Path | None = None) -> list[str]:
+    """Settle every database run or undo in ``runs_dir`` whose journal records no
+    outcome, by hashes (and a read-back when Rekordbox has written since). Returns a
+    plain message per run settled. The live library is located only when needed."""
+    messages: list[str] = []
+    if not Path(runs_dir).is_dir():
+        return messages
+    for journal in list_runs(Path(runs_dir)):
+        open_ = [s for s in _sections(journal) if s.get("outcome") is None]
+        if not open_:
+            continue
+        live_db = locate(live)
+        for s in open_:
+            if s.get("live_db") and fold(s["live_db"]) != fold(live_db):
+                messages.append(f"Run {journal.run_id} belongs to another Rekordbox library "
+                                f"({s['live_db']}); it was not settled.")
+                continue
+            st = rb_undo.settle_interrupted(s, live_db, run_id=journal.run_id)
+            s["settled_message"] = st.message
+            if s.get("kind") == "undo" and st.applied:
+                _mark_put_back(journal, (s.get("undo_plan") or {}).get("files_back", []))
+                journal.status = UNDONE
+            elif s.get("kind") != "undo" and st.applied:
+                journal.status = APPLIED
+            messages.append(f"Run {journal.run_id}: {st.message}")
+        write_journal(journal)
+    return messages
+
+
+def _mark_put_back(journal: Journal, files_back) -> None:
+    for frm, to in files_back:
+        for entry in journal.actions:
+            if (fold(entry.action.dest) == fold(frm) and fold(entry.action.src) == fold(to)
+                    and Path(to).exists() and not Path(frm).exists()):
+                entry.status = REVERTED
+
+
+# --- W13: logical undo ------------------------------------------------------------------------
+def newer_database_runs(runs_dir: Path, journal: Journal) -> list[str]:
+    """Database runs started after ``journal``'s and not undone (run ids sort by the
+    second only, so the section's own start time decides)."""
+    mine = (journal.rekordbox_db or {}).get("started_ns", 0)
+    return [j.run_id for j in list_runs(Path(runs_dir))
+            if j.run_id != journal.run_id and j.rekordbox_db is not None and j.status != UNDONE
+            and j.rekordbox_db.get("started_ns", 0) > mine]
+
+
+def _free_undo_dir(run_dir: Path) -> Path:
+    n = 1
+    while (run_dir / f"undo-{n}").exists():
+        n += 1
+    return run_dir / f"undo-{n}"
+
+
+def undo_db(journal: Journal, runs_dir: Path, *, move_back, live: Path | None = None,
+            probes: Probes | None = None) -> dict | None:
+    """The database half of undoing ``journal``. Returns None when the run never
+    changed the database ("not swapped": the engine moves its files back as today),
+    else the undo report. ``move_back(files_back)`` is the engine's: it moves each
+    (from, to) back, treating "source gone, destination there" as already back.
+
+    W13's order: guard -> backup and hash -> scratch from the backup -> the reversal,
+    read back and journaled with the after-hash -> files moved back -> verify -> guard
+    -> swap. A failure before the swap leaves the undo "undo-partial"; undo again
+    finishes it."""
+    section = journal.rekordbox_db
+    if section.get("outcome") == OUT_NOT_SWAPPED:
+        return None
+    if section.get("outcome") != OUT_SWAPPED:
+        raise _engine_error(f"Run {journal.run_id} has not been settled yet; try again.")
+    newer = newer_database_runs(runs_dir, journal)
+    if newer:
+        raise _engine_error(f"Undo the newer run {newer[0]} first: runs that changed Rekordbox are "
+                            "undone newest first.")
+    undos = section.setdefault("undos", [])
+    if undos and undos[-1].get("outcome") == OUT_SWAPPED:  # its swap happened; only the status was left
+        _mark_put_back(journal, (undos[-1].get("undo_plan") or {}).get("files_back", []))
+        return undos[-1].get("undo_plan") or {}
+    live_db = locate(live)
+    if fold(section.get("live_db") or str(live_db)) != fold(live_db):
+        raise _engine_error(f"Run {journal.run_id} changed another Rekordbox library ({section['live_db']}).")
+    probes = probes or real_probes()
+    found = rb_db.live_refusals(live_db, probes, backup_dir=journal.run_dir)
+    if found:
+        raise _engine_error(str(found[0]))
+    undo_dir = _free_undo_dir(journal.run_dir)
+    undo_dir.mkdir()
+    idx = len(undos)
+
+    def record(s: dict) -> None:
+        if len(undos) == idx:
+            undos.append(s)
+        undos[idx] = s
+        write_journal(journal)
+
+    run = DbRun(live_db, undo_dir, record=record, probes=probes, kind="undo")
+    record(run.section)
+    try:
+        run.prepare()
+        with run.read_backup() as q:
+            plan = rb_undo.plan_undo(section, q)
+        run.section["undo_plan"] = plan.to_dict()
+        run.apply(plan.reversals)  # journals the reversal list and the after-hash first
+        move_back(plan.files_back)
+        run.verify(moved=plan.files_back)
+        run.section["warnings"] = run.swap()
+        write_journal(journal)
+    except rb_db.RbSwapError:
+        raise
+    except Exception as exc:
+        if run.section.get("outcome") is None:
+            run.section["outcome"], run.section["temp_file"] = OUT_UNDO_PARTIAL, None
+        write_journal(journal)
+        from .engine import UndoPartialError
+
+        raise UndoPartialError(f"Undo of run {journal.run_id} stopped partway ({exc}). Your Rekordbox "
+                               "library was not changed; run the same undo again to finish it.") from exc
+    finally:
+        run.close()
+    return {**plan.to_dict(), "warnings": run.section["warnings"]}
+
+
+# --- the two commands (W17) -------------------------------------------------------------------
+def guard_status(live: Path | None, probes: Probes | None = None, *,
+                 library: Path | None = None) -> tuple[bool, list[str]]:
+    """Every reason a write would be refused now, in plain words, and whether it may start.
+    Probes a, b, c and f look at the live folder; d and e read a snapshot (a copy)."""
+    live_db = rb_db.locate_db(Path.home()) if live is None else Path(live)
+    if live_db is None:
+        return False, ["No Rekordbox library was found on this Mac."]
+    probes = probes or real_probes()
+    backup_dir = db_runs_dir(library) if library is not None else None
+    found = [str(r) for r in rb_db.live_refusals(live_db, probes, backup_dir=backup_dir)]
+    try:
+        with rb_db.snapshot(live_db) as snap:
+            fp, rows = rb_db.row_refusals(snap.query)
+        found += [str(r) for r in rows]
+    except rb_db.RbError as exc:
+        found.append(str(exc))
+    return not found, found or ["Ready: Rekordbox is closed, its library is free, and its format is known."]
+
+
+def preview(plan, live: Path | None = None) -> list[dict]:
+    """The edits a plan would make, worked out on a snapshot and rolled back (W6, W17)."""
+    return rb_db.rehearse(locate(live), plan_edits(plan))

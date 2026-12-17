@@ -35,6 +35,14 @@ def default_runs_dir(library_root: Path | None = None) -> Path:
         return (Path(library_root).absolute().parent / ".librarian-runs")
     return (Path.home() / "DJ" / ".librarian-runs")
 
+
+def db_runs_dir(library_root: Path) -> Path:
+    """The runs folder of a run that updates Rekordbox's database (ruling W5):
+    always the library's own ``<library>/../.librarian-runs``, with or without file
+    moves. No override and no fallback to the home folder, so ``undo`` and
+    ``runs`` for database runs always look in the same place."""
+    return Path(library_root).absolute().parent / ".librarian-runs"
+
 # Characters that can't (or shouldn't) appear in a path component.
 _ILLEGAL = re.compile(r"[/\\:\x00-\x1f]")
 

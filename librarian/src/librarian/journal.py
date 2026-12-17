@@ -10,6 +10,7 @@ moves that completed.
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 from dataclasses import dataclass, field
@@ -91,6 +92,9 @@ class Journal:
     # In-place tag repairs with their old values, for reversal. Empty for
     # move-only runs (and absent from older journals — defaulted on load).
     tag_edits: list[JournalTagEdit] = field(default_factory=list)
+    # The Rekordbox database section (ruling W12): plain JSON kept apart from the
+    # XML bookkeeping above. None when the run did not touch Rekordbox's database.
+    rekordbox_db: dict | None = None
     run_dir: Path | None = field(default=None, compare=False)
 
     def to_dict(self) -> dict:
@@ -103,6 +107,7 @@ class Journal:
             "backup": self.backup,
             "actions": [a.to_dict() for a in self.actions],
             "tag_edits": [t.to_dict() for t in self.tag_edits],
+            "rekordbox_db": self.rekordbox_db,
         }
 
     @classmethod
@@ -116,12 +121,21 @@ class Journal:
             backup=data.get("backup"),
             actions=[JournalAction.from_dict(a) for a in data["actions"]],
             tag_edits=[JournalTagEdit.from_dict(t) for t in data.get("tag_edits", [])],
+            rekordbox_db=data.get("rekordbox_db"),
         )
 
 
 def new_run_id() -> str:
     """A sortable, unique run id: ``YYYYmmdd-HHMMSS-<6 hex>``."""
     return f"{datetime.now():%Y%m%d-%H%M%S}-{uuid4().hex[:6]}"
+
+
+def _fullfsync(fd: int) -> None:
+    """F_FULLFSYNC: on macOS plain fsync does not flush the drive (ruling W8)."""
+    try:
+        fcntl.fcntl(fd, fcntl.F_FULLFSYNC)
+    except (AttributeError, OSError):
+        os.fsync(fd)
 
 
 def write_journal(journal: Journal) -> None:
@@ -140,12 +154,12 @@ def write_journal(journal: Journal) -> None:
     with tmp.open("w", encoding="utf-8") as f:
         f.write(data)
         f.flush()
-        os.fsync(f.fileno())
+        _fullfsync(f.fileno())
     os.replace(tmp, path)
     # fsync the directory so the rename itself is durable across a power loss.
     dir_fd = os.open(journal.run_dir, os.O_RDONLY)
     try:
-        os.fsync(dir_fd)
+        _fullfsync(dir_fd)
     finally:
         os.close(dir_fd)
 
@@ -158,12 +172,14 @@ def load_journal(run_dir: Path) -> Journal:
     return journal
 
 
-def list_runs(runs_dir: Path) -> list[Journal]:
+def list_runs(runs_dir: Path, *, broken: list | None = None) -> list[Journal]:
     """All runs under ``runs_dir``, newest first. Missing dir → empty list.
 
-    A single unreadable/corrupt journal is skipped rather than failing the whole
-    listing — one bad file must not blind the user to every other run (and the
-    undo it offers).
+    A single unreadable/corrupt journal is left out of the list rather than
+    failing the whole listing — one bad file must not blind the user to every
+    other run (and the undo it offers). Pass a list as ``broken`` to have each
+    unreadable journal added to it (``rb_undo.BrokenJournal``), so a caller can
+    show it as a broken run instead of skipping it silently (ruling W10).
     """
     if not runs_dir.is_dir():
         return []
@@ -172,9 +188,14 @@ def list_runs(runs_dir: Path) -> list[Journal]:
         if (child / JOURNAL_NAME).exists():
             try:
                 journals.append(load_journal(child))
-            except Exception:
+            except Exception as exc:
                 # Any malformed journal (bad JSON, wrong shape, schema drift) is
-                # skipped — one corrupt file must never blind the whole listing.
+                # kept out of the list — one corrupt file must never blind the whole
+                # listing — and reported to a caller that asks for broken runs.
+                if broken is not None:
+                    from .rb_undo import BrokenJournal
+
+                    broken.append(BrokenJournal(str(child / JOURNAL_NAME), f"{type(exc).__name__}: {exc}"))
                 continue
     journals.sort(key=lambda j: j.run_id, reverse=True)
     return journals

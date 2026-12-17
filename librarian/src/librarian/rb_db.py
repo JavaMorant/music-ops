@@ -458,6 +458,18 @@ def run_edits(db_path: Path, items: list, *, commit: bool) -> list[dict]:
     return records
 
 
+def rehearse(live_db: Path, items: list) -> list[dict]:
+    """"Print the edits": work them out on a snapshot (a private copy) and roll back.
+    Nothing is committed anywhere (W6, W17)."""
+    snap = snapshot(live_db)
+    try:
+        snap._con.close()  # pyrekordbox is the only connection while it works on the copy
+        snap._con = None
+        return run_edits(snap.path, items, commit=False)
+    finally:
+        snap.close()
+
+
 # --- verify and swap (W8) ------------------------------------------------------------------
 def verify(scratch: Path, records: list[dict], before_counts: dict, moved=()) -> dict:
     """W8's checks on the committed scratch copy. ``moved`` is (from, to) per file moved;
