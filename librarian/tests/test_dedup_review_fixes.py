@@ -121,3 +121,25 @@ def test_fullwidth_copy_of_the_same_title_still_merges():
     assert V.signature("Song（Intro Dirty）") == V.signature("Song (Intro Dirty)")
     assert len(drops(plan_groups([fi("Song（Intro Dirty）", name="x"),
                                   fi("Song (Intro Dirty)", name="y")]))) == 1
+
+
+# ------------------- should-fix: every noise entry is in a test (R4)
+
+@pytest.mark.parametrize("noisy", [
+    "Song (Music Video)", "Song (Lyrics Video)", "Song (Lyric)", "Song (Audio)",
+    "Song (Official)", "Song (Visualiser)", "Song (Full Song)", "Song (Full Version)",
+    "Song (kbps)", "Song (128 kbps)", "Song (192kbps)",
+])
+def test_remaining_noise_entries_are_ignored(noisy):
+    assert V.signature(noisy) == V.signature("Song")
+    assert len(drops(plan_groups([fi(noisy, name="a"), fi("Song", name="b")]))) == 1
+
+
+def test_every_noise_phrase_is_covered_by_a_test():
+    """Guard: the noise list cannot grow without this file (or the T-noise
+    tests) naming the new entry."""
+    covered = {"official music video", "official video", "music video", "lyric video",
+               "lyrics video", "lyrics", "lyric", "official audio", "audio", "visualizer",
+               "visualiser", "hd", "hq", "4k", "full song", "full version", "official",
+               "free download", "free dl", "320kbps", "320", "kbps", "mp3", "wav", "flac"}
+    assert set(V.NOISE_PHRASES) == covered
