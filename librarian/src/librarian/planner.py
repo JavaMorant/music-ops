@@ -5,9 +5,14 @@ It does two safe things, each producing reviewable old -> new actions:
 
   * **Normalise filenames** — strip download-site junk like ``_spotdown.org`` and
     collapse whitespace, so names are clean and consistent.
-  * **Quarantine suspected duplicates** — files whose name ends in a `` (1)``,
-    `` (2)`` … copy marker are set aside in ``_quarantine/`` (never deleted),
-    leaving the canonical copy in place for review.
+  * **Quarantine provable copies** — a file whose name ends in a `` (1)``,
+    `` (2)`` … copy marker is set aside in ``_quarantine/`` (never deleted)
+    only when its original (the same name without the marker, same extension)
+    sits in the same folder with the identical byte size. A marker file with no
+    such original is left alone: it may be the only copy, or a different edit
+    that merely carries a download counter.
+
+The planner is stat-only: it reads no tags and no audio.
 
 Heavier organisation — tag-driven ``Artist - Title`` renaming, BPM/key analysis,
 audio-fingerprint dedupe, genre foldering — belongs to the later ``cleanup``
@@ -20,7 +25,7 @@ import re
 from pathlib import Path
 
 from .model import MOVE, QUARANTINE, Action, Plan
-from .paths import QUARANTINE_DIRNAME, collision_free, is_audio, norm_key, quarantine_dest
+from .paths import audio_files, collision_free, norm_key, quarantine_dest
 
 _JUNK_SUBSTRINGS = ("_spotdown.org",)
 # A trailing copy marker like " (1)" just before the extension.
@@ -36,26 +41,41 @@ def normalize_stem(stem: str) -> str:
     return cleaned
 
 
+def _identical_size_original(path: Path) -> Path | None:
+    """The original of a " (N)" file: same folder, same stem without the marker,
+    same extension, identical byte size. ``None`` if there is no such file."""
+    original = path.with_name(_DUP_MARKER.sub("", path.stem) + path.suffix)
+    try:
+        if original.is_file() and original.stat().st_size == path.stat().st_size:
+            return original
+    except OSError:
+        pass
+    return None
+
+
 def build_plan(library_root: Path, rekordbox_xml: Path | None = None) -> Plan:
     """Produce a reviewable Plan for ``library_root`` (no filesystem changes)."""
     root = library_root.absolute()
     actions: list[Action] = []
     reserved: set[str] = set()
 
-    # Sorted for a deterministic, reviewable plan.
-    for path in sorted(p for p in root.rglob("*") if p.is_file() and is_audio(p)):
-        # Never re-plan files already sitting in quarantine.
-        if QUARANTINE_DIRNAME in path.relative_to(root).parts:
-            continue
-
+    # Sorted for a deterministic, reviewable plan. The shared scanner never
+    # yields quarantined files, hidden folders or "._" AppleDouble sidecars.
+    for path in audio_files(root):
         stem = path.stem
-        # Suspected duplicate -> quarantine (keep the canonical copy untouched).
         if _DUP_MARKER.search(stem):
-            dest = quarantine_dest(root, path.name, reserved)
-            reserved.add(norm_key(dest))
-            actions.append(
-                Action(QUARANTINE, path, dest, reason="suspected duplicate (copy marker)")
-            )
+            original = _identical_size_original(path)
+            if original is not None:
+                # Provable copy -> quarantine (the original stays untouched).
+                dest = quarantine_dest(root, path.name, reserved)
+                reserved.add(norm_key(dest))
+                actions.append(
+                    Action(
+                        QUARANTINE, path, dest,
+                        reason=f"copy of {original.name} (copy marker, identical size)",
+                    )
+                )
+            # No original of identical size: no action at all for this file.
             continue
 
         # Otherwise, normalise the name if it isn't already clean.

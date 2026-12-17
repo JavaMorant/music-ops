@@ -26,7 +26,7 @@ from ..inbox import InboxError, build_inbox_plan
 from ..journal import DONE, REVERTED, UNDONE, list_runs
 from ..metadata import read_meta
 from ..organize import OrganizeError, OrganizeSpec, build_organize_plan
-from ..paths import AUDIO_EXTS, audio_files, collision_free, norm_key, sanitize_component
+from ..paths import audio_files, collision_free, is_track_file, norm_key, sanitize_component
 from ..planner import build_plan
 from ..select import select_actions
 from .security import guard_origin
@@ -388,9 +388,12 @@ def create_app(config: AppConfig) -> FastAPI:
         saved, rejected = [], []
         reserved: set[str] = set()
         for upload in files:
-            name = sanitize_component(Path(upload.filename or "").name)
-            if Path(name).suffix.lower() not in AUDIO_EXTS:
-                rejected.append({"name": upload.filename, "reason": "not an audio extension"})
+            raw = Path(upload.filename or "").name
+            name = sanitize_component(raw)
+            # Judge the name as sent: sanitize_component strips a leading dot, so
+            # "._x.mp3" (a macOS sidecar) would otherwise pass as "_x.mp3".
+            if not (is_track_file(Path(raw)) and is_track_file(Path(name))):
+                rejected.append({"name": upload.filename, "reason": "not a track file (type or hidden name)"})
                 continue
             dest = collision_free(inbox / name, reserved)
             # Never honour a client path; the landing spot must be inside the inbox.

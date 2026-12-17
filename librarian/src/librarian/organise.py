@@ -18,7 +18,7 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import classify_v2, dedup_v2, identity as idmod
+from . import classify_v2, dedup_v2, identity as idmod, versions
 from .dedup_v2 import FileInfo
 from .metadata import read_meta
 from .model import MOVE, QUARANTINE, Action, Plan
@@ -48,6 +48,7 @@ class OrganiseResult:
     dedup: dict
     keepers: list = field(default_factory=list)         # FileInfo
     dup_groups: list = field(default_factory=list)      # DupGroup (keep + drops linkage)
+    review: list = field(default_factory=list)          # ReviewCandidate: possible dups, kept
     genres: dict = field(default_factory=dict)          # key -> genre
     reorg_actions: int = 0
     needs_ai: int = 0
@@ -55,20 +56,39 @@ class OrganiseResult:
     used_ai: bool = False
 
 
+def _stem_artist(path: Path) -> str:
+    """The artist part of an "Artist - Title" filename stem, else ""."""
+    stem = versions.clean_stem(path.stem)
+    return stem.split(" - ", 1)[0].strip() if " - " in stem else ""
+
+
 def _file_info(path: Path, ident: idmod.Identity) -> FileInfo:
+    """FileInfo for dedup. The identity (maybe AcoustID) gives artist/title/MBID
+    for display and classification; the dedup identity (own artist), the
+    version signature's own title and the LENGTH always come from the file
+    itself (its tags, else its filename), never from the lookup."""
+    tag_title, tag_artist, length = None, None, None
     try:
         m = read_meta(path)
         br = m.bitrate_kbps or 0
         artist = ident.artist or m.artist or ""
         title = ident.title or m.title or path.stem
+        tag_title = m.title or None
+        tag_artist = m.artist or None
+        length = m.length_s
     except Exception:
         br, artist, title = 0, ident.artist, ident.title or path.stem
     try:
         size = path.stat().st_size
     except OSError:
         size = 0
+    looked_up = ident.source == "acoustid"
+    source = "tags" if tag_title else "acoustid" if looked_up else "filename"
+    own_artist = (tag_artist or _stem_artist(path)) if looked_up else None
     return FileInfo(path=path, artist=artist, title=title,
-                    mbid=ident.mbid, bitrate=br, size=size, rating=0)
+                    mbid=ident.mbid, bitrate=br, size=size, rating=0,
+                    length_s=length, tag_title=tag_title, title_source=source,
+                    own_artist=own_artist)
 
 
 def _genre_for(fi: FileInfo, genres: dict, used_ai: bool) -> str | None:
@@ -126,13 +146,17 @@ def organise(
     unclassified = sum(1 for fi in keepers
                        if used_ai and not _genre_for(fi, genres, used_ai))
     return OrganiseResult(root=root, total=len(paths), dedup=dedup_v2.summarise(groups),
-                          keepers=keepers, dup_groups=groups, genres=genres,
+                          keepers=keepers, dup_groups=groups,
+                          review=[r for g in groups for r in g.review], genres=genres,
                           reorg_actions=reorg, needs_ai=needs_ai,
                           unclassified=unclassified, used_ai=used_ai)
 
 
 def build_dedup_plan(root: Path, groups, rekordbox_xml: Path | None = None) -> Plan:
     """Reversible QUARANTINE plan for dedup drops (never deletes).
+
+    Only drops (verdict "same") become actions. Review candidates are never
+    actions: they stay where they are for the user to check.
 
     Each dropped duplicate is moved to quarantine, but its rekordbox cues are
     redirected to the KEPT copy of the same recording — so hot/memory cues land
