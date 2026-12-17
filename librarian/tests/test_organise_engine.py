@@ -2,16 +2,31 @@
 
 from __future__ import annotations
 
+import io
+import wave
+
 from librarian import organise
 from librarian.model import MOVE, QUARANTINE
 
 
+def _audio(seconds: float) -> bytes:
+    """Tiny valid WAV bytes with a real, readable length: an unreadable length
+    is never a provable duplicate, so the fixture's dup needs one."""
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(1)
+        w.setframerate(100)
+        w.writeframes(b"\x80" * int(100 * seconds))
+    return buf.getvalue()
+
+
 def _lib(root):
     files = {
-        "Rap - UK Drill/Central Cee - Doja.mp3": b"\x00",
-        "Pop - 2015+/Dua Lipa - Levitating.mp3": b"\x00",
-        "Pop - 2015+/Dua Lipa - Levitating (Official Video).mp3": b"\x00",  # dup of above
-        "Other/mystery track.mp3": b"\x00",  # ambiguous -> needs AI
+        "Rap - UK Drill/Central Cee - Doja.mp3": _audio(170),
+        "Pop - 2015+/Dua Lipa - Levitating.mp3": _audio(203),
+        "Pop - 2015+/Dua Lipa - Levitating (Official Video).mp3": _audio(203),  # dup of above
+        "Other/mystery track.mp3": _audio(150),  # ambiguous -> needs AI
     }
     for rel, data in files.items():
         p = root / rel

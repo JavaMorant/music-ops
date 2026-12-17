@@ -48,6 +48,7 @@ class OrganiseResult:
     dedup: dict
     keepers: list = field(default_factory=list)         # FileInfo
     dup_groups: list = field(default_factory=list)      # DupGroup (keep + drops linkage)
+    review: list = field(default_factory=list)          # ReviewCandidate: possible dups, kept
     genres: dict = field(default_factory=dict)          # key -> genre
     reorg_actions: int = 0
     needs_ai: int = 0
@@ -56,19 +57,28 @@ class OrganiseResult:
 
 
 def _file_info(path: Path, ident: idmod.Identity) -> FileInfo:
+    """FileInfo for dedup. The identity (maybe AcoustID) gives artist/title/MBID;
+    the version signature's own title and the LENGTH always come from the file
+    itself (its tag title, else its filename), never from the lookup."""
+    tag_title, length = None, None
     try:
         m = read_meta(path)
         br = m.bitrate_kbps or 0
         artist = ident.artist or m.artist or ""
         title = ident.title or m.title or path.stem
+        tag_title = m.title or None
+        length = m.length_s
     except Exception:
         br, artist, title = 0, ident.artist, ident.title or path.stem
     try:
         size = path.stat().st_size
     except OSError:
         size = 0
+    source = ("tags" if tag_title
+              else "acoustid" if ident.source == "acoustid" else "filename")
     return FileInfo(path=path, artist=artist, title=title,
-                    mbid=ident.mbid, bitrate=br, size=size, rating=0)
+                    mbid=ident.mbid, bitrate=br, size=size, rating=0,
+                    length_s=length, tag_title=tag_title, title_source=source)
 
 
 def _genre_for(fi: FileInfo, genres: dict, used_ai: bool) -> str | None:
@@ -126,13 +136,17 @@ def organise(
     unclassified = sum(1 for fi in keepers
                        if used_ai and not _genre_for(fi, genres, used_ai))
     return OrganiseResult(root=root, total=len(paths), dedup=dedup_v2.summarise(groups),
-                          keepers=keepers, dup_groups=groups, genres=genres,
+                          keepers=keepers, dup_groups=groups,
+                          review=[r for g in groups for r in g.review], genres=genres,
                           reorg_actions=reorg, needs_ai=needs_ai,
                           unclassified=unclassified, used_ai=used_ai)
 
 
 def build_dedup_plan(root: Path, groups, rekordbox_xml: Path | None = None) -> Plan:
     """Reversible QUARANTINE plan for dedup drops (never deletes).
+
+    Only drops (verdict "same") become actions. Review candidates are never
+    actions: they stay where they are for the user to check.
 
     Each dropped duplicate is moved to quarantine, but its rekordbox cues are
     redirected to the KEPT copy of the same recording — so hot/memory cues land

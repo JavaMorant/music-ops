@@ -8,10 +8,13 @@ from librarian.dedup_v2 import FileInfo, dedup_key, plan_groups, summarise
 
 
 def fi(name, **kw):
+    # A known, equal length by default: an unknown length is never "same" (it
+    # is a review candidate), so a duplicate needs one to be droppable.
     return FileInfo(path=Path(f"/lib/{name}.mp3"),
                     artist=kw.get("artist", "X"), title=kw.get("title", name),
                     mbid=kw.get("mbid"), bitrate=kw.get("bitrate", 320),
-                    size=kw.get("size", 1000), rating=kw.get("rating", 0))
+                    size=kw.get("size", 1000), rating=kw.get("rating", 0),
+                    length_s=kw.get("length_s", 200.0))
 
 
 def test_alt_sources_of_same_recording_collapse():
