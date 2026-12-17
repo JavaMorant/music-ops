@@ -112,6 +112,13 @@ def _fold(s: str) -> str:
     return unicodedata.normalize("NFKC", s or "").casefold()
 
 
+def _nfkc(s: str) -> str:
+    """Compatibility-fold once, BEFORE brackets are found: fullwidth （）［］｛｝,
+    small ﹙﹚ and parenthesised ⑴ become ASCII brackets, so their contents
+    reach the signature instead of silently leaving the core title."""
+    return unicodedata.normalize("NFKC", s or "")
+
+
 def norm_text(s: str) -> str:
     """The one text key for artists and titles: NFKC, casefold, then keep only
     letters, marks and digits (Unicode categories L*, M*, N*). Marks matter:
@@ -153,7 +160,7 @@ _COPY_WORD_RE = re.compile(r"\s+copy\s*$", re.I)
 
 def clean_stem(stem: str) -> str:
     """A filename stem without download-site tags and trailing copy markers."""
-    s = _SITE_RE.sub("", stem or "").strip()
+    s = _SITE_RE.sub("", _nfkc(stem)).strip()
     while True:
         t = _COPY_WORD_RE.sub("", _COPY_MARK_RE.sub("", s)).strip()
         if t == s:
@@ -163,7 +170,7 @@ def clean_stem(stem: str) -> str:
 
 def has_copy_marker(stem: str) -> bool:
     """True for "Track (1)" / "Track copy" style names (a copy, not the original)."""
-    s = _SITE_RE.sub("", stem or "").strip()
+    s = _SITE_RE.sub("", _nfkc(stem)).strip()
     return bool(_COPY_MARK_RE.search(s) or _COPY_WORD_RE.search(s))
 
 
@@ -280,7 +287,8 @@ def signature(title: str, stem: str = "", *, core_part: str | None = None) -> Si
     a version-hinted " - X" tail of the stem's title part. Other unbracketed
     stem words are never mined (an artist such as Clean Bandit would leak
     "clean")."""
-    body, tail = _split_tail(title or "")
+    title, stem = _nfkc(title), _nfkc(stem)
+    body, tail = _split_tail(title)
     part = _part_sig(body) if core_part is None else core_part
     words: list[str] = []
     nums: list[str] = []
@@ -323,7 +331,8 @@ def signature(title: str, stem: str = "", *, core_part: str | None = None) -> Si
 
 def describe(title: str, stem: str = "") -> TitleFacts:
     """Core title, version signature and generic flag of a file's own title."""
-    body, _tail = _split_tail(title or "")
+    title, stem = _nfkc(title), _nfkc(stem)
+    body, _tail = _split_tail(title)
     part = _part_sig(body)
     core = base_title(body)
     bare = core[:-len(part)] if part and core.endswith(part) else core
@@ -345,7 +354,7 @@ def describe(title: str, stem: str = "") -> TitleFacts:
 def split_artist(artist: str) -> tuple[str | None, tuple[str, ...]]:
     """(primary artist key or None when missing, featuring credits as soft
     markers). Splits only on feat/ft/featuring, never on "&", "," or "x"."""
-    a = artist or ""
+    a = _nfkc(artist)
     credits: tuple[str, ...] = ()
     m = _ARTIST_FEAT_RE.search(a)
     if m and m.start() > 0:

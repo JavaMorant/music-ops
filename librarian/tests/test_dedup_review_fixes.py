@@ -74,3 +74,50 @@ def test_two_different_mbids_are_never_same():
     recordings are at most review, even with equal titles and lengths."""
     groups = plan_groups([fi("Song", name="x", mbid="M1"), fi("Song", name="y", mbid="M2")])
     assert drops(groups) == [] and len(reviews(groups)) == 1
+
+
+# ------------------------- must-fix 2: NFKC brackets reach the signature too
+
+@pytest.mark.parametrize("a,b", [
+    ("Song（Jersey Club）", "Song"),
+    ("Song（DJ A Remix）", "Song（DJ B Remix）"),
+    ("Song（Amapiano Remix）", "Song（Afro House Remix）"),
+    ("Song［Acoustic］", "Song"),
+    ("Song ﹙Acoustic﹚", "Song"),
+    ("Song ⑴", "Song"),
+    ("Song ｛Acoustic｝", "Song"),
+])
+def test_compatibility_brackets_are_qualifiers(a, b):
+    assert V.signature(a) != V.signature(b)
+    groups = plan_groups([fi(a, name="x"), fi(b, name="y")])
+    assert drops(groups) == [] and reviews(groups) == []
+
+
+def test_compatibility_brackets_in_an_untagged_filename_are_qualifiers():
+    x = FileInfo(Path("/l/A - Song（Jersey Club）.mp3"), "A", "Song（Jersey Club）",
+                 length_s=200.0, size=10, title_source="filename")
+    y = FileInfo(Path("/l/A - Song.mp3"), "A", "Song", length_s=200.0, size=10,
+                 title_source="filename")
+    assert drops(plan_groups([x, y])) == []
+
+
+def test_compatibility_brackets_in_the_filename_count_beside_a_tag_title():
+    x = FileInfo(Path("/l/A - Song（Jersey Club）.mp3"), "A", "Song", tag_title="Song",
+                 length_s=200.0, size=10)
+    y = FileInfo(Path("/l/A - Song.mp3"), "A", "Song", tag_title="Song",
+                 length_s=200.0, size=10)
+    assert drops(plan_groups([x, y])) == []
+
+
+def test_fullwidth_feat_is_a_soft_credit_in_title_and_artist():
+    assert V.signature("Song （ｆｅａｔ． B）") == V.signature("Song (feat. B)")
+    assert V.signature("Song ｆｔ B") == V.signature("Song ft B")
+    assert V.split_artist("Ａ ｆｔ． B") == V.split_artist("A ft. B")
+
+
+def test_fullwidth_copy_of_the_same_title_still_merges():
+    """Folding is not a split by itself: the same qualifier in fullwidth and
+    ASCII brackets is the same signature."""
+    assert V.signature("Song（Intro Dirty）") == V.signature("Song (Intro Dirty)")
+    assert len(drops(plan_groups([fi("Song（Intro Dirty）", name="x"),
+                                  fi("Song (Intro Dirty)", name="y")]))) == 1
