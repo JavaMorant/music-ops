@@ -273,9 +273,10 @@ def _brackets(text: str) -> list[str]:
 
 def signature(title: str, stem: str = "", *, core_part: str | None = None) -> Signature:
     """Version signature of a title (the file's own tag title, or its
-    filename-parsed title) plus the bracketed segments of its filename stem.
-    Unbracketed stem words are never mined (an artist such as Clean Bandit
-    would leak "clean")."""
+    filename-parsed title) plus the bracketed segments of its filename stem and
+    a version-hinted " - X" tail of the stem's title part. Other unbracketed
+    stem words are never mined (an artist such as Clean Bandit would leak
+    "clean")."""
     body, tail = _split_tail(title or "")
     part = _part_sig(body) if core_part is None else core_part
     words: list[str] = []
@@ -298,8 +299,14 @@ def signature(title: str, stem: str = "", *, core_part: str | None = None) -> Si
         rest = rest[:fm.start()]
     for vm in _VERSION_LONG_RE.finditer(_fold(rest)):
         add(_segment(vm.group(1), part))
-    # Filename brackets add only what the title did not already say.
-    for seg in _brackets(clean_stem(stem)):
+    # Filename brackets, and a version-hinted " - X" tail of the filename's title
+    # part ("Artist - Song - Radio Edit"), add only what the title did not
+    # already say.
+    fsegs = _brackets(clean_stem(stem))
+    _fbody, ftail = _split_tail(_BRACKET_RE.sub(" ", title_from_stem(stem)).strip())
+    if ftail is not None:
+        fsegs.append(ftail)
+    for seg in fsegs:
         w, n, s = _segment(seg, part)
         if (collections.Counter(w) <= collections.Counter(words)
                 and collections.Counter(n) <= collections.Counter(nums)
