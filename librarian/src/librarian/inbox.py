@@ -33,7 +33,9 @@ _KIND = {
     ".m4a": "M4A File",
     ".aac": "AAC File",
     ".ogg": "OGG File",
-}
+    ".opus": "OPUS File",
+    ".mp4": "MP4 File",
+}  # labels are inbox's own; the keys must equal paths.AUDIO_EXTS (tested)
 
 
 class InboxError(ValueError):

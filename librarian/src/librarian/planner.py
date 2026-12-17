@@ -20,7 +20,7 @@ import re
 from pathlib import Path
 
 from .model import MOVE, QUARANTINE, Action, Plan
-from .paths import QUARANTINE_DIRNAME, collision_free, is_audio, norm_key, quarantine_dest
+from .paths import audio_files, collision_free, norm_key, quarantine_dest
 
 _JUNK_SUBSTRINGS = ("_spotdown.org",)
 # A trailing copy marker like " (1)" just before the extension.
@@ -42,12 +42,9 @@ def build_plan(library_root: Path, rekordbox_xml: Path | None = None) -> Plan:
     actions: list[Action] = []
     reserved: set[str] = set()
 
-    # Sorted for a deterministic, reviewable plan.
-    for path in sorted(p for p in root.rglob("*") if p.is_file() and is_audio(p)):
-        # Never re-plan files already sitting in quarantine.
-        if QUARANTINE_DIRNAME in path.relative_to(root).parts:
-            continue
-
+    # Sorted for a deterministic, reviewable plan. The shared scanner never
+    # yields quarantined files, hidden folders or "._" AppleDouble sidecars.
+    for path in audio_files(root):
         stem = path.stem
         # Suspected duplicate -> quarantine (keep the canonical copy untouched).
         if _DUP_MARKER.search(stem):
