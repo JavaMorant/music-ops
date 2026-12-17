@@ -14,7 +14,7 @@ import shutil
 from pathlib import Path
 
 import pytest
-from rb_testdb import JsonJournal, fake_probes, make_file
+from rb_testdb import _remove_scratch_folders, JsonJournal, fake_probes, make_file
 
 from librarian import rb_db, rb_undo
 from librarian.rb_db import AddToPlaylist, AddTrack, CreatePlaylist, DbRun, Relink, SetGenre, fold, nfc

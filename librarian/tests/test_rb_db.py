@@ -11,7 +11,8 @@ import os
 from pathlib import Path
 
 import pytest
-from rb_testdb import (
+from rb_testdb import (  # noqa: F401  (_remove_scratch_folders is an autouse fixture)
+    _remove_scratch_folders,
     GENRES_FOLDER, HOUSE_GENRE, HOUSE_PLAYLIST, add_entry, add_side_rows, add_track, build_db,
     JsonJournal, fake_probes, listdir, make_file, nfd, sql, table_rows,
 )

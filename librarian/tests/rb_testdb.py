@@ -11,6 +11,8 @@ import os
 import sqlite3
 from pathlib import Path
 
+import pytest
+
 from librarian.rb_probes import Probes
 
 DDL = Path(__file__).parent / "fixtures" / "rekordbox-schema-ddl.sql"
@@ -143,3 +145,17 @@ class JsonJournal:
         import json
 
         return json.loads(self.path.read_text())["rekordbox_db"]
+
+
+@pytest.fixture(autouse=True)
+def _remove_scratch_folders():
+    """Scratch copies a test leaves (runs it never closes) are removed after it."""
+    import glob
+    import shutil
+    import tempfile
+
+    pattern = os.path.join(tempfile.gettempdir(), "librarian-rb-scratch-*")
+    before = set(glob.glob(pattern))
+    yield
+    for d in set(glob.glob(pattern)) - before:
+        shutil.rmtree(d, ignore_errors=True)
