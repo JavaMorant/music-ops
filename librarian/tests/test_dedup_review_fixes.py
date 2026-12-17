@@ -143,3 +143,20 @@ def test_every_noise_phrase_is_covered_by_a_test():
                "visualiser", "hd", "hq", "4k", "full song", "full version", "official",
                "free download", "free dl", "320kbps", "320", "kbps", "mp3", "wav", "flac"}
     assert set(V.NOISE_PHRASES) == covered
+
+
+# ---- should-fix: source words are noise only as a trailing qualifier
+
+@pytest.mark.parametrize("a,b", [
+    ("Official Girl", "Girl"), ("Audio Love", "Love"), ("Lyrics Of Love", "Of Love"),
+    ("HD Love", "Love"), ("Music Video Star", "Star"),
+])
+def test_source_words_inside_a_title_are_part_of_it(a, b):
+    groups = plan_groups([fi(a, name="x"), fi(b, name="y")])
+    assert drops(groups) == [] and reviews(groups) == []
+
+
+@pytest.mark.parametrize("noisy", ["Song Official Video", "Song Official Audio",
+                                   "Song Lyrics", "Song HD", "Song - Official Video"])
+def test_trailing_unbracketed_source_words_are_still_noise(noisy):
+    assert len(drops(plan_groups([fi(noisy, name="x"), fi("Song", name="y")]))) == 1

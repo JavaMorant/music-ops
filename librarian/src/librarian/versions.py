@@ -39,6 +39,27 @@ _SOURCE_TOKENS = [
 
 _VERSION_RE = re.compile(r"\b(" + "|".join(re.escape(t) for t in _VERSION_TOKENS) + r")\b", re.I)
 _SOURCE_RE = re.compile(r"\b(" + "|".join(re.escape(t) for t in _SOURCE_TOKENS) + r")\b", re.I)
+# Source words as a trailing run only ("Song Official Video", "Song - HD"): at the
+# start or in the middle they are part of the title ("Official Girl", "HD Love").
+_SOURCE_END_RE = re.compile(
+    r"\b(?:" + "|".join(re.escape(t) for t in sorted(_SOURCE_TOKENS, key=len, reverse=True))
+    + r")$", re.I)
+
+
+def _strip_trailing_source(t: str) -> str:
+    """Remove a trailing run of source words (and the punctuation around them).
+    A loop, not one regex: a nested quantifier backtracks badly on long
+    punctuation runs."""
+    while True:
+        end = len(t)
+        while end and not t[end - 1].isalnum():
+            end -= 1
+        m = _SOURCE_END_RE.search(t, max(0, end - 32), end)
+        if not m:
+            return t
+        t = t[:m.start()]
+
+
 # "with" is deliberately NOT a feat marker: it is an ordinary English word, and
 # treating it as one truncated real titles ("Dancing With A Stranger" → "dancing",
 # colliding with "Dancing") — merging two distinct songs and quarantining one.
@@ -78,11 +99,14 @@ def is_alt_source(title: str) -> bool:
     return bool(_SOURCE_RE.search(t)) and not is_distinct_version(t)
 
 
-def base_title(title: str) -> str:
+def base_title(title: str, *, trailing_source_only: bool = False) -> str:
     """Normalised song identity: strip featurings, bracketed asides, source and
     version tokens, and punctuation. Two titles share a ``base_title`` when they
     are the same underlying song regardless of version or source. Unicode-aware
-    (see ``norm_text``): non-Latin titles keep their letters."""
+    (see ``norm_text``): non-Latin titles keep their letters.
+
+    ``trailing_source_only`` (the dedup core title) removes unbracketed source
+    words only as a trailing run, so "Official Girl" keys apart from "Girl"."""
     t = _fold(title)
     m = _PART_RE.search(t)
     part_sig = f"{_PART_CANON[m.group(1)]}{m.group(2)}" if m else ""
@@ -92,7 +116,7 @@ def base_title(title: str) -> str:
     t = _BRACKET_RE.sub(" ", t)
     t = _FEAT_RE.sub("", t)
     t = _VERSION_RE.sub(" ", t)
-    t = _SOURCE_RE.sub(" ", t)
+    t = _strip_trailing_source(t) if trailing_source_only else _SOURCE_RE.sub(" ", t)
     # Strip any part marker from the body too, so a bracketed "(Pt 2)" and an
     # unbracketed "Pt 2" both reduce to the same base before the canonical token
     # is appended once.
@@ -334,7 +358,7 @@ def describe(title: str, stem: str = "") -> TitleFacts:
     title, stem = _nfkc(title), _nfkc(stem)
     body, _tail = _split_tail(title)
     part = _part_sig(body)
-    core = base_title(body)
+    core = base_title(body, trailing_source_only=True)
     bare = core[:-len(part)] if part and core.endswith(part) else core
     if not bare:
         # "Intro", "Remix (Pt 2)": the version word IS the title.
