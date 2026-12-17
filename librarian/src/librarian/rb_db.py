@@ -394,7 +394,11 @@ def _rb_open(path: Path):
     log = logging.getLogger("pyrekordbox")
     old_level = log.level
     log.setLevel(logging.WARNING)  # its debug log prints the database key
-    db = Rekordbox6Database(path=path, unlock=_is_encrypted(path))
+    try:
+        db = Rekordbox6Database(path=path, unlock=_is_encrypted(path))
+    except BaseException:
+        log.setLevel(old_level)
+        raise
     db._librarian_path = Path(path)
     _OPEN_RB.append(db)
     try:
@@ -525,7 +529,8 @@ def swap(live_db: Path, scratch: Path, section: dict, record: Callable[[dict], N
     after = live_refusals(live_db, probes, space=False)
     if after:
         section["post_swap"] = [str(r) for r in after]
-        record(section)
+        with contextlib.suppress(Exception):  # swapped already: the warning must still reach him
+            record(section)
         return ["Rekordbox started while the library was being updated. Quit Rekordbox without "
                 "changing anything, then check again."]
     return []
@@ -578,7 +583,8 @@ class DbRun:
     def apply(self, items: list, *, commit: bool = True) -> list[dict]:
         records = run_edits(self.scratch, items, commit=commit)
         if commit:  # the scratch copy is final now: its hash is the after-hash (W10)
-            self.section["edits" if self.section["kind"] == "run" else "reversals"] = records
+            key = "edits" if self.section["kind"] == "run" else "reversals"
+            self.section[key] = self.section.get(key, []) + records
             self.section["after_hash"] = sha256_file(self.scratch)
             self.record(self.section)
         return records
