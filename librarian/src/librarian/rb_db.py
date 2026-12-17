@@ -473,10 +473,10 @@ def verify(scratch: Path, records: list[dict], before_counts: dict, moved=()) ->
             if not is_noop(r) and holds(q, r) is not True:
                 problems.append(f"edit {i + 1} ({r['type']}) does not read back as intended.")
         paths = {fold(fp) for (fp,) in q("SELECT FolderPath FROM djmdContent") if fp}
-    for r in records:
-        new = ([r["new_path"]] if r["type"] == "relink" and r["rows"] else
-               [r["path"]] if r["type"] == "track_add" else [])
-        problems += [f"{p} does not exist on disk." for p in new if not os.path.exists(p)]
+    for r in records:  # every path the edits (or an undo's reversals) introduce
+        new = ({row["new_folder_path"] for row in r["rows"]} if r["type"] in ("relink", "relink_rows")
+               else {r["path"]} if r["type"] == "track_add" else set())
+        problems += [f"{p} does not exist on disk." for p in sorted(new) if not os.path.exists(p)]
     for src, dst in moved:
         if fold(src) != fold(dst) and fold(src) in paths:
             problems.append(f"a track still points at {src}, which was moved.")

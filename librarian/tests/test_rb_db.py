@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 from rb_testdb import (
     GENRES_FOLDER, HOUSE_GENRE, HOUSE_PLAYLIST, add_entry, add_side_rows, add_track, build_db,
-    fake_probes, listdir, make_file, nfd, sql, table_rows,
+    JsonJournal, fake_probes, listdir, make_file, nfd, sql, table_rows,
 )
 
 from librarian import rb_db
@@ -42,18 +42,7 @@ def run_dir(tmp_path: Path) -> Path:
     return d
 
 
-class Journal:
-    """Stands in for the engine's journal: the section, written durably on every record()."""
-
-    def __init__(self, path: Path) -> None:
-        self.path, self.writes = path, 0
-
-    def __call__(self, section: dict) -> None:
-        rb_db.write_json_durable(self.path, {"rekordbox_db": section})
-        self.writes += 1
-
-    def load(self) -> dict:
-        return json.loads(self.path.read_text())["rekordbox_db"]
+Journal = JsonJournal
 
 
 def _run(live: Path, run_dir: Path, **kw) -> DbRun:

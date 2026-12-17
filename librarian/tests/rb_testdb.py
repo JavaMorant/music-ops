@@ -125,3 +125,21 @@ def nfd(s: str) -> str:
 
 def listdir(p: Path) -> list[str]:
     return sorted(os.listdir(p))
+
+
+class JsonJournal:
+    """Stands in for the engine's journal: the section, written durably on every record()."""
+
+    def __init__(self, path: Path) -> None:
+        self.path, self.writes = path, 0
+
+    def __call__(self, section: dict) -> None:
+        from librarian.rb_db import write_json_durable
+
+        write_json_durable(self.path, {"rekordbox_db": section})
+        self.writes += 1
+
+    def load(self) -> dict:
+        import json
+
+        return json.loads(self.path.read_text())["rekordbox_db"]

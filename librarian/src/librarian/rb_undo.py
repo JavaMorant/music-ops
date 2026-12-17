@@ -1,0 +1,264 @@
+"""rb_undo: settling interrupted database runs (W10) and logical undo (W13).
+
+Decisions only. The database work they imply goes through ``rb_db`` (an undo is a
+``DbRun(kind="undo")`` whose edits are the reversal records planned here), and the
+file moves are the engine's.
+
+Undo, in W13's order:
+    run = DbRun(live_db, undo_dir, record=..., kind="undo"); run.prepare()
+    with run.read_backup() as q: plan = plan_undo(section_of_the_run, q)
+    run.apply(plan.reversals)            # journals the reversal list and the after-hash
+    ... engine moves plan.files_back (from -> to), skipping files already put back ...
+    run.verify(moved=plan.files_back); run.swap()
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+
+from .rb_db import (
+    OUT_NOT_SWAPPED, OUT_SWAPPED, OUT_UNDO_PARTIAL, SWAP_TMP_PREFIX, fold, holds, is_noop,
+    sha256_file, snapshot,
+)
+
+ALL, NONE, MIXED = "all", "none", "mixed"
+
+
+@dataclass
+class Settlement:
+    """How an interrupted run (or undo) is recorded."""
+
+    outcome: str          # "swapped" | "not swapped" | "undo-partial"
+    applied: bool         # the database holds the run's (or undo's) edits
+    how: str              # what decided it
+    needs_readback: bool = False
+    mixed: bool = False
+    message: str = ""
+    removed_temp: str | None = None
+
+
+def settle(live_hash: str, before_hash: str | None, after_hash: str | None,
+           held: str | None = None, *, kind: str = "run") -> Settlement:
+    """W10 as a pure function of the live hash, the journaled hashes and, when neither
+    matches, what a read-back of the journaled edits found (``held``: all/none/mixed)."""
+    not_swapped = OUT_UNDO_PARTIAL if kind == "undo" else OUT_NOT_SWAPPED
+    undo_note = ("the next undo finishes it" if kind == "undo"
+                 else "press Undo to put the moved files back")
+    if after_hash is not None and live_hash == after_hash:
+        return Settlement(OUT_SWAPPED, True, "after-hash", message="The swap happened; recorded as applied.")
+    if live_hash == before_hash or after_hash is None:
+        # No swap is ever started before the after-hash is journaled (W8).
+        how = "before-hash" if live_hash == before_hash else "no after-hash journaled"
+        return Settlement(not_swapped, False, how, message=f"Nothing was swapped: {undo_note}.")
+    if held is None:
+        return Settlement("", False, "unknown", needs_readback=True,
+                          message="Rekordbox has written to the library since: read the edits back.")
+    if held == ALL:
+        return Settlement(OUT_SWAPPED, True, "read-back: every edit holds",
+                          message="The swap happened; recorded as applied.")
+    if held == NONE:
+        return Settlement(not_swapped, False, "read-back: no edit holds",
+                          message=f"Nothing was swapped: {undo_note}.")
+    return Settlement(OUT_SWAPPED, True, "settled from a mixed state", mixed=True,
+                      message="Only some of the changes are in the library. It is recorded as "
+                              "applied; Undo will put back whatever can be put back.")
+
+
+def read_back(q, records: list[dict]) -> str:
+    """all / none / mixed for journaled records read through ``q`` (by row ID)."""
+    found = [holds(q, r) for r in records if not is_noop(r)]
+    if found and all(f is True for f in found):
+        return ALL
+    if found and all(f is False for f in found):
+        return NONE
+    return MIXED  # including "cannot tell the two cases apart"
+
+
+def _describe(section: dict, records: list[dict]) -> str:
+    kinds: dict[str, int] = {}
+    for r in records:
+        kinds[r["type"]] = kinds.get(r["type"], 0) + 1
+    return ", ".join(f"{n} {t}" for t, n in sorted(kinds.items())) or "no edits"
+
+
+def settle_interrupted(section: dict, live_db: Path, *, run_id: str = "") -> Settlement:
+    """Settle a database run or undo whose journal records no outcome (the process died).
+    Removes a leftover temp file, hashes the live file and, only when neither hash
+    matches, reads the journaled edits back from a snapshot. Updates ``section``."""
+    live_db = Path(live_db)
+    removed = None
+    tmp = section.get("temp_file")
+    if tmp and Path(tmp).parent == live_db.parent and Path(tmp).name.startswith(SWAP_TMP_PREFIX):
+        with contextlib.suppress(FileNotFoundError):
+            Path(tmp).unlink()
+            removed = tmp
+    kind = section.get("kind", "run")
+    records = section.get("reversals" if kind == "undo" else "edits", [])
+    live = sha256_file(live_db)
+    s = settle(live, section.get("before_hash"), section.get("after_hash"), kind=kind)
+    if s.needs_readback:
+        with snapshot(live_db) as snap:
+            s = settle(live, section.get("before_hash"), section.get("after_hash"),
+                       read_back(snap.query, records), kind=kind)
+    if s.mixed:
+        s.message = (f"Run {run_id or '?'} was interrupted and Rekordbox has written to the library "
+                     f"since. Only some of what it intended ({_describe(section, records)}) is in the "
+                     f"library. It is recorded as applied; its backup is {section.get('backup')}. "
+                     "Undo will put back whatever can be put back.")
+    s.removed_temp = removed
+    section.update(outcome=s.outcome, settled=s.how, temp_file=None)
+    return s
+
+
+@dataclass
+class BrokenJournal:
+    """A journal that cannot be read: shown as a broken run, never skipped (W10)."""
+
+    path: str
+    error: str
+    message: str = "This run's journal cannot be read. Nothing was changed by looking; ask for help before undoing it."
+
+
+def load_section(journal_path: Path) -> dict | None | BrokenJournal:
+    """The ``rekordbox_db`` section of a journal file; None when the run had none."""
+    try:
+        data = json.loads(Path(journal_path).read_text(encoding="utf-8"))
+        section = data.get("rekordbox_db")
+        if section is not None and not isinstance(section, dict):
+            raise ValueError("rekordbox_db is not a mapping")
+        return section
+    except (OSError, ValueError, AttributeError) as exc:
+        return BrokenJournal(str(journal_path), f"{type(exc).__name__}: {exc}")
+
+
+# --- logical undo (W13) ---------------------------------------------------------------------
+@dataclass
+class UndoPlan:
+    reversals: list[dict] = field(default_factory=list)      # records for rb_db.run_edits
+    files_back: list[list[str]] = field(default_factory=list)  # [from, to]: move these back
+    files_kept: list[str] = field(default_factory=list)       # left where they are
+    left_alone: list[str] = field(default_factory=list)       # the undo report
+    notes: list[str] = field(default_factory=list)
+    remove_in_rekordbox: list[dict] = field(default_factory=list)
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+def _one(q, sql: str, params: dict):
+    rows = q(sql, params)
+    return rows[0] if rows else None
+
+
+def plan_undo(section: dict, q) -> UndoPlan:
+    """Decide, per edit and by its current value, what an undo reverses (newest edit
+    first). Only the compared field counts; timestamps and counters never do."""
+    plan = UndoPlan()
+    for r in reversed(section.get("edits", [])):
+        getattr(_Planner, r["type"], _Planner.unknown)(plan, q, r)
+    return plan
+
+
+class _Planner:
+    @staticmethod
+    def relink(plan: UndoPlan, q, r: dict) -> None:
+        reverse, blocked = [], []
+        for row in r["rows"]:
+            cur = _one(q, "SELECT FolderPath FROM djmdContent WHERE ID = :i", {"i": row["id"]})
+            if cur is None:
+                plan.notes.append(f"Track {row['id']} was deleted in Rekordbox since the run.")
+            elif cur[0] == row["new_folder_path"] or (
+                    fold(cur[0]) == fold(row["new_folder_path"]) != fold(row["old_folder_path"])):
+                reverse.append(row)
+            elif fold(cur[0]) != fold(row["old_folder_path"]):
+                blocked.append((row, cur[0]))
+        if blocked:  # the file and all of its rows are left alone
+            plan.files_kept.append(r["new_path"])
+            for row, cur in blocked:
+                plan.left_alone.append(f"{r['new_path']} stays where it is: Rekordbox track {row['id']} "
+                                       f"now points at {cur}.")
+            return
+        plan.files_back.append([r["new_path"], r["old_path"]])
+        if reverse:
+            plan.reversals.append({"type": "relink_rows", "rows": [
+                {"id": row["id"], "old_folder_path": row["new_folder_path"],
+                 "old_file_name": row["new_file_name"], "new_folder_path": row["old_folder_path"],
+                 "new_file_name": row["old_file_name"]} for row in reverse]})
+
+    @staticmethod
+    def genre(plan: UndoPlan, q, r: dict) -> None:
+        if r["genre_created"]:
+            plan.notes.append(f"The genre {r['genre']!r} stays in Rekordbox.")
+        if is_noop(r):
+            return
+        cur = _one(q, "SELECT GenreID FROM djmdContent WHERE ID = :i", {"i": r["track_id"]})
+        if cur is not None and cur[0] == r["new_genre_id"]:
+            plan.reversals.append({"type": "genre_back", "track_id": r["track_id"], "genre": r["genre"],
+                                   "old_genre_id": r["new_genre_id"], "new_genre_id": r["old_genre_id"]})
+        else:
+            why = "was deleted" if cur is None else "has had its genre changed"
+            plan.left_alone.append(f"Genre of track {r['track_id']} left alone: it {why} since the run.")
+
+    @staticmethod
+    def playlist_add(plan: UndoPlan, q, r: dict) -> None:
+        if r["skipped"]:
+            return
+        if _one(q, "SELECT ID FROM djmdSongPlaylist WHERE ID = :i", {"i": r["entry_id"]}) is None:
+            plan.left_alone.append(f"Track {r['track_id']} was already taken out of playlist "
+                                   f"{r['playlist_id']} in Rekordbox.")
+            return
+        plan.reversals.append({"type": "entry_remove", "entry_id": r["entry_id"],
+                               "playlist_id": r["playlist_id"], "track_no": r["track_no"]})
+        plan.notes.append(f"Track {r['track_id']} comes out of playlist {r['playlist_id']}; the tracks "
+                          "after it move up one place.")
+
+    @staticmethod
+    def playlist_create(plan: UndoPlan, q, r: dict) -> None:
+        if r["created"]:
+            plan.notes.append(f"The playlist {r['name']!r} stays in Rekordbox (empty unless you added tracks).")
+
+    @staticmethod
+    def track_add(plan: UndoPlan, q, r: dict) -> None:
+        # In this step a run never moves a file it adds a row for (W14.5), so the row
+        # already points at the file's place; the undo of the move run relinks it.
+        plan.remove_in_rekordbox.append({"track_id": r["track_id"], "path": r["path"]})
+        plan.notes.append(f"The track added for {r['path']} stays; remove it inside Rekordbox if you want.")
+
+    @staticmethod
+    def repoint(plan: UndoPlan, q, r: dict) -> None:
+        cur = _one(q, "SELECT ContentID FROM djmdSongPlaylist WHERE ID = :i", {"i": r["entry_id"]})
+        if r["mode"] == "in_place":
+            if cur is not None and cur[0] == r["keeper_id"]:
+                plan.reversals.append({"type": "repoint_back", "entry_id": r["entry_id"],
+                                       "from_id": r["keeper_id"], "to_id": r["dropped_id"]})
+            else:
+                plan.left_alone.append(f"Playlist entry {r['entry_id']} was changed since the run.")
+        elif cur is None:
+            plan.reversals.append({"type": "entry_reinsert", "row": r["removed_row"],
+                                   "playlist_id": r["playlist_id"], "track_no": r["track_no"]})
+        else:
+            plan.left_alone.append(f"Playlist entry {r['entry_id']} is already back.")
+
+    @staticmethod
+    def merge_stats(plan: UndoPlan, q, r: dict) -> None:
+        cur = _one(q, "SELECT DJPlayCount, Rating FROM djmdContent WHERE ID = :i", {"i": r["keeper_id"]})
+        if cur is None:
+            plan.left_alone.append(f"Track {r['keeper_id']} was deleted since the run.")
+            return
+        plays = r["plays_added"] if int(cur[0] or 0) >= r["plays_added"] else 0
+        rating = r["old_rating"] if cur[1] == r["merged_rating"] else None
+        if plays or rating is not None:
+            plan.reversals.append({"type": "stats_back", "track_id": r["keeper_id"], "plays_subtract": plays,
+                                   "rating_from": r["merged_rating"], "rating_to": rating})
+        if not plays and r["plays_added"]:
+            plan.left_alone.append(f"Play count of track {r['keeper_id']} left alone: it is lower than "
+                                   "what the run added.")
+        if rating is None and r["old_rating"] != r["merged_rating"]:
+            plan.left_alone.append(f"Rating of track {r['keeper_id']} left alone: changed since the run.")
+
+    @staticmethod
+    def unknown(plan: UndoPlan, q, r: dict) -> None:
+        plan.left_alone.append(f"An edit of type {r.get('type')!r} cannot be undone by this version.")
