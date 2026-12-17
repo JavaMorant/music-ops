@@ -408,15 +408,16 @@ def create_app(config: AppConfig) -> FastAPI:
 
     @app.get("/api/pulse")
     def get_pulse(last_n: int = 15) -> dict:
-        """Library intelligence from the desktop rekordbox DB (master.db)."""
+        """Library intelligence from the desktop rekordbox DB (master.db), read from a
+        snapshot (a private copy), never the live file (ruling W1)."""
+        from .. import pulse, rb_db
         try:
-            from pyrekordbox import Rekordbox6Database
-            from .. import pulse
-        except ImportError as exc:
-            return JSONResponse(status_code=503, content={"detail": f"pyrekordbox not installed: {exc}"})
-        try:
-            return pulse.pulse_json(Rekordbox6Database(), last_n=last_n)
-        except Exception as exc:  # rekordbox not found / locked
+            live = rb_db.locate_db(Path.home())
+            if live is None:
+                return JSONResponse(status_code=503, content={"detail": "no Rekordbox library found"})
+            with rb_db.snapshot(live) as snap:
+                return pulse.pulse_json(snap, last_n=last_n)
+        except Exception as exc:  # rekordbox not found / copy failed
             return JSONResponse(status_code=503, content={"detail": f"rekordbox DB unavailable: {exc}"})
 
     @app.get("/api/pulse/usb")

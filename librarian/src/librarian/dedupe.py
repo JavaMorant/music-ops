@@ -91,28 +91,33 @@ def _nclean(fp: Path) -> int:
 _SKIP_PLAYLISTS = {"CUE Analysis Playlist"}  # rekordbox-internal, not user playlists
 
 
-def rekordbox_playlists_by_path() -> dict[str, list[str]]:
+def rekordbox_playlists_by_path(live_db: Path | None = None) -> dict[str, list[str]]:
     """``{normalised abspath: [playlist names the track is in]}`` — best effort.
-    Empty dict if rekordbox/pyrekordbox is unavailable. Lets the UI show *which*
-    playlists each copy belongs to, and prefers a playlist-connected survivor."""
+    Empty dict if there is no Rekordbox library. Lets the UI show *which*
+    playlists each copy belongs to, and prefers a playlist-connected survivor.
+
+    Read with plain SQL from a snapshot (a private copy), never from the live
+    database (ruling W1). ``live_db`` is for tests; by default the library is
+    located from Rekordbox's own settings."""
     import collections
+    from . import rb_db
     try:
-        from pyrekordbox import Rekordbox6Database
-        from pyrekordbox.db6 import tables as T
-        db = Rekordbox6Database()
-        names = {str(pl.ID): pl.Name for pl in db.get_playlist()
-                 if getattr(pl, "Attribute", 0) == 0 and pl.Name not in _SKIP_PLAYLISTS}
-        by_content: dict[str, set[str]] = collections.defaultdict(set)
-        for r in db.session.query(T.DjmdSongPlaylist):
-            nm = names.get(str(r.PlaylistID))
-            if nm:
-                by_content[str(r.ContentID)].add(nm)
-        out: dict[str, list[str]] = {}
-        for c in db.get_content():
-            p = c.FolderPath or ""
-            if p:
-                out[norm_key(Path(p))] = sorted(by_content.get(str(c.ID), ()))  # engine key
-        return out
+        live = Path(live_db) if live_db is not None else rb_db.locate_db(Path.home())
+        if live is None:
+            return {}
+        with rb_db.snapshot(live) as snap:
+            names = {str(i): n for i, n in snap.query("SELECT ID, Name FROM djmdPlaylist WHERE Attribute = 0")
+                     if n not in _SKIP_PLAYLISTS}
+            by_content: dict[str, set[str]] = collections.defaultdict(set)
+            for pid, cid in snap.query("SELECT PlaylistID, ContentID FROM djmdSongPlaylist"):
+                nm = names.get(str(pid))
+                if nm:
+                    by_content[str(cid)].add(nm)
+            out: dict[str, list[str]] = {}
+            for cid, p in snap.query("SELECT ID, FolderPath FROM djmdContent"):
+                if p:
+                    out[norm_key(Path(p))] = sorted(by_content.get(str(cid), ()))  # engine key
+            return out
     except Exception:
         return {}
 

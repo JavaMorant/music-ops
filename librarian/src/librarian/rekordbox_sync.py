@@ -27,19 +27,31 @@ def rekordbox_running() -> bool:
     return bool(r.stdout.strip())
 
 
-def backup_db(dst: Path) -> Path:
+def backup_db(dst: Path, src_dir: Path | None = None) -> Path:
     dst.mkdir(parents=True, exist_ok=True)
-    for f in RB_DIR.glob("master.db*"):
+    for f in (src_dir or RB_DIR).glob("master.db*"):
         shutil.copy2(f, dst / f.name)
     return dst
 
 
-def _guard(dry_run: bool, backup_to: Path | None):
+def _guard(dry_run: bool, backup_to: Path | None, *, live_db: Path | None = None, probes=None):
+    """The writer's own guard (rulings W1, W4 a-c): refuses while any process named
+    "rekordbox..." runs, while any process (this one included) holds master.db or its
+    -wal/-shm, or while those side files exist. A pyrekordbox database open on the
+    live file holds it, so these direct writes are refused: database writes go
+    through ``rb_db`` (``rb_run``) only."""
     if dry_run:
         return
-    if rekordbox_running():
-        raise RekordboxOpenError("rekordbox is running — quit it before writing to the database")
-    backup_db(backup_to or (Path.home() / "DJ" / "_rb-db-backup"))
+    from . import rb_db
+    from .rb_probes import real_probes
+
+    live = Path(live_db) if live_db is not None else rb_db.locate_db(Path.home())
+    if live is None:
+        raise RekordboxOpenError("No Rekordbox library was found on this Mac.")
+    found = rb_db.live_refusals(live, probes or real_probes(), space=False)
+    if found:
+        raise RekordboxOpenError(str(found[0]))
+    backup_db(backup_to or (Path.home() / "DJ" / "_rb-db-backup"), live.parent)
 
 
 def _norm(s):
