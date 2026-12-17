@@ -9,7 +9,7 @@ A wrong merge loses a version the DJ plays; a missed duplicate costs a few
 megabytes. So every signal may only SPLIT a candidate group, never widen one,
 and for two files the engine reaches exactly one verdict:
 
-  * same      — same artist identity (or AcoustID MBID), same core title,
+  * same      — same artist identity, same core title,
                 identical version signature, both lengths known and within
                 SAME_MAX_S. Only this verdict produces a drop (QUARANTINE).
   * review    — not provably different and not provably the same: lengths
@@ -21,8 +21,10 @@ and for two files the engine reaches exactly one verdict:
                 apart, or a different artist / core title. Never related.
 
 The version signature and the length always come from the file itself (its own
-tag title, else its filename), never from an AcoustID canonical title: an MBID
-may confirm a recording, it can never override a signature or a length.
+tag title, else its filename), never from an AcoustID canonical title, and so
+does the artist identity. An MBID may only split: two files whose MBIDs differ
+(or only one of which has one) are at most review. It never stands in for the
+artist, the core title, the signature or the length.
 
 Keep selection within a group: rating → lossless → audio-only over video →
 bitrate → size → original name over a "(1)"/" copy" name → not in a
@@ -69,6 +71,7 @@ class FileInfo:
     length_s: float | None = None     # None or 0 = unknown (never "same")
     tag_title: str | None = None      # the file's own title tag, when known
     title_source: str = "tags"        # where ``title`` came from: tags|filename|acoustid
+    own_artist: str | None = None     # the file's own artist when ``artist`` came from a lookup
 
     @property
     def lossless(self) -> bool:
@@ -128,19 +131,16 @@ def _facts(fi: FileInfo) -> _Facts:
     title = own_title(fi)
     d = V.describe(title, fi.path.stem)
     sig = d.signature
-    if fi.mbid:
-        # The fingerprint is the identity; the file's own signature and length
-        # still split. Generic/filename rules are about textual identity only.
-        scope = ("mbid", fi.mbid, sig.words, sig.numbers)
-        klass = scope + (sig.soft, fi.video)
-        return _Facts(fi, scope, klass, sig, _length(fi), False)
     if d.core is None:
         return _Facts(fi, None, ("unique", str(fi.path)), sig, _length(fi), True)
-    artist, credits = V.split_artist(fi.artist)
+    # The artist identity is the file's own (tag, else filename), never an
+    # AcoustID canonical artist; the MBID only splits (it sits in ``klass``).
+    artist, credits = V.split_artist(fi.own_artist if fi.own_artist is not None
+                                     else fi.artist)
     soft = tuple(sorted(set(sig.soft) | (set(credits) if artist else set())))
     sig = V.Signature(sig.words, sig.numbers, soft)
     scope = ("vt", artist, d.core, sig.words, sig.numbers)
-    klass = scope + (soft, fi.video,
+    klass = scope + (soft, fi.video, fi.mbid or "",
                      d.stem if artist is None else None,      # R6: no artist → same file name
                      fi.size if d.generic else None)          # R6: generic → same byte size
     return _Facts(fi, scope, klass, sig, _length(fi), d.generic)
@@ -151,7 +151,7 @@ def dedup_key(fi: FileInfo) -> tuple:
     f = _facts(fi)
     if f.scope is None:
         return ("unique", str(fi.path), f.sig.text())
-    if f.scope[0] == "mbid":
+    if fi.mbid:
         return ("mbid", fi.mbid, f.sig.text())
     return ("vt", f.scope[1] or "", f.scope[2], f.sig.text())
 
@@ -188,6 +188,8 @@ def _why(a: _Facts, b: _Facts) -> str:
         bits.append("differs only by a credit/original-mix/year qualifier")
     if a.fi.video != b.fi.video:
         bits.append("audio vs video container")
+    if (a.fi.mbid or "") != (b.fi.mbid or ""):
+        bits.append("AcoustID recordings differ or are unknown")
     if a.scope and a.scope[0] == "vt" and b.scope and b.scope[0] == "vt":
         if a.klass[-2] != b.klass[-2]:
             bits.append("no artist and different filenames")

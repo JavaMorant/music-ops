@@ -409,12 +409,9 @@ def test_t7_acoustid_identity_never_erases_the_files_own_version(tmp_path):
     assert drops(groups) == [] and reviews(groups) == []
 
 
-def test_t7_one_mbid_one_signature_equal_lengths_is_one_drop(tmp_path):
-    ident = Identity("Nelly Furtado", "Promiscuous", "acoustid", 0.9, "MBID-1")
-    a = wav(tmp_path / "a" / "Promiscuous.mp3", 240.0)
-    b = wav(tmp_path / "b" / "track 07.mp3", 240.5)
-    groups = plan_groups([organise._file_info(a, ident), organise._file_info(b, ident)])
-    assert len(drops(groups)) == 1
+# (The old "one MBID, one signature, equal lengths is one drop" test merged
+# 'Promiscuous' and 'track 07' on the fingerprint alone; that widening is gone.
+# See test_dedup_review_fixes.py for the MBID rules that replace it.)
 
 
 def test_t7_mbid_never_overrides_length():
