@@ -237,3 +237,30 @@ def test_gap_an_unhinted_filename_tail_beside_the_tag_title():
 
 def test_an_en_dash_tag_tail_reads_like_a_hyphen_tail():
     assert V.signature("Song – Radio Edit") == V.signature("Song - Radio Edit")
+
+
+# ---- should-fix (test gap c): order independence across classes and scopes
+
+def test_order_independence_with_review_links_across_classes_and_scopes():
+    import random
+
+    from test_dedup_version_safe import outcome
+
+    files = []
+    for t in ("Song", "Song (feat. B)", "Song (Original Mix)", "Song (Intro Dirty)",
+              "Other", "Other (2011)"):
+        for i, (length, ext, mbid) in enumerate([(200.0, "mp3", None), (201.0, "mp3", "M1"),
+                                                  (209.0, "mp4", None), (None, "mp3", None),
+                                                  (230.0, "m4a", "M2")]):
+            files.append(FileInfo(Path(f"/lib/{i}/{t}.{ext}"), "A", t, tag_title=t,
+                                  length_s=length, size=1000 + i, mbid=mbid))
+    base = outcome(plan_groups(files))
+    rng = random.Random(7)
+    for _ in range(10):
+        shuffled = files[:]
+        rng.shuffle(shuffled)
+        assert outcome(plan_groups(shuffled)) == base
+    groups = plan_groups(files)
+    seen = [g.keep.path for g in groups] + [d.path for g in groups for d in g.drops]
+    assert sorted(seen) == sorted(f.path for f in files)
+    assert reviews(groups), "the set must exercise review links"
