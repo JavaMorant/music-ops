@@ -264,3 +264,35 @@ def test_order_independence_with_review_links_across_classes_and_scopes():
     seen = [g.keep.path for g in groups] + [d.path for g in groups for d in g.drops]
     assert sorted(seen) == sorted(f.path for f in files)
     assert reviews(groups), "the set must exercise review links"
+
+
+# ---- R3b: known version and stem words directly after the tag title's text
+
+@pytest.mark.parametrize("a,b,title", [
+    ("A - Song Instrumental", "A - Song", "Song"),
+    ("A - Song Clean", "A - Song Dirty", "Song"),
+    ("A - Song-Instrumental", "A - Song", "Song"),
+    ("A - Song-vocals", "A - Song-drums", "Song"),
+    ("A - Song_vocals", "A - Song_drums", "Song"),
+    ("Song - Clean", "Song - Dirty", "Song - Instrumental"),
+])
+def test_known_version_words_after_the_tag_title_in_the_filename_split(a, b, title):
+    groups = plan_groups([_tagged(a, title), _tagged(b, title)])
+    assert drops(groups) == [] and reviews(groups) == []
+
+
+@pytest.mark.parametrize("a,b,title", [
+    ("A - Song (Radio Edit)", "Song – Radio Edit", "Song"),
+    ("A - Song Instrumental", "A - Song Instrumental (1)", "Song Instrumental"),
+    ("A - Each Other", "A - Each Other (1)", "Each Other"),
+    ("A - Live", "A - Live (1)", "Live"),
+    ("A - Song - Instrumental", "A - Song Instrumental", "Song - Instrumental"),
+])
+def test_known_version_words_after_the_tag_title_still_merge_true_copies(a, b, title):
+    assert len(drops(plan_groups([_tagged(a, title), _tagged(b, title)]))) == 1
+
+
+def test_a_version_word_in_both_tag_title_and_filename_is_counted_once():
+    assert V.signature("Song Instrumental", "A - Song Instrumental").words == ("instrumental",)
+    assert V.signature("Song - Instrumental", "Song - Instrumental").words == ("instrumental",)
+    assert V.signature("Song (Instrumental)", "A - Song Instrumental").words == ("instrumental",)

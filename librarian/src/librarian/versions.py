@@ -317,6 +317,38 @@ def _brackets(text: str) -> list[str]:
     return [m.group(0)[1:-1] for m in _BRACKET_RE.finditer(text or "")]
 
 
+# R3b: known version and stem words that DIRECTLY follow the tag title's text in
+# the filename stem ("A - Song Instrumental", "Song-vocals", "Song_drums"). Only
+# this vocabulary is read; any other trailing word ("A - Song - Amapiano") stays
+# unmined, as on the real library those are mostly the same recording.
+STEM_WORDS = ("vocals", "vocal", "drums", "bass", "piano", "guitar", "other",
+              "instrumental", "acapella", "melody", "keys", "synth", "fx")
+_AFTER_TITLE_RE = re.compile(
+    r"[\s\-_–—]+("
+    + "|".join(re.escape(t) for t in sorted(set(_VERSION_TOKENS) | set(STEM_WORDS),
+                                             key=len, reverse=True))
+    + r")(?![^\W_])")
+
+
+def _words_after_title(title_text: str, stem: str) -> str:
+    """The run of known version / stem words right after the last occurrence
+    of the title's text in the bracket-free stem ("" when there is none)."""
+    toks = [w for _, w in _tokens(title_text)]
+    if not toks or not stem:
+        return ""
+    s = _fold(_BRACKET_RE.sub(" ", clean_stem(stem)))
+    anchor = re.compile(r"(?<![^\W_])" + r"[\W_]+".join(re.escape(t) for t in toks)
+                        + r"(?![^\W_])")
+    found = list(anchor.finditer(s))
+    if not found:
+        return ""
+    pos, out = found[-1].end(), []
+    while (m := _AFTER_TITLE_RE.match(s, pos)):
+        out.append(m.group(1))
+        pos = m.end()
+    return " ".join(out)
+
+
 def signature(title: str, stem: str = "", *, core_part: str | None = None) -> Signature:
     """Version signature of a title (the file's own tag title, or its
     filename-parsed title) plus the bracketed segments of its filename stem and
@@ -366,6 +398,9 @@ def signature(title: str, stem: str = "", *, core_part: str | None = None) -> Si
             ftail = None
         if ftail is not None and ftail not in fsegs:
             fsegs.append(ftail)
+    after = _words_after_title(rest, stem)
+    if after and after not in fsegs:
+        fsegs.append(after)
     for seg in fsegs:
         w, n, s, pr = _segment(seg, part)
         if (collections.Counter(w) <= collections.Counter(words)
