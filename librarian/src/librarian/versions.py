@@ -86,8 +86,11 @@ def base_title(title: str) -> str:
     t = _fold(title)
     m = _PART_RE.search(t)
     part_sig = f"{_PART_CANON[m.group(1)]}{m.group(2)}" if m else ""
-    t = _FEAT_RE.sub("", t)
+    # Brackets first: an unbracketed feat strips to the end of the string, so a
+    # "(feat X)" bracket must be gone before that, or it would swallow whatever
+    # follows it ("Outside (feat X)-guitar" must not key to "outside").
     t = _BRACKET_RE.sub(" ", t)
+    t = _FEAT_RE.sub("", t)
     t = _VERSION_RE.sub(" ", t)
     t = _SOURCE_RE.sub(" ", t)
     # Strip any part marker from the body too, so a bracketed "(Pt 2)" and an
