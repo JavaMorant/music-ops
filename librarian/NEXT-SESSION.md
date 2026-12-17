@@ -14,9 +14,12 @@ START HERE: read `librarian/PROGRESS.md` (newest first), then the Decision Spec 
   `~/dev/librarian-build/work/step2-workflow-v4.js`, stopped by the lead at the travel stop.
   - Done and committed: the core (`rb_db.py`, `rb_probes.py`, `rb_run.py`, `rb_undo.py`, tests incl. a copy of his
     real database) and the engine running and undoing database plans.
-  - In progress when stopped, UNCOMMITTED in the worktree: the "one door" changes (`dedupe.py`, `pulse.py`,
-    `pulse_usb.py`, `organise.py`, `rekordbox_sync.py`, `webapp/app.py`, `tests/test_one_door.py`). They may be half
-    done: run the suite before trusting them.
+  - UPDATE 12:46, final state at the stop: the lead stopped the run at 12:45 with the worktree CLEAN at 5d92855
+    (11 commits, pushed). The second builder had also committed the "one door" changes, the two commands
+    (`rekordbox-status`, `rekordbox-edits`), the engine tests on a copy of his real database and a first-run rehearsal
+    (`~/dev/librarian-build/out/step2/rehearsal.md`). Lead's own run of the branch's suite at the stop: 385 passed,
+    3 skipped. The second builder never filed its report, so treat its list as unchecked: the next thing is the
+    independent review, not more building.
   - To resume: first merge `main` into the branch (step 1 landed after it branched; `webapp/app.py` and `organise.py`
     were touched by both), then relaunch the same script WITHOUT a run id (the builders' brief tells them to read the
     branch, keep what is right and carry on), or resume run `wf_f48b62a2-b04` if this session is still alive.
