@@ -2,6 +2,33 @@
 
 Newest first. Times come from the clock.
 
+## Thu 17 Dec 2026 12:38: stopping for his travel (he leaves 12:50; the Mac is on battery and goes with him)
+
+- Step 1 (duplicate rules) is MERGED into `main` (merge 5dc758e) and pushed. Suite on `main`: 500 passed, 3 skipped,
+  2 expected failures. This was the Sat 19 Dec target.
+- Step 2 (Rekordbox writer) is mid-build on `feat/librarian-rb-db` (pushed up to 0208ff6). The core builder finished:
+  snapshot, guard, backup, scratch copy, edit types 1 to 5, verify, swap, settling interrupted runs, logical undo, and
+  tests on a copy of his real database. The engine now runs and undoes database plans. The second builder was in the
+  middle of the "one door" changes (moving the old live readers onto copies) when the run was stopped; those edits are
+  uncommitted in `~/dev/music-ops-wt-lib-rb`. NOT yet done: the rest of the second builder's list, the independent
+  review, the fix round, the lead's own review, the supervised first run. Nothing has touched his real Rekordbox.
+- Resume: see `NEXT-SESSION.md`. Workflow run `wf_f48b62a2-b04`, script
+  `~/dev/librarian-build/work/step2-workflow-v4.js`.
+- Learned with Rekordbox closed (11:58 to 12:00): every Rekordbox process exits with the app, the side files go, and
+  nothing else holds the database. A clean copy from 12:00 is in the fixtures folder.
+- Waiting on him: "copy" (30 surviving versions on DIBSSS to the SSD; not done without his word); his reading of the
+  lost-versions list in the vault inbox.
+
+| Target | What | State |
+|---|---|---|
+| Sat 19 Dec | Duplicate rules (versions, non-Latin titles, length) | done, on main (17 Dec) |
+| Tue 22 Dec | Rekordbox writer, proven on copies, then one real run with him watching | core built; integration mid-way; review to come |
+| Sun 27 Dec | The window: new music in and duplicates, from a double-click | draft rules written |
+| Wed 30 Dec | Sets written into Rekordbox; history reading safe copies | not started |
+| Thu 31 Dec | He runs the whole loop | not started |
+
+ETA to full completion: Thu 31 Dec 2026 (unchanged; step 1 landed two days early).
+
 ## Thu 17 Dec 2026 12:14: step 1 (duplicate rules) reviewed and passed
 
 - Independent reviewer: 3,066 real pairs from his library and 156 invented ones. It found 14 wrong merges, all in two

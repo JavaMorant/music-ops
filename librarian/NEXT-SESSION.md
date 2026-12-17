@@ -1,21 +1,30 @@
 # Librarian December build: next session
 
 START HERE: read `librarian/PROGRESS.md` (newest first), then the Decision Spec at
-`~/Skye/00-Inbox/grill-dj-librarian-app-2026-12-17.md`. Written Thu 17 Dec 2026 12:01; he travels about 12:45 today.
+`~/Skye/00-Inbox/grill-dj-librarian-app-2026-12-17.md`. Written Thu 17 Dec 2026 12:39, at the stop for his travel
+(he said "go until 12:50"; the Mac went onto battery at about 12:38 and goes with him).
 
-## In flight when this was written
+## State at the stop
 
-- Step 1, duplicate rules: DONE on `feat/librarian-dedupe-rules` (reviewed, fixed, rechecked, lead's own check;
-  suite 500 passed, 3 skipped, 2 expected failures). See PROGRESS.md for whether the merge into `main` has happened;
-  if not: in `~/dev/music-ops-wt-serve` run `git merge --no-ff feat/librarian-dedupe-rules`, run the suite, push.
+- Step 1, duplicate rules: DONE and MERGED into `main` (merge 5dc758e, pushed). Suite on `main`: 500 passed, 3 skipped,
+  2 expected failures. The worktree `~/dev/music-ops-wt-lib` (branch `feat/librarian-dedupe-rules`) is no longer needed.
 - Step 2, Rekordbox writer: branch `feat/librarian-rb-db` in `~/dev/music-ops-wt-lib-rb` (wrapper
-  `~/dev/librarian-build/bin/lpy-rb`). Rules: `~/dev/librarian-build/notes/rb-writer-rulings.md` (version 4, final after two reads).
-  Workflow run `wf_f48b62a2-b04`, script `~/dev/librarian-build/work/step2-workflow-v4.js`: core module, engine
-  integration, review, fix, recheck. If the Mac slept mid-run, resume it with that script
-  and run id; the builders' brief tells them to carry on from whatever is on the branch.
-  After it: the lead's own review (the Fable gate), then the supervised first run with him at the Mac
-  (steps in the rules file). Nothing writes to his real Rekordbox before that.
-- Step 3 onward, the window: draft rules in `~/dev/librarian-build/notes/window-rulings-draft.md`.
+  `~/dev/librarian-build/bin/lpy-rb`), pushed up to 0208ff6. Rules: `~/dev/librarian-build/notes/rb-writer-rulings.md`
+  (version 4, final after two reads). Workflow run `wf_f48b62a2-b04`, script
+  `~/dev/librarian-build/work/step2-workflow-v4.js`, stopped by the lead at the travel stop.
+  - Done and committed: the core (`rb_db.py`, `rb_probes.py`, `rb_run.py`, `rb_undo.py`, tests incl. a copy of his
+    real database) and the engine running and undoing database plans.
+  - In progress when stopped, UNCOMMITTED in the worktree: the "one door" changes (`dedupe.py`, `pulse.py`,
+    `pulse_usb.py`, `organise.py`, `rekordbox_sync.py`, `webapp/app.py`, `tests/test_one_door.py`). They may be half
+    done: run the suite before trusting them.
+  - To resume: first merge `main` into the branch (step 1 landed after it branched; `webapp/app.py` and `organise.py`
+    were touched by both), then relaunch the same script WITHOUT a run id (the builders' brief tells them to read the
+    branch, keep what is right and carry on), or resume run `wf_f48b62a2-b04` if this session is still alive.
+  - Still to come: the rest of the second builder's list, the independent review, the fix round, the lead's own
+    review (the Fable gate), then the supervised first run with him at the Mac (steps in the rules file). Nothing
+    writes to his real Rekordbox before that.
+- Step 3 onward, the window: draft rules in `~/dev/librarian-build/notes/window-rulings-draft.md`. Branch it from
+  `main` once step 2 has merged.
 
 ## Learned today with Rekordbox closed (11:58 to 12:00)
 
@@ -27,9 +36,11 @@ START HERE: read `librarian/PROGRESS.md` (newest first), then the Decision Spec 
 
 ## Waiting on him
 
-- Does the Mac stay on while he travels, or go with him?
-- "copy": whether to copy the surviving versions off the sticks onto the SSD. 26 of the 35 are on DIBSSS (177 MB),
-  plan in `~/dev/librarian-build/work/recover/copy-plan.tsv`; 9 more show only as cloud-only files in iCloud.
+- When he is back at the Mac with the SSD plugged in: the supervised first run of the writer needs him for about
+  twenty minutes (Rekordbox closed, sticks unplugged, on mains).
+- "copy": whether to copy the surviving versions off the sticks onto the SSD. 30 of the 35 are on DIBSSS (207 MB),
+  plan in `~/dev/librarian-build/work/recover/copy-plan.tsv`; 5 more (4 track names) show only as cloud-only files in
+  iCloud. Not done without his word. Until then a stick sync could remove them: the stick is their only copy.
 - Samples in `~/Downloads`: my default is to list them un-ticked and leave them alone.
 
 ## Safety rules that carry over
