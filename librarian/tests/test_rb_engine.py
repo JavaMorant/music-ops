@@ -405,3 +405,12 @@ def test_engine_keeps_safe_move_for_db_undo(lib, live, runs, monkeypatch):
         _undo(journal, runs, live)
     assert (lib / "a.mp3").read_bytes() == b"someone put a file here"
     assert engine._safe_move is not None
+
+
+def test_case_only_rename_relinks_and_undoes(lib, live, runs):
+    plan = Plan(library_root=lib, actions=[Action(MOVE, lib / "c.mp3", lib / "C.mp3", "case")],
+                rekordbox_db=True)
+    journal = _apply(plan, runs, live)
+    assert _rows(live)["3"][0] == str(lib / "C.mp3")
+    _undo(journal, runs, live)
+    assert _rows(live)["3"][0] == str(lib / "c.mp3")
