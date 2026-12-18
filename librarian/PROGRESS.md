@@ -2,6 +2,41 @@
 
 Newest first. Times come from the clock.
 
+## Fri 18 Dec 2026 09:53: fix round 2 done; "nothing left behind" building; Sets and History ruled, starting next
+
+- Fix round 2 is on `feat/librarian-window` at d77dd58, pushed. The lead's own run of the suite: 982 passed, 3 skipped,
+  2 expected failures. Built: an interrupted undo always finishes (U1); plays taken back per copy (W13a); a refused run
+  leaves no stray backup (W5a); clean and dirty edits are versions (N3b-1); the words after an undo are true, one line
+  per file (U2). Screenshots: `~/dev/librarian-build/out/window/fix2/`.
+- The skeptic read the draft "nothing left behind" rulings: do not build as written; three blocking faults (the
+  exchange wrote one row's path twice; the undo would have put My Tags back onto a dying entry; the library entry's
+  Genre was lost) and seven smaller ones, each with a small fix. All applied; the rulings are FINAL
+  (`window-rulings.md` L1 to L8, D2a, D2b; `rb-writer-rulings.md` "Version 5 additions": W14.8 My Tags follow, W14.9
+  history follows, W14.10 a cleared copy's entry takes the library copy, only for the same audio at the same place).
+- Building now, run `wf_722d8f09-e56` (script `~/dev/librarian-build/work/follow.js`): the writer half, then the
+  pages, one independent review, a fix round, a words pass (the polish list); beside it, in the second worktree, the
+  Dock icon's script (ruling G9a).
+- History and Sets: both scouts are back (`notes/scout/history.md`, `sets.md`) and the rulings are written
+  (`~/dev/librarian-build/notes/sets-history-rulings.md`). What changes from what he accepted: Rekordbox holds his play
+  history only since the June 2026 rebuild (592 plays in 39 sessions, all read in on three days in December; 71 older
+  lists are empty), and a session's date is the day its stick was read in. So History counts in sessions (last 10,
+  last 30, everything) instead of 30 and 90 days, and "not played yet" covers music got since June. Sets keeps the
+  existing ordering engine, takes its tracks from Rekordbox's own analysis, and writes a playlist through the two
+  reviewed edits. Script ready: `~/dev/librarian-build/work/sets-history.js` (History, Sets, one review, fixes); it
+  starts in `~/dev/music-ops-wt-lib-sets` when the Dock icon builder has finished there.
+- Still owed before `main`: the lead's checks; the second safety gate (Fable) on everything the apply paths added; a
+  latch so that no page can write to Rekordbox before the first supervised run (to be ruled as G14); merge.
+
+| Target | What | State |
+|---|---|---|
+| Sat 19 Dec | Duplicate rules (versions, non-Latin titles, length) | done, on main (17 Dec) |
+| Tue 22 Dec | Rekordbox writer, proven on copies, then one real run with him watching | on main (18 Dec); the real run waits for him and the SSD |
+| Sun 27 Dec | The window: new music in and duplicates, from a double-click | built and reviewed on test data; "nothing left behind" building; then the safety gate |
+| Wed 30 Dec | Sets written into Rekordbox; history reading safe copies | ruled; builders start this morning |
+| Thu 31 Dec | He runs the whole loop | not started |
+
+ETA to full completion: Thu 31 Dec 2026.
+
 ## Fri 18 Dec 2026 08:49: the window files, clears and sets aside on test data; fix round 2 and three reads running
 
 - Run `wf_b7e1b72e-431` finished (two builders, one review, a fix round, a recheck). `feat/librarian-window` is at
