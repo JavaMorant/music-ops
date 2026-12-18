@@ -190,3 +190,15 @@ def test_not_played_newest_first_and_capped_per_group():
     pf = facts(es, [])
     g = H.not_played(pf, per_group=3)["groups"][0]
     assert [t["id"] for t in g["tracks"]] == ["5", "4", "3"] and g["more"] == 2 and g["count"] == 5
+
+
+def test_not_played_yet_lists_a_recording_through_its_kept_copy_never_a_set_aside_one():
+    lib = "/Volumes/SSD/Music/Library"
+    aside = entry(50, title="Pair Song", cues=1, got="2026-08-01")
+    kept = entry(90, title="Pair Song", cues=1, got="2026-08-01")
+    lone = entry(66, title="Only Aside", got="2026-08-01")
+    aside.path, kept.path, lone.path = (f"{lib}/_quarantine/Pair Song.mp3", f"{lib}/House/Pair Song.mp3",
+                                        f"{lib}/_quarantine/Only Aside.mp3")
+    pf = PlayFacts(entries={e.id: e for e in (aside, kept, lone)}).locate(Path(lib))
+    got = H.not_played(pf)
+    assert got["count"] == 1 and [t["id"] for g in got["groups"] for t in g["tracks"]] == ["90"]

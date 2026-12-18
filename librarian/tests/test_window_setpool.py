@@ -211,3 +211,20 @@ def test_a_genre_that_runs_out_leaves_its_places_out_and_the_rest_still_comes():
     got = [next(iter(s.candidate.genres)) for s in plan.slots]
     assert got == ["Amapiano", "Amapiano", "House", "House", "House", "House"] and not plan.unmatched
     assert "12" in _ids(plan)
+
+
+# --- set-aside copies (Duplicates' <library>/_quarantine) count as outside the library -------------------
+def test_a_set_aside_copy_is_never_proposed_and_never_shown_over_the_kept_copy():
+    """A copy in the library's set-aside folder is not in the library (the scanners' own rule,
+    ``paths.is_track_file``): it never wins the shown-entry tie over the kept copy, and a lone
+    set-aside copy is left out of the pool for its place. Hidden folders the same."""
+    aside = _e(50, LIB / "_quarantine" / "Pair - Song.mp3", "Song", "Pair", cues=1)
+    kept = _e(90, LIB / "House" / "Pair - Song.mp3", "Song", "Pair", cues=1)
+    lone = _e(66, LIB / "_quarantine" / "Solo - Gone.mp3", "Gone", "Solo")
+    hidden = _e(67, LIB / ".librarian" / "runs" / "x" / "Hid - Den.mp3", "Den", "Hid")
+    pool = SP.build_pool(_pf([aside, kept, lone, hidden]), _facts(), library=LIB, sources=[DL])
+    song = pool.candidate("50")
+    assert song is pool.candidate("90") and song.entry_id == "90" and song.place == "library"
+    assert pool.candidate("66") is None and pool.candidate("67") is None
+    assert pool.left_out == {SP.PLACE: 2}
+    assert aside.place == "elsewhere" and kept.place == "library"

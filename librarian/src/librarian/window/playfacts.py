@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Iterable
 
-from ..paths import norm_key
+from ..paths import STATE_DIRNAMES, norm_key
 
 LIBRARY, SOURCE, ELSEWHERE = "library", "source", "elsewhere"
 FOLD_SECONDS = 2  # P2: lengths within two seconds
@@ -97,7 +97,9 @@ class PlayFacts:
         for e in self.entries.values():
             k = norm_key(Path(e.path))
             if lib and k.startswith(lib):
-                e.place = LIBRARY
+                # The scanners' own rule (paths.is_track_file): a file in a hidden or state folder
+                # inside the library (the set-aside folder, the runs' backups) is not a library track.
+                e.place = ELSEWHERE if _state_or_hidden(k[len(lib):]) else LIBRARY
             elif any(k.startswith(s) for s in srcs):
                 e.place = SOURCE
             else:
@@ -115,6 +117,16 @@ class PlayFacts:
 
 def _prefix(folder) -> str:
     return norm_key(Path(folder)).rstrip(os.sep) + os.sep
+
+
+_STATE = frozenset(n.casefold() for n in STATE_DIRNAMES)
+
+
+def _state_or_hidden(rest: str) -> bool:
+    """``rest`` (a path below the library, in the window's form): is the file hidden, or in a
+    hidden folder or a state folder such as the set-aside folder?"""
+    parts = rest.split(os.sep)
+    return any(p.startswith(".") for p in parts) or any(p in _STATE for p in parts[:-1])
 
 
 def _date(value) -> str | None:
