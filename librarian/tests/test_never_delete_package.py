@@ -8,8 +8,8 @@ until someone reads it and either makes it safe or explains it; a stale entry
 fails too, so the list never drifts from the code.
 
 Call sites that CAN destroy or silently replace a user's audio file are not
-allowed: they live in ``KNOWN_UNSAFE`` and the strict xfail at the bottom keeps
-them visible until they are fixed.
+allowed: ``KNOWN_UNSAFE`` is empty, and the test at the bottom keeps it so (the
+two sites once listed there now use the engine's never-replacing rename).
 
 Sites are keyed by (module, enclosing function, call) and counted, so the list
 survives line moves but not new calls.
@@ -230,29 +230,19 @@ ALLOWED: dict[tuple[str, str, str], tuple[int, str]] = {
     ),
     ("webapp/app.py", "_stream_to", ".unlink()"): (
         2,
-        "deletes only the upload's own half-written '<name>.<pid>.part' temp file "
-        "(over the size limit, or leftover after the rename)",
+        "deletes only the upload's own hidden '.<name>.<uuid>.part' temp file, made new by it "
+        "(over the size limit, or left when a file at the destination refused the rename)",
     ),
 }
 
 # Call sites that can destroy or silently replace a user's audio file. NOT
 # allowed; listed so the suite stays green while they are open, and kept honest
 # by the strict xfail below.
-KNOWN_UNSAFE: dict[tuple[str, str, str], tuple[int, str]] = {
-    ("ingest.py", "apply_ingest", "os.rename"): (
-        2,
-        "scout F12: raw os.rename outside the engine (no journal, no undo, no "
-        "backup). The survivor's dest is chosen at plan time; os.rename silently "
-        "replaces a file that exists there by apply time. The quarantine rename "
-        "re-checks just before, so only a race is left there.",
-    ),
-    ("webapp/app.py", "_stream_to", "os.replace"): (
-        1,
-        "upload: dest is checked free before a long stream, then os.replace "
-        "overwrites whatever is there; two concurrent uploads of the same name "
-        "(same process, so the same '.part' temp) can replace one with the other.",
-    ),
-}
+KNOWN_UNSAFE: dict[tuple[str, str, str], tuple[int, str]] = {}
+# The two sites that were here (ingest.apply_ingest's raw os.rename, the old upload's
+# os.replace in webapp/app.py _stream_to) now place each file with engine._place_excl, the
+# never-replacing rename (window rulings, "Nothing in the package can replace a file").
+FIXED = (("ingest.py", "apply_ingest", "os.rename"), ("webapp/app.py", "_stream_to", "os.replace"))
 
 
 def test_package_delete_and_replace_calls_are_all_accounted_for():
@@ -311,7 +301,8 @@ def test_the_detector_sees_each_kind_of_call(tmp_path: Path):
     ])
 
 
-@pytest.mark.xfail(strict=True, reason="open: see KNOWN_UNSAFE (ingest raw os.rename, upload os.replace)")
 def test_no_known_unsafe_call_sites_remain():
     found = package_sites()
-    assert not [k for k in KNOWN_UNSAFE if found.get(k)]
+    assert KNOWN_UNSAFE == {}
+    assert not [k for k in FIXED if found.get(k)]
+    assert not [k for k in found if k[:2] in {f[:2] for f in FIXED} and k[2] in ("os.rename", "os.replace", ".rename()", ".replace()")]

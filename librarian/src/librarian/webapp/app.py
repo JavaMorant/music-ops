@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field
 
 from .. import ai
 from ..cleanup import build_cleanup_plan
-from ..engine import EngineError, _within, apply_plan, undo_run
+from ..engine import EngineError, _place_excl, _within, apply_plan, undo_run
 from ..inbox import InboxError, build_inbox_plan
 from ..journal import DONE, REVERTED, UNDONE, list_runs
 from ..metadata import read_meta
@@ -450,7 +450,12 @@ def create_app(config: AppConfig, window=None) -> FastAPI:
                 rejected.append({"name": upload.filename, "reason": "rejected path"})
                 continue
             reserved.add(norm_key(dest))  # same key collision_free tests against
-            written = _stream_to(upload, dest, cfg.max_upload_bytes)
+            try:
+                written = _stream_to(upload, dest, cfg.max_upload_bytes)
+            except EngineError:  # a file appeared there while this one was arriving
+                rejected.append({"name": upload.filename,
+                                 "reason": f"a file is already at {dest.name} in the Inbox, so it was not replaced"})
+                continue
             if written is None:
                 rejected.append({"name": upload.filename, "reason": "exceeds size limit"})
                 continue
@@ -822,16 +827,19 @@ def create_app(config: AppConfig, window=None) -> FastAPI:
 
 
 def _stream_to(upload: UploadFile, dest: Path, max_bytes: int) -> int | None:
-    """Stream an upload to a temp ``.part`` then atomically rename into ``dest``.
+    """Stream an upload to its own hidden temp ``.part`` file, then move it into ``dest``
+    with the engine's never-replacing rename.
 
-    Returns bytes written, or None (and cleans up) if it exceeds ``max_bytes``.
-    The ``.part`` suffix isn't an audio extension, so a dropped connection never
-    leaves a half-written file that a later scan would treat as real.
+    Returns bytes written, or None (and cleans up) if it exceeds ``max_bytes``. Raises
+    ``EngineError`` (and cleans up) when a file is at ``dest`` by then: it is never replaced.
+    The ``.part`` suffix isn't an audio extension, so a dropped connection never leaves a
+    half-written file that a later scan would treat as real; each upload has its own temp
+    name, made new ("x"), so two uploads never share one.
     """
-    tmp = dest.with_name(f"{dest.name}.{os.getpid()}.part")
+    tmp = dest.with_name(f".{dest.name}.{uuid4().hex}.part")
     total = 0
     try:
-        with tmp.open("wb") as f:
+        with tmp.open("xb") as f:
             while chunk := upload.file.read(1 << 20):
                 total += len(chunk)
                 if total > max_bytes:
@@ -841,7 +849,7 @@ def _stream_to(upload: UploadFile, dest: Path, max_bytes: int) -> int | None:
                 f.write(chunk)
             f.flush()
             os.fsync(f.fileno())
-        os.replace(tmp, dest)
+        _place_excl(tmp, dest)
     finally:
         tmp.unlink(missing_ok=True)
     return total

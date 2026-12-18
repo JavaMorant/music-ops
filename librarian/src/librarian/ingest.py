@@ -15,6 +15,7 @@ import subprocess
 from pathlib import Path
 
 from . import ai, paths as P, tags as TG
+from .engine import EngineError, _place_excl
 
 FP_LIB = "/tmp/lib-dedupe/library-fingerprints.jsonl"  # current full library (run_lib_fingerprint)
 DEDUPE = "/tmp/lib-dedupe/dedupe-plan.json"
@@ -129,46 +130,65 @@ def plan_ingest(drop: Path, library_root: Path) -> dict:
 
 
 def apply_ingest(library_root: Path, plan: dict) -> dict:
-    """Execute a plan from plan_ingest: file survivors, quarantine dupes, refresh crates."""
+    """Execute a plan from plan_ingest: file survivors, quarantine dupes, refresh crates.
+
+    Never replaces a file: each move is the engine's never-replacing rename. When a file is
+    already at a destination (even one that appeared after the plan was made), that move is
+    refused: the file stays where it was, untouched, and ``not_replaced`` says so."""
     quar_dir = library_root.parent / "_quarantine"
     playlists = library_root / "_Playlists"
     genres = playlists  # crates + genre playlists live in one folder
     reserved, affected = set(), set()
     crate_adds = collections.defaultdict(list)
+    filed = quarantined = 0
+    not_replaced: list[str] = []
+
+    def place(src: Path, dest: Path) -> bool:
+        try:
+            _place_excl(src, dest)
+        except EngineError:
+            not_replaced.append(f"A file is already at {dest}, so it was not replaced and {src.name} was "
+                                f"left where it is.")
+            return False
+        return True
 
     for s in plan["survivors"]:
         src, dest = Path(s["src"]), Path(s["dest"])
         if not src.exists():
             continue
         dest.parent.mkdir(parents=True, exist_ok=True)
-        if TG.is_taggable(src):
+        if not place(src, dest):
+            continue
+        filed += 1
+        if TG.is_taggable(dest):  # tagged in its new place, so a refused file is never changed
             try:
-                TG.write_tags(src, {"genre": s["leaf"]})
+                TG.write_tags(dest, {"genre": s["leaf"]})
             except TG.TagError:
                 pass
-        os.rename(src, dest)
         affected.add(s["genre"])
         for c in s["crates"]:
             crate_adds[c].append(str(dest))
-    quar_dir.mkdir(parents=True, exist_ok=True)
     for d in plan["dupes"]:
         p = Path(d["src"])
         if p.exists():
+            quar_dir.mkdir(parents=True, exist_ok=True)
             dst = P.collision_free(quar_dir / p.name, reserved)
             reserved.add(P.norm_key(dst))
-            os.rename(p, dst)
+            if place(p, dst):
+                quarantined += 1
 
-    playlists.mkdir(parents=True, exist_ok=True)
+    if crate_adds or affected:
+        playlists.mkdir(parents=True, exist_ok=True)
     for c, adds in crate_adds.items():
         m3u = playlists / f"{c}.m3u"
         existing = [ln for ln in (m3u.read_text().splitlines() if m3u.exists() else [])
                     if ln and not ln.startswith("#")]
         m3u.write_text("#EXTM3U\n" + "\n".join(sorted(set(existing + adds))) + "\n", encoding="utf-8")
-    genres.mkdir(parents=True, exist_ok=True)
     for flat in affected:
         d = library_root / flat
         paths = sorted(str(x) for x in P.audio_files(d))
         (genres / f"{flat}.m3u").write_text("#EXTM3U\n" + "\n".join(paths) + "\n", encoding="utf-8")
 
-    return {"filed": len(plan["survivors"]), "quarantined": len(plan["dupes"]),
-            "crates_updated": sorted(crate_adds), "genres_updated": sorted(affected)}
+    return {"filed": filed, "quarantined": quarantined,
+            "crates_updated": sorted(crate_adds), "genres_updated": sorted(affected),
+            "not_replaced": not_replaced}
