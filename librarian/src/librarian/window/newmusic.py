@@ -29,6 +29,7 @@ from ..metadata import TrackMeta
 from ..naming import target_stem
 from ..paths import AUDIO_EXTS, collision_free, norm_key
 from .libindex import Genres, LibraryIndex, file_info, genre_folder, song_key
+from .clearing import BLOCK, CLEAR_BLOCK, TAKE, decide
 from .metacache import is_cloud_only
 
 # --- what each file is (N2) ---------------------------------------------------------------------
@@ -104,6 +105,9 @@ class Row:
     better: str | None = None        # N3d: this copy beats the library copy
     clear: bool = False              # N8: ticked to be cleared into the holding folder
     clear_block: str | None = None   # N8: why it cannot be cleared from here (the Collection rule)
+    clear_kind: str | None = None    # N8, L2: clearing.TAKE, PLAIN, FILE or BLOCK
+    clear_line: str | None = None    # L5: what clearing it does in Rekordbox
+    clear_warn: str | None = None    # L4: cues would stay behind: never ticked for him
     length_note: str | None = None   # N2c: the length is Rekordbox's
     info: FileInfo | None = field(default=None, repr=False)
     lib_copy: object = field(default=None, repr=False)  # the library's copy of the song (LibTrack), N4b
@@ -124,7 +128,9 @@ class Row:
                 "dest_name": self.dest.name if self.dest else None,
                 "dest_folder": self.dest.parent.name if self.dest else None, "rb_known": self.rb_known,
                 "better": self.better, "length_note": self.length_note, "clear": self.clear,
-                "clearable": self.group == HAVE and not self.clear_block, "clear_block": self.clear_block}
+                "clearable": self.group == HAVE and not self.clear_block, "clear_block": self.clear_block,
+                "clear_kind": self.clear_kind, "clear_line": self.clear_line, "clear_warn": self.clear_warn,
+                "clear_all": self.group == HAVE and not self.clear_block and not self.clear_warn}
 
 
 @dataclass
@@ -151,6 +157,7 @@ class Scan:
         c["choose"] = sum(1 for r in self.rows if r.group == NEW and not r.genre)
         c["clear"] = sum(1 for r in self.rows if r.clear)
         c["clearable"] = sum(1 for r in self.rows if r.group == HAVE and not r.clear_block)
+        c["clear_held"] = sum(1 for r in self.rows if r.group == HAVE and not r.clear_block and r.clear_warn)
         return c
 
     def to_dict(self) -> dict:
@@ -511,7 +518,6 @@ def scan_new_music(*, sources: list[Path], library: Path, holding: Path | None, 
             if better:
                 r.better = (f"This copy is better than yours ({better}). Swapping in a better copy is not "
                             "built yet, so it is not filed.")
-            r.clear_block = clear_block(r.rb_known, facts, same[0].path)
             continue
         why_sample = _sample_reason(r, in_sample_folder)
         if why_sample:
@@ -562,23 +568,20 @@ def scan_new_music(*, sources: list[Path], library: Path, holding: Path | None, 
                               library_copy=copy)
             r.genre, r.genre_rule, r.genre_why, r.guess = p["genre"], p["rule"], p["why"], p["guess"]
             r.ticked = r.group == NEW and r.genre is not None
+    # 6. the copies he already has: which Rekordbox entry stays on the kept file (N8, L2 to
+    #    L5); the audio is compared only where L2 could apply (L7), as a counted step
+    have = [r for r in rows if r.group == HAVE and r.library_match]
+    decided = decide([(r.id, r.path, Path(r.library_match)) for r in have], facts,
+                     getattr(cache, "identity", None), progress=progress, check=check)
+    for r in have:
+        d = decided[r.id]
+        r.clear_kind, r.clear_line, r.clear_warn = d.kind, d.line, d.warn
+        r.clear_block = d.line if d.kind == BLOCK else None
     scan = Scan(id=uuid4().hex[:10], library=Path(library), rows=rows, archives=sorted(archives, key=str.casefold),
                 genres=genres, looked_in=looked, notes=notes, elsewhere=elsewhere)
     assign_destinations(scan, index)
     progress(len(tracks), len(tracks), "Done")
     return scan
-
-
-CLEAR_BLOCK = ("Rekordbox knows this copy and not your library copy, so it is not cleared from here: its "
-               "playlist places would have nowhere to go. Add your library copy to Rekordbox first.")
-
-
-def clear_block(known: bool, facts, library_copy) -> str | None:
-    """N8 with the Collection rule (D3): a copy Rekordbox knows is never cleared in
-    favour of a library copy it does not know."""
-    if known and facts is not None and facts.find(library_copy) is None:
-        return CLEAR_BLOCK
-    return None
 
 
 def _plain_review(reason: str) -> str:
@@ -690,10 +693,11 @@ def set_clear(scan: Scan, row_id: str, ticked: bool) -> dict:
 
 def set_clear_all(scan: Scan, ticked: bool) -> dict:
     """N8: one control ticks (or un-ticks) the whole "You already have these" group;
-    a copy the Collection rule keeps is left un-ticked."""
+    a copy the Collection rule keeps is left un-ticked, and so is a copy whose entry
+    holds cues that would stay behind (L4: he may tick that one himself)."""
     changed = []
     for r in scan.rows:
-        if r.group == HAVE and (not ticked or not r.clear_block) and r.clear != bool(ticked):
+        if r.group == HAVE and (not ticked or not (r.clear_block or r.clear_warn)) and r.clear != bool(ticked):
             r.clear = bool(ticked)
             changed.append(r.id)
     return {"changed": changed, "counts": scan.counts(), "scan": scan.to_dict()}
@@ -764,29 +768,71 @@ class ClearItem:
     size: int
     rb_track_id: str | None      # Rekordbox's entry at ``src``
     rb_keep_id: str | None       # Rekordbox's entry of his library copy
-    rekordbox: str
+    rekordbox: str               # the Rekordbox line (L5)
+    kind: str = "file"           # clearing.TAKE, PLAIN or FILE
+    proof: dict | None = None    # TAKE: the proof of the same audio (W14.10)
+    spare: bool = False          # TAKE: his library copy's own entry becomes the spare entry
+    warn: str | None = None      # L4: cues that would stay behind (he ticked it himself)
+    lacking: int = 0             # L4: how many
 
     def to_dict(self) -> dict:
         return {"row_id": self.row_id, "src": str(self.src), "src_name": self.src.name, "keep": str(self.keep),
                 "keep_name": self.keep.name, "keep_folder": self.keep.parent.name, "size": self.size,
-                "rekordbox": self.rekordbox, "known": self.rb_track_id is not None}
+                "rekordbox": self.rekordbox, "known": self.rb_track_id is not None, "kind": self.kind,
+                "takes": self.kind == TAKE, "warn": self.warn}
 
 
-def clear_line(known: bool, keep_known: bool, *, has_rekordbox: bool) -> str:
-    if not has_rekordbox:
-        return "No Rekordbox library on this Mac: only the file moves."
-    if known and keep_known:
-        return ("Its entry follows it into the holding folder; its playlist places, plays and rating move to "
-                "your library copy.")
-    if known:
-        return CLEAR_BLOCK
-    return "Not in your Collection: only the file moves."
+def _changed(was: str, d, keep: Path, at: str) -> str:
+    """Why a copy is left out because its decision is no longer the one shown (L7)."""
+    done = "it was left out" if at == "preview" else "it was not cleared"
+    if d.kind == BLOCK:
+        return (d.line if at == "preview" else
+                "Rekordbox knows this copy and not your library copy, so it was not cleared. Add your library copy "
+                "to Rekordbox first.")
+    if was == TAKE:
+        why = d.why_not or "Rekordbox changed since"
+        return (f"Its Rekordbox entry can no longer take your library copy ({keep.name}): {why}, so {done}. "
+                "Scan again.")
+    return f"Rekordbox or the files changed since the preview, so {done}. Build the preview again."
 
 
-def clear_preview(scan: Scan, facts) -> tuple[list[ClearItem], list[str]]:
+def clear_items(pairs, facts, identity=None, *, expect: dict | None = None, at: str = "preview",
+                progress=lambda *a: None) -> tuple[list[ClearItem], list[tuple[Path, str]]]:
+    """``(row id, copy, library copy)`` ticked to be cleared -> what clearing does with each
+    (``clearing.decide`` on the ticked set: L2 to L4), and ``(copy, why)`` for the ones left
+    out: the Collection rule, and a copy whose decision is not the one ``expect`` (row id ->
+    kind) says. At the preview only a copy that was to take its library copy is held to
+    it (L7: a pair that no longer matches is left out); at apply every change is. The rest
+    are decided again without the ones left out, so nothing else changes."""
+    expect, pairs, left = dict(expect or {}), list(pairs), []
+    while True:
+        decided = decide(pairs, facts, identity, progress=progress)
+        off = [p for p in pairs if p[0] in expect and decided[p[0]].kind != expect[p[0]]
+               and (at == "apply" or expect[p[0]] == TAKE)]
+        if not off:
+            break
+        left += [(src, _changed(expect[rid], decided[rid], keep, at)) for rid, src, keep in off]
+        pairs = [p for p in pairs if p not in off]
+    items = []
+    for rid, src, keep in pairs:
+        d = decided[rid]
+        if d.kind == BLOCK:
+            left.append((src, _changed(BLOCK, d, keep, at)))
+            continue
+        t = facts.find(src) if facts is not None else None
+        k = facts.find(keep) if facts is not None else None
+        items.append(ClearItem(rid, src, keep, os.stat(src).st_size, t.id if t else None, k.id if k else None,
+                               d.line, kind=d.kind, proof=d.proof, spare=d.spare, warn=d.warn,
+                               lacking=d.lacking))
+    return items, left
+
+
+def clear_preview(scan: Scan, facts, identity=None) -> tuple[list[ClearItem], list[str]]:
     """Every copy ticked to be cleared, with his library copy and the Rekordbox line. A
-    file that has gone, or is now in iCloud, is left out with a sentence."""
-    items, problems = [], []
+    file that has gone, or is now in iCloud, is left out with a sentence. The decisions are
+    made again for the copies ticked (which copy takes a library copy depends on them),
+    and the audio is checked again through the cache (a file that changed is read again)."""
+    pairs, problems = [], []
     for r in scan.rows:
         if not (r.clear and r.group == HAVE and r.library_match):
             continue
@@ -804,12 +850,6 @@ def clear_preview(scan: Scan, facts) -> tuple[list[ClearItem], list[str]]:
         if bad:
             problems.append(bad)
             continue
-        t = facts.find(r.path) if facts is not None else None
-        k = facts.find(keep) if facts is not None else None
-        if t is not None and k is None:
-            problems.append(f"{r.path.name}: {CLEAR_BLOCK}")
-            continue
-        items.append(ClearItem(r.id, r.path, keep, os.stat(r.path).st_size,
-                               t.id if t else None, k.id if k else None,
-                               clear_line(t is not None, k is not None, has_rekordbox=facts is not None)))
-    return items, problems
+        pairs.append((r.id, r.path, keep))
+    items, left = clear_items(pairs, facts, identity, expect={r.id: r.clear_kind for r in scan.rows if r.clear})
+    return items, problems + [f"{src.name}: {why}" for src, why in left]

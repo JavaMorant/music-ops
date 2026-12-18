@@ -75,7 +75,7 @@ def _back_line(f: dict, *, library, home) -> dict:
     return {"name": f["name"], "back": True, "where": where, "why": "", "todo": ""}
 
 
-def _stayed_line(f: dict, *, library, home) -> dict:
+def _stayed_line(f: dict, *, library, home, linked: bool = False) -> dict:
     kind, reason = f["kind"], f.get("reason")
     src, dest = Path(f["src"]), Path(f["dest"])
     old = _short(src.parent, library=library, home=home)
@@ -117,9 +117,22 @@ def _stayed_line(f: dict, *, library, home) -> dict:
             why, todo = _rb_why(reason), "It is safe where it is."
         else:
             why, todo = "It was not put back.", ""
-    if f.get("rb_kept"):
-        why += f" In Rekordbox, its playlist places, plays and rating stay with {other}."
+    if f.get("entry_on_library_copy"):  # W14.10: the entry he uses stays on his library copy
+        lib = Path(f.get("library_copy") or "").name or "your library copy"
+        why += (f" In Rekordbox, the entry you use stays on your library copy ({lib}) with its cues, playlist "
+                "places, plays, rating, My Tags and history.")
+    elif f.get("rb_kept"):
+        why += f" In Rekordbox, its {_what_follows(linked)} stay with {other}."
     return {"name": f["name"], "back": False, "where": where, "why": why, "todo": todo}
+
+
+def _what_follows(linked: bool) -> str:
+    return "playlist places, plays, rating, My Tags and history" if linked else "playlist places, plays and rating"
+
+
+def _linked(j) -> bool:
+    """Did the run move My Tags or history (edits 8 and 9, L1)?"""
+    return any(r["type"] in ("mytag_move", "history_move") for r in (j.rekordbox_db or {}).get("edits") or [])
 
 
 def _rb_why(reason: str) -> str:
@@ -131,7 +144,8 @@ def _rb_why(reason: str) -> str:
 def lines(j, *, home: Path | None = None) -> list[dict]:
     """One line per file the run moved: the files that stayed first, then the ones back."""
     rep, library = report_of(j), Path(j.library_root)
-    stayed = [_stayed_line(f, library=library, home=home) for f in rep["files"] if not f["back"]]
+    stayed = [_stayed_line(f, library=library, home=home, linked=_linked(j)) for f in rep["files"]
+              if not f["back"]]
     back = [_back_line(f, library=library, home=home) for f in rep["files"] if f["back"]]
     return stayed + back
 

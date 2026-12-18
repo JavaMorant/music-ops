@@ -207,7 +207,7 @@ def install_newmusic(app: FastAPI, ctx) -> None:
             scan = _scan(ctx)
             facts = ctx.facts.current()
             items, problems = preview(scan, facts, ctx.index)
-            clears, more = clear_preview(scan, facts)
+            clears, more = clear_preview(scan, facts, ctx.cache().identity)
             pid = uuid4().hex[:12]
             n, m = len(items), len(clears)
             bits = []

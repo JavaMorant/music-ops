@@ -1,0 +1,294 @@
+"""Nothing he made in Rekordbox is left behind, on the New music page (window rulings N8,
+L1 to L5, L7): which entry stays on the kept file when a copy he already has is cleared
+from Downloads, the whole-group tick, the preview and apply checks of the same audio, the
+run with edit 10 and edits 6 to 9, its words and its undo. Made-up files and a test
+database only."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import sqlite3
+from pathlib import Path
+
+import pytest
+from mutagen.easyid3 import EasyID3
+from rb_testdb import _remove_scratch_folders, add_entry, add_track, ins  # noqa: F401  (autouse fixture)
+from test_window_clear import _entries, _file, _idle, _q
+from test_window_newmusic import PL_HOUSE, _rows, _scan, dj_library, home, mp3  # noqa: F401  (fixtures)
+from test_window_routes import _client
+
+from librarian.window import clearing as C
+from librarian.window.audioid import Identity
+from librarian.window.rbfacts import Cue, TrackFact
+
+PL_FRIDAY = "700"
+SONG = "Ana Sol - Song.mp3"
+
+
+# --- the decisions, on made-up facts ------------------------------------------------------------
+class Facts:
+    def __init__(self, entries: dict):
+        self.entries = {str(k): v for k, v in entries.items()}
+
+    def find_all(self, p):
+        return list(self.entries.get(str(p), []))
+
+    def find(self, p):
+        e = self.find_all(p)
+        return e[-1] if e else None
+
+
+def tf(cid, path, *, cues=(), playlists=0, plays=0, mytags=(), history=0, genre=None) -> TrackFact:
+    cl = [Cue(*c) for c in cues]
+    return TrackFact(id=cid, path=str(path), cues=len(cl), cue_list=cl, playlists=playlists, plays=plays,
+                     mytags=list(mytags), history=history, genre=genre)
+
+
+HOT_A = (1, 1000, 0, "1.1Bars")
+
+
+@pytest.fixture
+def files(tmp_path):
+    def make(name, size=1000):
+        p = tmp_path / name
+        p.write_bytes(b"x" * size)
+        return p
+    return make
+
+
+def ident(audio="aa", size=1000, start=10):
+    return Identity(size, 1, start, size - start, (audio * 32)[:64])
+
+
+def test_l2_the_entry_he_uses_takes_the_library_copy(files):
+    a, b = files("dl.mp3"), files("lib.mp3")
+    facts = Facts({a: [tf("20", a, cues=[HOT_A], playlists=3, plays=12, history=1)],
+                   b: [tf("10", b, mytags=["900"], history=1, genre="House", playlists=1)]})
+    asked, steps = [], []
+    d = C.decide([("r1", a, b)], facts, lambda p: asked.append(p.name) or ident(),
+                 progress=lambda i, n, lab: steps.append((i, n, lab)))["r1"]
+    assert d.kind == C.TAKE and d.spare and d.warn is None
+    assert d.proof == {"src": ident().proof(), "library_copy": ident().proof()}
+    assert sorted(asked) == ["dl.mp3", "lib.mp3"]  # worked out once per file
+    assert steps[:2] == [(0, 2, "Comparing the audio of dl.mp3"), (1, 2, "Comparing the audio of lib.mp3")]
+    assert d.line == ("Rekordbox uses this copy (hot cue, 3 playlists, 12 plays, in your history). Its entry moves "
+                      "onto your library copy with everything on it, and takes your library copy's genre, playlist "
+                      "places, plays, rating, My Tags and history; your library copy's spare entry follows this file "
+                      "into the holding folder.")
+    # with no entry on the library copy: it simply moves onto it
+    d = C.decide([("r1", a, b)], Facts({a: facts.entries[str(a)]}), lambda p: ident())["r1"]
+    assert d.kind == C.TAKE and not d.spare
+    assert d.line.endswith("Your library copy has no entry, so this entry moves onto it with everything on it.")
+
+
+def test_l3_and_l4_when_the_entry_cannot_take_the_library_copy(files):
+    a, b, c = files("dl.mp3"), files("lib.mp3"), files("short.mp3", 900)
+    mine = tf("20", a, cues=[HOT_A], playlists=2)
+    asked = []
+
+    def run(facts, identity=lambda p: asked.append(p) or ident(), keep=b):
+        return C.decide([("r1", a, keep)], facts, identity)["r1"]
+
+    # (a) fails: the library copy's entry has the same cue (within two seconds): plain, ticked by the group tick
+    d = run(Facts({a: [mine], b: [tf("10", b, cues=[(1, 2500, 0, "1.1Bars")])]}))
+    assert (d.kind, d.warn, asked) == (C.PLAIN, None, [])
+    assert d.line == C.LINE_PLAIN
+    # (b) fails: each has a cue the other lacks
+    d = run(Facts({a: [mine], b: [tf("10", b, cues=[(2, 9000, 0, "")])]}))
+    assert d.kind == C.PLAIN and d.lacking == 1 and asked == []
+    assert d.warn == C.cues_behind(1) + " (Its entry cannot take your library copy: your library copy's entry has cues this one does not.)"
+    # not the same size: never read
+    d = run(Facts({a: [mine], c: [tf("10", c)]}), keep=c)
+    assert d.kind == C.PLAIN and d.why_not == "the two files are not the same size" and asked == []
+    # not the same audio, or the audio cannot be told
+    d = run(Facts({a: [mine], b: [tf("10", b)]}), identity=lambda p: ident("aa" if p == a else "bb"))
+    assert d.kind == C.PLAIN and d.why_not == "the two files do not hold the same audio" and d.lacking == 1
+    d = run(Facts({a: [mine], b: [tf("10", b)]}), identity=lambda p: None)
+    assert d.why_not == "the audio of the two files could not be compared" and d.warn.startswith(C.cues_behind(1))
+    # a path with two entries is never part of L2
+    d = run(Facts({a: [mine], b: [tf("10", b), tf("11", b, cues=[(2, 1, 0, "")])]}))
+    assert d.kind == C.PLAIN and d.why_not == "one of the two files has two Rekordbox entries" and asked == []
+    assert d.keep_entry == "11"  # the entry the writer gives to: the one with cues
+    # no entry on the library copy and not the same audio: the Collection rule
+    d = run(Facts({a: [mine]}), identity=lambda p: ident("aa" if p == a else "bb"))
+    assert d.kind == C.BLOCK and d.line == C.CLEAR_BLOCK + (" (Its entry cannot move onto your library copy: the "
+                                                            "two files do not hold the same audio.)")
+    # not in the Collection; no Rekordbox library
+    assert run(Facts({b: [tf("10", b)]})).kind == C.FILE and run(Facts({})).line == C.LINE_FILE
+    assert C.decide([("r1", a, b)], None).get("r1").line == C.LINE_NO_RB
+
+
+def test_l2_several_cleared_copies_pair_with_one_library_copy(files):
+    """The one in the most playlists (then more plays, then the lower ID) takes the library
+    copy; the others are judged by L3 against that entry."""
+    a1, a2, a3, a4, b = (files(f"{n}.mp3") for n in ("one", "two", "three", "four", "lib"))
+    facts = Facts({
+        a1: [tf("31", a1, cues=[HOT_A], playlists=2, plays=50)],
+        a2: [tf("32", a2, cues=[HOT_A], playlists=3, plays=1)],          # most playlists: takes it
+        a3: [tf("30", a3, cues=[(1, 1500, 0, "1.1Bars")], playlists=3)],  # as many playlists, fewer plays
+        a4: [tf("33", a4, cues=[(2, 60000, 0, "Drop")])],                 # a cue the winner lacks
+        b: [tf("10", b)],
+    })
+    out = C.decide([(f"r{i}", p, b) for i, p in enumerate((a1, a2, a3, a4))], facts, lambda p: ident())
+    assert out["r1"].kind == C.TAKE and out["r1"].entry == "32"
+    for r in ("r0", "r2"):  # their hot cue A is on the winner too: plain, in the group tick
+        assert out[r].kind == C.PLAIN and out[r].warn is None and out[r].keep_entry == "32"
+        assert out[r].why_not == "another copy's entry (two.mp3) takes your library copy"
+    assert out["r3"].kind == C.PLAIN and out["r3"].lacking == 1 and out["r3"].warn.startswith(C.cues_behind(1))
+    # the lower ID decides when playlists and plays are equal
+    facts.entries[str(a3)] = [tf("29", a3, cues=[HOT_A], playlists=3, plays=1)]
+    assert C.decide([("x", a2, b), ("y", a3, b)], facts, lambda p: ident())["y"].kind == C.TAKE
+
+
+# --- through the routes: a scan, the preview, the run and its undo --------------------------------
+def _seed(c, table, **vals):
+    ins(c, table, **vals)
+
+
+@pytest.fixture
+def pair(tmp_path, home):
+    """His library copy is the Downloads file copied and its genre tag rewritten (same size,
+    same audio start). The Downloads entry (20) is the one he uses: a hot cue, his own
+    playlist Friday, 7 plays and a history entry. The library entry (10): a My Tag, a
+    history entry, the Genre House, in the House genre playlist, 2 plays."""
+    lib = tmp_path / "Music" / "Library"
+    for g in ("House", "Amapiano"):
+        (lib / g).mkdir(parents=True)
+    mp3(lib / "Amapiano" / "Zed Ono - Other.mp3", 200, artist="Zed Ono", title="Other")
+    a = mp3(home / "Downloads" / SONG, 240, artist="Ana Sol", title="Song", genre="Afro House")
+    b = lib / "House" / SONG
+    shutil.copyfile(a, b)
+    t = EasyID3(b)
+    t["genre"] = "House"
+    t.save()
+    assert a.stat().st_size == b.stat().st_size
+    from rb_testdb import HOUSE_GENRE, build_db
+
+    db = build_db(tmp_path / "rb", xml=True)
+    dj_library(db, names=(("House", PL_HOUSE),))
+    add_track(db, "10", str(b), genre=HOUSE_GENRE, plays=2, rating=2)
+    add_track(db, "20", str(a), plays=7, rating=4)
+    add_entry(db, PL_HOUSE, "10", 1)
+    c = sqlite3.connect(db)
+    _seed(c, "djmdPlaylist", ID=PL_FRIDAY, Seq=9, Name="Friday", Attribute=0, ParentID="root", UUID="u-fri")
+    _seed(c, "djmdSongPlaylist", ID="e-fri-20", PlaylistID=PL_FRIDAY, ContentID="20", TrackNo=1, UUID="u-ef")
+    _seed(c, "djmdCue", ID="cue-20", ContentID="20", InMsec=1000, OutMsec=-1, Kind=1, Comment="1.1Bars", UUID="u-q")
+    _seed(c, "djmdSongMyTag", ID="mt-10", MyTagID="900", ContentID="10", UUID="u-m")
+    _seed(c, "djmdSongHistory", ID="h-10", HistoryID="800", ContentID="10", TrackNo=1, UUID="u-h1")
+    _seed(c, "djmdSongHistory", ID="h-20", HistoryID="801", ContentID="20", TrackNo=1, UUID="u-h2")
+    c.commit()
+    c.close()
+    return lib, db, a, b
+
+
+def _state(live):
+    return {
+        "paths": dict(_q(live, "SELECT ID, FolderPath FROM djmdContent WHERE ID IN ('10', '20')")),
+        "genre": dict(_q(live, "SELECT ID, GenreID FROM djmdContent WHERE ID IN ('10', '20')")),
+        "stats": dict((r[0], r[1:]) for r in _q(live, "SELECT ID, DJPlayCount, Rating FROM djmdContent "
+                                                     "WHERE ID IN ('10', '20')")),
+        "cue": _q(live, "SELECT ContentID FROM djmdCue"),
+        "tag": _q(live, "SELECT ContentID FROM djmdSongMyTag"),
+        "history": sorted(_q(live, "SELECT ID, ContentID FROM djmdSongHistory")),
+        "house": _entries(live, PL_HOUSE), "friday": _entries(live, PL_FRIDAY),
+    }
+
+
+def test_the_entry_he_uses_moves_onto_his_library_copy_and_undo_puts_it_back(tmp_path, home, pair):
+    lib, live, a, b = pair
+    client, ctx = _client(tmp_path, library=lib, live=live, home=home)
+    row = _rows(_scan(client))[SONG]
+    assert row["group"] == "have" and row["clear_kind"] == C.TAKE and row["clear_all"] and not row["clear_warn"]
+    assert row["clear_line"].startswith("Rekordbox uses this copy (hot cue, 1 playlist, 7 plays, in your history). "
+                                        "Its entry moves onto your library copy with everything on it, and takes "
+                                        "your library copy's genre, playlist places")
+    before = _state(live)
+    client.post("/api/newmusic/clear-all", json={"ticked": True})
+    p = client.post("/api/newmusic/preview").json()
+    assert [(c["src_name"], c["takes"], c["rekordbox"]) for c in p["clears"]] == [(SONG, True, row["clear_line"])]
+    r = _file(client, p["id"])
+    hold = ctx.settings.holding / r["run_id"] / SONG
+    assert r["ok"] and r["cleared"] == 1 and hold.exists() and not a.exists() and b.exists()
+    assert r["rekordbox"] == ("Rekordbox was updated: the Rekordbox entry you use for 1 cleared copy moved onto your "
+                              "library copy with its cues, and the spare entry of your library copy went into the "
+                              "holding folder; playlist places moved to your library copies: 1; plays and ratings "
+                              "merged: 1; My Tags moved: 1; history entries moved: 1.")
+    assert r["notes"] == [C.MISSING_TODO.format(folder="holding folder", entries="entry")]
+    assert "File > Display All Missing Files, then Delete" in r["notes"][0]
+    after = _state(live)
+    assert after["paths"] == {"20": str(b), "10": str(hold)}  # the entry he uses is on the library copy
+    assert after["genre"]["20"] == before["genre"]["10"]       # with the library entry's Genre
+    assert after["cue"] == [("20",)] and after["tag"] == [("20",)]
+    assert after["history"] == [("h-10", "20"), ("h-20", "20")]
+    assert after["house"] == [("20", 1)] and after["friday"] == [("20", 1)]
+    assert after["stats"]["20"] == (9, 4)
+    _idle(client)
+    runs = client.get("/api/window/runs").json()["runs"]
+    assert runs[0]["rekordbox"] == ("Rekordbox was updated. The Rekordbox entry you use moved onto your library copy "
+                                    "for 1 cleared copy; its spare entry went into the holding folder. Playlist places "
+                                    "moved to your library copy: 1; plays and ratings merged: 1; My Tags moved: 1; "
+                                    "history entries moved: 1.")
+    u = client.post("/api/window/undo", json={"run_id": r["run_id"]}).json()
+    assert u["message"] == "Undone: 1 cleared copy back where it was; Rekordbox was put back too."
+    assert a.exists() and not hold.exists() and _state(live) == before
+
+
+def test_emptied_holding_folder_nothing_goes_back_onto_the_spare_entry(tmp_path, home, pair):
+    lib, live, a, b = pair
+    client, ctx = _client(tmp_path, library=lib, live=live, home=home)
+    _scan(client)
+    client.post("/api/newmusic/clear-all", json={"ticked": True})
+    r = _file(client, client.post("/api/newmusic/preview").json()["id"])
+    after = _state(live)
+    hold = ctx.settings.holding / r["run_id"] / SONG
+    hold.unlink()  # he empties the holding folder (a made-up file in a test folder)
+    _idle(client)
+    u = client.post("/api/window/undo", json={"run_id": r["run_id"]}).json()
+    assert u["message"] == "Undone, but the cleared copy could not be put back (see below)."
+    line = u["files"][0]
+    assert line["where"] == "not found (it was in ~/Downloads)"
+    assert ("In Rekordbox, the entry you use stays on your library copy (Ana Sol - Song.mp3) with its cues, "
+            "playlist places, plays, rating, My Tags and history.") in line["why"]
+    assert _state(live) == after  # nothing went back onto the spare entry
+    assert not a.exists() and b.exists()
+
+
+def test_a_pair_that_no_longer_matches_is_left_out_and_nothing_else_changes(tmp_path, home, pair):
+    lib, live, a, b = pair
+    other = mp3(home / "Downloads" / "lift copy.mp3", 200, artist="Zed Ono", title="Other")  # not in the Collection
+    client, ctx = _client(tmp_path, library=lib, live=live, home=home)
+    _scan(client)
+    client.post("/api/newmusic/clear-all", json={"ticked": True})
+    p = client.post("/api/newmusic/preview").json()
+    assert p["clear_count"] == 2
+    data = bytearray(b.read_bytes())  # his library copy's audio changes after the preview (same size)
+    data[-10] ^= 0xFF
+    b.write_bytes(bytes(data))
+    before = _state(live)
+    r = _file(client, p["id"])
+    assert r["ok"] and r["cleared"] == 1 and a.exists() and not other.exists()
+    assert {"name": SONG, "why": ("Its Rekordbox entry can no longer take your library copy (Ana Sol - Song.mp3): "
+                                  "the two files do not hold the same audio, so it was not cleared. Scan again.")} \
+        in r["left_alone"]
+    assert _state(live) == before
+    # and the preview says it too, without ticking it as something else
+    _idle(client)
+    client.post("/api/newmusic/clear-all", json={"ticked": True})
+    row = _rows(client.get("/api/newmusic").json()["scan"])[SONG]
+    assert row["clear_kind"] == C.PLAIN and not row["clear_all"] and "do not hold the same audio" in row["clear_warn"]
+
+
+def test_the_preview_leaves_out_a_take_that_no_longer_matches(tmp_path, home, pair):
+    lib, live, a, b = pair
+    client, ctx = _client(tmp_path, library=lib, live=live, home=home)
+    _scan(client)
+    client.post("/api/newmusic/clear-all", json={"ticked": True})
+    data = bytearray(a.read_bytes())
+    data[-10] ^= 0xFF
+    a.write_bytes(bytes(data))
+    os.utime(a, ns=(a.stat().st_atime_ns, a.stat().st_mtime_ns + 2_000_000_000))
+    p = client.post("/api/newmusic/preview").json()
+    assert p["clear_count"] == 0 and p["problems"] == [
+        f"{SONG}: Its Rekordbox entry can no longer take your library copy (Ana Sol - Song.mp3): the two files do "
+        "not hold the same audio, so it was left out. Scan again."]

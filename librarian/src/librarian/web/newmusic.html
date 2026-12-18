@@ -154,16 +154,22 @@ function reasonTable(rows) {
       <td class="reason">${esc(r.reason)}</td></tr>`).join("")}</tbody></table>`;
 }
 
+// One line per copy he already has: what clearing it does in Rekordbox (L5). A copy whose
+// cues would stay behind is never ticked for him and is left out of the whole-group tick (L4).
 function haveTable(rows) {
-  const can = rows.filter((r) => r.clearable);
+  const can = rows.filter((r) => r.clear_all);
   const all = can.length && can.every((r) => r.clear);
-  const head = can.length ? `<input type="checkbox" id="clearAll" ${all ? "checked" : ""} title="Tick every copy to clear it from your Downloads (never deleted)">` : "";
-  return `<table><thead><tr><th style="width:34px">${head}</th><th>Waiting</th><th style="width:62px">Length</th><th style="width:150px">Where it is</th>
+  const held = rows.filter((r) => r.clearable && r.clear_warn).length;
+  const head = can.length ? `<input type="checkbox" id="clearAll" ${all ? "checked" : ""} title="Tick every copy to clear it from your Downloads (never deleted); a copy whose cues would stay behind is left for you to tick">` : "";
+  const heldNote = held ? `<div class="banner warm" style="margin:0 0 10px">${held === 1 ? "1 copy is" : `${held} copies are`} not ticked by the box at the top: ${held === 1 ? "its" : "their"} Rekordbox ${held === 1 ? "entry has" : "entries have"} cues your library copy does not have, and cues do not move. Tick ${held === 1 ? "it" : "them"} yourself only if you do not need those cues.</div>` : "";
+  return `${heldNote}<table><thead><tr><th style="width:34px">${head}</th><th>Waiting</th><th style="width:62px">Length</th><th style="width:150px">Where it is</th>
       <th>Your library copy</th></tr></thead><tbody>${rows.map((r) => `<tr>
       <td>${r.clearable ? `<input type="checkbox" data-clear="${esc(r.id)}" ${r.clear ? "checked" : ""} title="Clear this copy into the holding folder (never deleted)">`
         : `<input type="checkbox" disabled title="${esc(r.clear_block || "")}">`}</td>
       <td>${esc(r.name)}${r.artist || r.title ? `<div class="muted">${esc(r.artist || "?")} – ${esc(r.title || "?")}</div>` : ""}${
-        r.clear_block ? `<div class="reason warm">${esc(r.clear_block)}</div>` : ""}${r.rb_known ? '<div class="reason">In your Rekordbox Collection.</div>' : ""}</td>
+        r.clear_block ? `<div class="reason warm">${esc(r.clear_block)}</div>` : ""}${
+        r.clear_warn ? `<div class="reason warm">${esc(r.clear_warn)}</div>` : ""}${
+        !r.clear_block && r.clear_line ? `<div class="reason">${esc(r.clear_line)}</div>` : r.rb_known && !r.clear_block ? '<div class="reason">In your Rekordbox Collection.</div>' : ""}</td>
       <td>${mins(r.length_s)}</td><td class="muted">${esc(r.where)}</td>
       <td class="path">${esc((r.library_match || "").split("/").slice(-2).join("/"))}${r.better ? `<div class="reason warm">${esc(r.better)}</div>` : ""}</td></tr>`).join("")}</tbody></table>`;
 }
@@ -291,9 +297,9 @@ function showPreview(p, scroll) {
       <td>${esc(i.genre)}</td><td class="reason">${esc(i.rekordbox)}</td></tr>`).join("")}</tbody></table>` : "";
   const clears = (p.clears || []).length ? `<h2 style="margin-top:14px">Clear from your Downloads <span class="n">${p.clear_count}</span>
       <span class="note">into the holding folder (never deleted)</span></h2><table><thead><tr><th>Copy you already have</th><th>Your library copy</th>
-      <th style="width:270px">Rekordbox</th></tr></thead><tbody>${p.clears.map((c) => `<tr>
+      <th style="width:380px">Rekordbox</th></tr></thead><tbody>${p.clears.map((c) => `<tr>
       <td class="path">${esc(c.src_name)}</td><td class="dest"><span class="folder">${esc(c.keep_folder)}/</span>${esc(c.keep_name)}</td>
-      <td class="reason">${esc(c.rekordbox)}</td></tr>`).join("")}</tbody></table>` : "";
+      <td class="reason">${esc(c.rekordbox)}${c.warn ? `<div class="reason warm">${esc(c.warn)}</div>` : ""}</td></tr>`).join("")}</tbody></table>` : "";
   $("preview").innerHTML = `<section class="panel group" id="previewPanel"><h2>Preview <span class="n">${p.count + (p.clear_count || 0)}</span>
       <span class="note">${esc(p.message)}</span></h2>${probs}${table}${clears}
       <div id="applyBar">${applyBar(p)}</div>

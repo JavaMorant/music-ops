@@ -176,7 +176,7 @@ def describe_run(j, *, home: Path | None = None) -> dict:
             from .setaside import describe_rekordbox_edits
 
             cleared = any(a.action.kind == "hold" for a in j.actions)
-            more = describe_rekordbox_edits(db, keeper="your library copy" if cleared else "the copy that stays")
+            more = describe_rekordbox_edits(j, keeper="your library copy" if cleared else "the copy that stays")
             if more:
                 rb = f"{rb} {more}"
     created = _when(j.created) or j.created

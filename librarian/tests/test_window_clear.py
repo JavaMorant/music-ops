@@ -1,8 +1,11 @@
 """Clearing copies he already has from Downloads (window ruling N8), on the New music
 page: a tick per row and one for the whole group, un-ticked by default; a ticked copy
 moves into the holding folder through the engine (never deleted); its Rekordbox entry
-follows it and gives its playlist places, plays and rating to the entry of his library
-copy (writer edits 6 and 7); undo puts all of it back. Made-up files and a test database."""
+follows it and gives its playlist places, plays, rating, My Tags and history to the entry
+of his library copy (writer edits 6 to 9, ruling L1); a copy whose entry has a cue the
+library copy's entry lacks is left out of the whole-group tick (L4); undo puts all of it
+back. Made-up files and a test database. (L2, the entry he uses taking his library copy,
+is in test_window_follow_clear.py.)"""
 
 from __future__ import annotations
 
@@ -13,6 +16,7 @@ from test_window_newmusic import PL_AMA, PL_HOUSE, _rows, _scan, home, lib, live
 from test_window_routes import _client, _wait
 
 from librarian import rb_db
+from librarian.window.clearing import LINE_PLAIN, MISSING_TODO, cues_behind
 from librarian.window.newmusic import CLEAR_BLOCK, HAVE
 from librarian.window.routes import PLUG_IN
 
@@ -27,13 +31,15 @@ def _entries(live: Path, pid: str) -> list:
 
 
 def _setup(tmp_path, home, lib, live, **kw):
-    """Three copies he already has in Downloads: "nd copy" (Rekordbox entry 3, in House
-    after his library copy 1 and in Amapiano), "lift copy" (not in the Collection) and
-    "sunday copy" (entry 4, while his library copy is not in the Collection)."""
+    """Three copies he already has in Downloads: "nd copy" (Rekordbox entry 3 with a hot
+    cue, a My Tag and a history entry, in House after his library copy 1 and in Amapiano;
+    not the same size as his library copy), "lift copy" (not in the Collection) and
+    "sunday copy" (entry 4, while his library copy is not in the Collection and is not the
+    same size)."""
     dl = home / "Downloads"
     nd = mp3(dl / "nd copy.mp3", 240.5, artist="Kaya Bloom", title="Night Drive")
     lift = mp3(dl / "lift copy.mp3", 260, artist="Tumi Vale", title="Lift")
-    sunday = mp3(dl / "sunday copy.mp3", 300, artist="Tumi Vale", title="Sunday")
+    sunday = mp3(dl / "sunday copy.mp3", 300.5, artist="Tumi Vale", title="Sunday")
     if live is not None:
         add_track(live, "3", str(nd), plays=2, rating=5)
         add_entry(live, PL_HOUSE, "3", 2)
@@ -71,11 +77,19 @@ def test_clear_ticks_one_per_row_and_one_for_the_group_unticked_by_default(tmp_p
     assert {nd["group"], lift["group"], sunday["group"]} == {HAVE}
     assert not any(r["clear"] for r in (nd, lift, sunday))  # un-ticked by default
     assert nd["clearable"] and lift["clearable"] and not sunday["clearable"]
-    assert sunday["clear_block"] == CLEAR_BLOCK  # the Collection rule
+    block = CLEAR_BLOCK + " (Its entry cannot move onto your library copy: the two files are not the same size.)"
+    assert sunday["clear_block"] == block  # the Collection rule, with why L2 does not apply
     r = client.post(f"/api/newmusic/rows/{sunday['id']}/clear", json={"ticked": True})
-    assert r.status_code == 409 and r.json()["detail"] == CLEAR_BLOCK
+    assert r.status_code == 409 and r.json()["detail"] == block
+    # L4: nd copy's entry has a hot cue his library copy's entry lacks, and they are not the same size
+    assert nd["clear_warn"] == cues_behind(1) + " (Its entry cannot take your library copy: the two files are not the same size.)"
+    assert nd["clear_warn"].startswith("This copy's Rekordbox entry has 1 cue that the copy that stays does not have. "
+                                       "Cues do not move: they would stay with this entry in the holding folder.")
+    assert not nd["clear_all"] and lift["clear_all"] and nd["clear_line"] == LINE_PLAIN
     r = client.post("/api/newmusic/clear-all", json={"ticked": True}).json()
-    assert sorted(r["changed"]) == sorted([nd["id"], lift["id"]]) and r["counts"]["clear"] == 2
+    assert r["changed"] == [lift["id"]] and r["counts"]["clear"] == 1 and r["counts"]["clear_held"] == 1
+    r = client.post(f"/api/newmusic/rows/{nd['id']}/clear", json={"ticked": True}).json()  # he may tick it himself
+    assert r["row"]["clear"] is True and r["counts"]["clear"] == 2
     r = client.post(f"/api/newmusic/rows/{lift['id']}/clear", json={"ticked": False}).json()
     assert r["row"]["clear"] is False and r["counts"]["clear"] == 1
     assert client.post("/api/newmusic/clear-all", json={"ticked": False}).json()["counts"]["clear"] == 0
@@ -88,12 +102,15 @@ def test_clearing_and_filing_in_one_run_then_undo_with_rekordbox(tmp_path, home,
     side = {t: _q(live, f'SELECT * FROM "{t}"') for t in rb_db.NEVER_CHANGED}
     house, ama = _entries(live, PL_HOUSE), _entries(live, PL_AMA)
     client.post("/api/newmusic/clear-all", json={"ticked": True})
+    client.post(f"/api/newmusic/rows/{rows['nd copy.mp3']['id']}/clear", json={"ticked": True})  # L4: by hand
     p = client.post("/api/newmusic/preview").json()
     assert p["count"] == 1 and p["clear_count"] == 2 and p["apply"]["enabled"]  # Harbour is filed as well
     assert p["message"] == ("1 track would be filed; 2 copies you already have would be cleared from your Downloads "
                             "into the holding folder (never deleted).")
     lines = {c["src_name"]: c["rekordbox"] for c in p["clears"]}
-    assert lines["nd copy.mp3"].startswith("Its entry follows it into the holding folder")
+    assert lines["nd copy.mp3"] == ("Its entry follows it into the holding folder; its playlist places, plays, "
+                                    "rating, My Tags and history move to your library copy.")
+    assert [c["warn"] for c in p["clears"] if c["src_name"] == "nd copy.mp3"] == [rows["nd copy.mp3"]["clear_warn"]]
     assert lines["lift copy.mp3"] == "Not in your Collection: only the file moves."
     r = _file(client, p["id"])
     run_id = r["run_id"]
@@ -102,21 +119,28 @@ def test_clearing_and_filing_in_one_run_then_undo_with_rekordbox(tmp_path, home,
     assert r["headline"] == ("Filed 1 track: 1 into House. Cleared 2 copies you already have into the holding "
                              "folder (never deleted).")
     assert r["rekordbox"].endswith("the entry of 1 cleared copy followed it into the holding folder; playlist "
-                                   "places moved to your library copies: 2; plays and ratings merged: 1.")
+                                   "places moved to your library copies: 2 (1 of them was already there, so the "
+                                   "extra entry was taken out); plays and ratings merged: 1; My Tags moved: 1; "
+                                   "history entries moved: 1.")
+    assert r["notes"] == ["1 cue stayed with the spare entry in the holding folder, as the preview said: cues do "
+                          "not move.", MISSING_TODO.format(folder="holding folder", entries="entry")]
     assert not nd.exists() and not lift.exists() and (hold / nd.name).exists() and (hold / lift.name).exists()
     assert sunday.exists()  # not ticked: left alone
-    assert any(x["name"] == "sunday copy.mp3" and x["why"].endswith(CLEAR_BLOCK) for x in r["left_alone"])
+    assert any(x["name"] == "sunday copy.mp3" and CLEAR_BLOCK in x["why"] for x in r["left_alone"])
     # Rekordbox: entry 3 followed its file; its places went to entry 1 (House already held it)
     assert _q(live, "SELECT FolderPath FROM djmdContent WHERE ID = '3'") == [(str(hold / nd.name),)]
     assert _entries(live, PL_HOUSE) == [("1", 1)] and _entries(live, PL_AMA) == [("1", 1)]
     assert _q(live, "SELECT DJPlayCount, Rating FROM djmdContent WHERE ID = '1'") == [(6, 5)]
-    assert {t: _q(live, f'SELECT * FROM "{t}"') for t in rb_db.NEVER_CHANGED} == side
+    # L1: its My Tag and history entry went to his library copy's entry; its cue stayed with it (L4)
+    assert _q(live, "SELECT ContentID FROM djmdSongMyTag WHERE ID = 'mt-3'") == [("1",)]
+    assert _q(live, "SELECT ContentID FROM djmdSongHistory WHERE ID = 'h-3'") == [("1",)]
+    assert _q(live, 'SELECT * FROM "djmdCue"') == side["djmdCue"]
     _idle(client)
     runs = client.get("/api/window/runs").json()["runs"]
     assert runs[0]["run_id"] == run_id
     assert "cleared 2 copies you already have into the holding folder (never deleted)" in runs[0]["what"]
     assert runs[0]["rekordbox"] == ("Rekordbox was updated. Playlist places moved to your library copy: 2; plays and "
-                                    "ratings merged: 1.")
+                                    "ratings merged: 1; My Tags moved: 1; history entries moved: 1.")
     u = client.post("/api/window/undo", json={"run_id": run_id})
     assert u.status_code == 200, u.text
     assert u.json()["message"] == ("Undone: 1 filed track taken back out of your library (its original is back where "
@@ -127,6 +151,9 @@ def test_clearing_and_filing_in_one_run_then_undo_with_rekordbox(tmp_path, home,
     assert _q(live, "SELECT FolderPath FROM djmdContent WHERE ID = '3'") == [(str(nd),)]
     assert _entries(live, PL_HOUSE) == house and _entries(live, PL_AMA) == ama
     assert _q(live, "SELECT DJPlayCount, Rating FROM djmdContent WHERE ID = '1'") == [(4, 3)]
+    assert _q(live, "SELECT ContentID FROM djmdSongMyTag WHERE ID = 'mt-3'") == [("3",)]
+    assert _q(live, "SELECT ContentID FROM djmdSongHistory WHERE ID = 'h-3'") == [("3",)]
+    assert _q(live, 'SELECT * FROM "djmdCue"') == side["djmdCue"]
     _idle(client)
     runs = client.get("/api/window/runs").json()["runs"]
     assert "cleared 2 copies you already have into the holding folder" in runs[0]["what"]
@@ -150,6 +177,7 @@ def test_the_collection_rule_is_checked_again_when_clearing(tmp_path, home, lib,
     client, ctx, rows, (nd, lift, sunday) = _setup(tmp_path, home, lib, live)
     client.post(f"/api/newmusic/rows/{rows['Rio Lane - Harbour.mp3']['id']}/tick", json={"ticked": False})
     client.post("/api/newmusic/clear-all", json={"ticked": True})
+    client.post(f"/api/newmusic/rows/{rows['nd copy.mp3']['id']}/clear", json={"ticked": True})
     p = client.post("/api/newmusic/preview").json()
     sql(live, "DELETE FROM djmdContent WHERE ID = '1'")  # a Rekordbox session drops his library copy
     r = _file(client, p["id"])

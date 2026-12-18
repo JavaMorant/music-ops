@@ -28,8 +28,11 @@ from ..engine import DbSwapError, EngineError, PartialApplyError, apply_plan
 from ..journal import DONE, REVERTED, new_run_id
 from ..model import COPY_IN, HOLD, Action, Plan
 from ..paths import norm_key
-from ..rb_db import POST_SWAP_WARNING, AddToPlaylist, AddTrack, MergeStats, MovePlaces, SetGenre, edit_to_dict
+from ..rb_db import (POST_SWAP_WARNING, AddToPlaylist, AddTrack, MergeStats, MoveHistory, MoveMyTags, MovePlaces,
+                     SetGenre, edit_to_dict)
+from .clearing import PLAIN, TAKE, follow_counts, missing_todo, moved_words, took_words
 from .metacache import is_cloud_only
+from .newmusic import clear_items
 
 NO_REKORDBOX = ("No Rekordbox library was found on this Mac: the files are filed and Rekordbox is not "
                 "involved.")
@@ -130,8 +133,11 @@ def revalidate(ctx, items) -> tuple[list, list[dict], dict]:
 
 
 def revalidate_clears(ctx, clears) -> tuple[list, list[dict]]:
-    """Under the apply lock: which ticked copies can still be cleared (N8), with what
-    Rekordbox knows now about each copy and his library copy (the Collection rule)."""
+    """Under the apply lock: which ticked copies can still be cleared (N8), decided again
+    from what Rekordbox knows now and from the audio as it is now (L2 to L4, L7: a file
+    whose size or modified time has changed is read again). A copy whose decision is not
+    the preview's is left out with a sentence, and the rest are decided again without it,
+    so nothing else changes. Returns ``[(preview item, item now)]`` and the left out."""
     facts = ctx.facts.current() if ctx.facts.live_db() is not None else None
     good, left_out = [], []
     for c in clears:
@@ -144,38 +150,48 @@ def revalidate_clears(ctx, clears) -> tuple[list, list[dict]]:
             why = "It is no longer where it was, so it was not cleared. Scan again."
         if why is None and not c.keep.is_file():
             why = f"Your library copy ({c.keep.name}) is no longer there, so this copy was not cleared. Scan again."
-        a = facts.find(c.src) if facts is not None and why is None else None
-        k = facts.find(c.keep) if facts is not None and why is None else None
-        if why is None and a is not None and k is None:
-            why = ("Rekordbox knows this copy and not your library copy, so it was not cleared. Add your library "
-                   "copy to Rekordbox first.")
         if why:
             left_out.append({"name": c.src.name, "why": why})
             continue
-        good.append((c, a is not None, k is not None))
-    return good, left_out
+        good.append(c)
+    now, left = clear_items([(c.row_id, c.src, c.keep) for c in good], facts, ctx.cache().identity,
+                            expect={c.row_id: c.kind for c in good}, at="apply")
+    by = {i.row_id: i for i in now}
+    left_out += [{"name": src.name, "why": why} for src, why in left]
+    return [(c, by[c.row_id]) for c in good if c.row_id in by], left_out
 
 
 def build_plan(ctx, items, known: dict, *, rekordbox: bool, clears=(), run_id: str | None = None) -> Plan:
     """One run of COPY-IN actions; with Rekordbox, a new file's track row, Genre and
     place at the end of its genre playlist (the track-add carries the source, used only
     for the rehearsal; the row holds the final path). Copies he already has that he
-    ticked go first, as HOLD actions into ``<holding>/<run id>/``, with edits 6 and 7
-    when Rekordbox knows both the copy and his library copy (N8)."""
+    ticked go first, as HOLD actions into ``<holding>/<run id>/`` (N8): a copy whose entry
+    takes his library copy carries the library copy and the proof (edit 10), and the
+    library copy's old entry gives it everything of L1 (edits 6 to 9 from the holding
+    place); any other copy Rekordbox knows gives its own entry's (L1). ``clears`` are
+    ``(preview item, item now)`` pairs from ``revalidate_clears``."""
     holding = ctx.settings.holding
-    actions, edits, merges, taken = [], [], {}, set()
-    for c, a_known, k_known in clears:
+    actions, places, tags, history, merges, taken = [], [], [], [], {}, set()
+    for c, now in clears:
         dest = holding / run_id / c.src.name
         n = 2
         while norm_key(dest) in taken:
             dest = holding / run_id / f"{c.src.stem} ({n}){c.src.suffix}"
             n += 1
         taken.add(norm_key(dest))
-        actions.append(Action(HOLD, c.src, dest, f"you already have it: {c.keep.name}", holding=holding))
-        if rekordbox and a_known and k_known:
-            edits.append(MovePlaces(str(dest), str(c.keep)))
+        reason = f"you already have it: {c.keep.name}"
+        if rekordbox and now.kind == TAKE:
+            actions.append(Action(HOLD, c.src, dest, reason, holding=holding, library_copy=c.keep, proof=now.proof))
+            follow = now.spare  # the library copy's old entry is now at the holding place
+        else:
+            actions.append(Action(HOLD, c.src, dest, reason, holding=holding))
+            follow = rekordbox and now.kind == PLAIN
+        if follow:  # L1: everything that can follow, follows
+            places.append(MovePlaces(str(dest), str(c.keep)))
+            tags.append(MoveMyTags(str(dest), str(c.keep)))
+            history.append(MoveHistory(str(dest), str(c.keep)))
             merges.setdefault(str(c.keep), []).append(str(dest))
-    edits += [MergeStats(d, k) for k, d in merges.items()]
+    edits = places + [MergeStats(d, k) for k, d in merges.items()] + tags + history
     actions += [Action(COPY_IN, it.src, it.dest, f"new music: {it.genre}", holding=holding) for it in items]
     if rekordbox:
         for it in items:
@@ -202,7 +218,8 @@ def left_alone_rows(scan, filed: set[str]) -> list[dict]:
                 why = "No genre was chosen for it." if not r.genre else "It was not ticked."
         elif r.group == "have":
             why = (f"{r.reason} {r.clear_block}" if r.clear_block
-                   else f"{r.reason} Not ticked to clear, so it stays where it is.").strip()
+                   else f"{r.reason} Not ticked to clear, so it stays where it is."
+                   + (f" {r.clear_warn}" if r.clear_warn else "")).strip()
         else:
             why = r.reason or ""
         out.append({"name": r.path.name, "why": why})
@@ -217,8 +234,11 @@ def _shown(path: Path, home: Path | None) -> str:
 
 
 def describe_filing(j, *, rekordbox: bool, known: dict, left: list[dict], notices: list[str],
-                    holding: Path, home: Path | None = None, both: set | None = None) -> dict:
-    """The result of a filing run, in plain words (N7), with the copies cleared (N8)."""
+                    holding: Path, home: Path | None = None, left_cues: int = 0) -> dict:
+    """The result of a filing run, in plain words (N7), with the copies cleared (N8) and,
+    in his terms, what moved in Rekordbox (L5): when the entry he uses moved onto his
+    library copy, what followed, and once what to do with spare entries after he empties
+    the holding folder. ``left_cues``: cues he chose to leave on spare entries (L4)."""
     done = [e for e in j.actions if e.action.kind == COPY_IN and e.status == DONE]
     cleared = [e for e in j.actions if e.action.kind == HOLD and e.status == DONE]
     folders = Counter(e.action.dest.parent.name for e in done)
@@ -257,15 +277,26 @@ def describe_filing(j, *, rekordbox: bool, known: dict, left: list[dict], notice
             bits.append(f"{_plural(added, 'new track')} {'was' if added == 1 else 'were'} added to your Collection, "
                         f"{'with its genre and at the end of its' if added == 1 else 'each with its genre and at the end of its'} "
                         "genre playlist")
-        moved = [e for e in cleared if str(e.action.src) in (both or set())]
-        if moved:
-            places = sum(1 for r in (j.rekordbox_db or {}).get("edits", []) if r["type"] == "repoint")
-            bits.append(f"the {'entry' if len(moved) == 1 else 'entries'} of {_plural(len(moved), 'cleared copy', 'cleared copies')} "
-                        f"followed {'it' if len(moved) == 1 else 'them'} into the holding folder; playlist places "
-                        f"moved to your library copies: {places}; plays and ratings merged: {len(moved)}")
+        c = follow_counts(j)
+        took = took_words(c)
+        if took:
+            bits.append(took)
+        n = c["followed"]
+        if n:
+            bits.append(f"the {'entry' if n == 1 else 'entries'} of {_plural(n, 'cleared copy', 'cleared copies')} "
+                        f"followed {'it' if n == 1 else 'them'} into the holding folder")
+        if n or c["spare"]:
+            bits.append(moved_words(c, "your library copies"))
         rb = "Rekordbox was updated: " + "; ".join(bits) + "." if bits else "Rekordbox was not changed."
         if (j.rekordbox_db or {}).get("post_swap"):
             rb += " " + POST_SWAP_WARNING
+        if left_cues:
+            notices = list(notices) + [
+                f"{_plural(left_cues, 'cue')} stayed with the spare {'entry' if left_cues == 1 else 'entries'} in the "
+                "holding folder, as the preview said: cues do not move."]
+        todo = missing_todo(c)
+        if todo:
+            notices = list(notices) + [todo]
     from .undowords import undo_question
 
     return {"ok": True, "run_id": j.run_id, "headline": headline, "filed": len(done), "cleared": len(cleared),
@@ -321,7 +352,7 @@ def _file(ctx, scan, items, h, clears=()) -> dict:
                 "left_alone": left[:LEFT_ALONE_SHOWN], "left_alone_count": len(left), "finished": time.time()}
     run_id = new_run_id()
     plan = build_plan(ctx, good, known, rekordbox=rekordbox, clears=cleared, run_id=run_id)
-    both = {str(c.src) for c, a, k in cleared if a and k}
+    left_cues = sum(now.lacking for _c, now in cleared if rekordbox and now.kind == PLAIN)
     h.point_of_no_return()
     if rekordbox:
         h.progress(0, len(good) + len(cleared), "Backing up your Rekordbox library and preparing its changes")
@@ -349,7 +380,7 @@ def _file(ctx, scan, items, h, clears=()) -> dict:
         return {"ok": False, "message": f"Nothing was filed and nothing was changed: {exc}", "notes": notices,
                 "finished": time.time()}
     return describe_filing(j, rekordbox=rekordbox, known=known, left=left, notices=notices,
-                           holding=ctx.settings.holding, home=ctx.home, both=both)
+                           holding=ctx.settings.holding, home=ctx.home, left_cues=left_cues)
 
 
 def describe_copy_ins(j) -> list[str]:
