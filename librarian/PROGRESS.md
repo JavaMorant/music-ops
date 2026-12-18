@@ -2,7 +2,7 @@
 
 Newest first. Times come from the clock.
 
-## Fri 18 Dec 2026 09:53: fix round 2 done; "nothing left behind" building; Sets and History ruled, starting next
+## Fri 18 Dec 2026 09:52: fix round 2 done; "nothing left behind" building; Sets and History ruled, starting next
 
 - Fix round 2 is on `feat/librarian-window` at d77dd58, pushed. The lead's own run of the suite: 982 passed, 3 skipped,
   2 expected failures. Built: an interrupted undo always finishes (U1); plays taken back per copy (W13a); a refused run
