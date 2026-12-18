@@ -23,7 +23,7 @@ from pathlib import Path
 
 from . import versions as V
 from .metadata import read_meta
-from .paths import AUDIO_EXTS
+from .paths import is_track_file
 
 
 @dataclass(frozen=True)
@@ -64,7 +64,7 @@ def scan(qdir: Path) -> list[QItem]:
     if not qdir.exists():
         return items
     for p in sorted(qdir.iterdir()):
-        if not p.is_file() or p.suffix.lower() not in AUDIO_EXTS:
+        if not is_track_file(p, qdir) or not p.is_file():
             continue
         try:
             m = read_meta(p)

@@ -223,7 +223,9 @@ def organise(
         summ = build_usb_playlists(res, out_dir, ratings=ratings)
         d = res.dedup
         typer.echo(f"  files {res.total} → keepers {d['unique_keepers']} · "
-                   f"dupes {d['drops']} (versions kept {d['distinct_versions_kept']})")
+                   f"dupes {d['drops']} (versions kept {d['distinct_versions_kept']}) · "
+                   f"review {d['review']}")
+        _echo_review(res.review)
         typer.echo(f"  {summ['playlists']} importable playlists → {out_dir}")
         typer.echo("Import the .m3u8 into rekordbox → assign to a fresh stick → export. "
                    "Nothing on this stick was modified.")
@@ -237,7 +239,11 @@ def organise(
     (out_dir / "reorg-plan.json").write_text(json.dumps(rplan.to_dict(), indent=2), encoding="utf-8")
     d = res.dedup
     typer.echo(f"  files {res.total} → keepers {d['unique_keepers']} · drops {d['drops']} "
-               f"(versions kept {d['distinct_versions_kept']})")
+               f"(versions kept {d['distinct_versions_kept']}) · review {d['review']}")
+    (out_dir / "dedup-review.json").write_text(json.dumps(
+        [{"file": str(r.file.path), "against": str(r.against.path), "reason": r.reason}
+         for r in res.review], indent=2), encoding="utf-8")
+    _echo_review(res.review)
     reorg_line = f"  reorg relocations {res.reorg_actions}"
     if res.used_ai:
         if res.unclassified:
@@ -245,11 +251,24 @@ def organise(
     else:
         reorg_line += f" · needs AI pass {res.needs_ai}"
     typer.echo(reorg_line)
-    typer.echo(f"  plans → {out_dir}/dedup-plan.json, {out_dir}/reorg-plan.json")
+    typer.echo(f"  plans → {out_dir}/dedup-plan.json, {out_dir}/reorg-plan.json "
+               f"(possible duplicates: {out_dir}/dedup-review.json)")
     if (dplan.actions or rplan.actions) and rbx is None:
         typer.secho("  ⚠ no --rekordbox-xml given — pass one before --apply to keep cues "
                     "in sync (or --no-rekordbox to override).", fg="yellow")
     typer.echo("\nDry run — nothing moved. Review the plans, then re-run with --apply.")
+
+
+def _echo_review(review: list, limit: int = 20) -> None:
+    """Print the possible duplicates the engine would not quarantine."""
+    if not review:
+        return
+    typer.echo(f"  {len(review)} possible duplicate(s) kept for you to check "
+               "(never quarantined):")
+    for r in review[:limit]:
+        typer.echo(f"    {r.file.path}\n      vs {r.against.path}\n      {r.reason}")
+    if len(review) > limit:
+        typer.echo(f"    … and {len(review) - limit} more")
 
 
 @app.command()

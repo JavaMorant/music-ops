@@ -16,7 +16,6 @@ from pathlib import Path
 
 from . import ai, paths as P, tags as TG
 
-AUDIO = {".mp3", ".m4a", ".flac", ".wav", ".aiff", ".ogg", ".aac", ".opus"}
 FP_LIB = "/tmp/lib-dedupe/library-fingerprints.jsonl"  # current full library (run_lib_fingerprint)
 DEDUPE = "/tmp/lib-dedupe/dedupe-plan.json"
 
@@ -56,8 +55,7 @@ def _ber(a, b):
 
 
 def scan(drop: Path):
-    return sorted(p for p in drop.rglob("*") if p.is_file()
-                  and p.suffix.lower() in AUDIO and "_quarantine" not in p.parts)
+    return P.audio_files(drop)
 
 
 def _lib_buckets():
@@ -169,7 +167,7 @@ def apply_ingest(library_root: Path, plan: dict) -> dict:
     genres.mkdir(parents=True, exist_ok=True)
     for flat in affected:
         d = library_root / flat
-        paths = sorted(str(x) for x in d.rglob("*") if x.is_file() and x.suffix.lower() in AUDIO)
+        paths = sorted(str(x) for x in P.audio_files(d))
         (genres / f"{flat}.m3u").write_text("#EXTM3U\n" + "\n".join(paths) + "\n", encoding="utf-8")
 
     return {"filed": len(plan["survivors"]), "quarantined": len(plan["dupes"]),

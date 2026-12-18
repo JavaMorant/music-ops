@@ -1,0 +1,215 @@
+"""Never-delete, package-wide (R12).
+
+Every module in the ``librarian`` package is parsed and every call that can
+delete a file, or move / copy / replace one onto a path that may already hold a
+file, is listed. Each such call site must be on the allow-list below with a
+one-line reason (verified by reading the code). A new call site fails the test
+until someone reads it and either makes it safe or explains it; a stale entry
+fails too, so the list never drifts from the code.
+
+Call sites that CAN destroy or silently replace a user's audio file are not
+allowed: they live in ``KNOWN_UNSAFE`` and the strict xfail at the bottom keeps
+them visible until they are fixed.
+
+Sites are keyed by (module, enclosing function, call) and counted, so the list
+survives line moves but not new calls.
+"""
+
+from __future__ import annotations
+
+import ast
+import collections
+from pathlib import Path
+
+import pytest
+
+import librarian
+
+PKG = Path(librarian.__file__).parent
+
+# module.function calls that delete, or move/copy/replace onto a path.
+_MODULE_CALLS = {
+    "os": {"remove", "unlink", "rmdir", "removedirs", "rename", "renames", "replace", "truncate"},
+    "shutil": {"rmtree", "move", "copy", "copy2", "copyfile", "copytree"},
+}
+# Methods (Path and friends) that delete or move/replace a file.
+_METHODS = {"unlink", "rmdir", "rename", "rmtree"}
+# Path.replace(target) takes one argument; str.replace(old, new) takes two.
+
+
+def _label(call: ast.Call, aliases: dict[str, str]) -> str | None:
+    f = call.func
+    if isinstance(f, ast.Attribute):
+        if isinstance(f.value, ast.Name) and aliases.get(f.value.id) in _MODULE_CALLS:
+            mod = aliases[f.value.id]
+            return f"{mod}.{f.attr}" if f.attr in _MODULE_CALLS[mod] else None
+        if f.attr in _METHODS:
+            return f".{f.attr}()"
+        if f.attr == "replace" and len(call.args) == 1 and not call.keywords:
+            return ".replace()"
+    if isinstance(f, ast.Name) and f.id in aliases and "." in aliases[f.id]:
+        return aliases[f.id]  # e.g. `from os import remove` then remove(p)
+    return None
+
+
+def _sites(path: Path) -> list[tuple[str, str]]:
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    aliases: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for a in node.names:
+                if a.name in _MODULE_CALLS:
+                    aliases[a.asname or a.name] = a.name
+        elif isinstance(node, ast.ImportFrom) and node.module in _MODULE_CALLS:
+            for a in node.names:
+                if a.name in _MODULE_CALLS[node.module]:
+                    aliases[a.asname or a.name] = f"{node.module}.{a.name}"
+
+    found: list[tuple[str, str]] = []
+
+    def visit(node: ast.AST, scope: tuple[str, ...]) -> None:
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                visit(child, scope + (child.name,))
+                continue
+            if isinstance(child, ast.Call):
+                label = _label(child, aliases)
+                if label:
+                    found.append((".".join(scope) or "<module>", label))
+            visit(child, scope)
+
+    visit(tree, ())
+    return found
+
+
+def package_sites() -> collections.Counter:
+    c: collections.Counter = collections.Counter()
+    for py in sorted(PKG.rglob("*.py")):
+        rel = py.relative_to(PKG).as_posix()
+        for scope, label in _sites(py):
+            c[(rel, scope, label)] += 1
+    return c
+
+
+# (module, function, call) -> (count, reason). Each reason was checked by reading
+# the code on 17 Dec 2026.
+ALLOWED: dict[tuple[str, str, str], tuple[int, str]] = {
+    ("engine.py", "_safe_move", "os.rename"): (
+        3,
+        "the engine's one move primitive: refuses an existing different dest, a "
+        "directory dest and cross-volume moves just before renaming; a case-only "
+        "rename goes via a temp name it first checks is free",
+    ),
+    ("engine.py", "_backup_sources", "shutil.copy2"): (
+        1,
+        "copies each at-risk file INTO this run's own new backup folder; the source is untouched",
+    ),
+    ("engine.py", "apply_plan", "shutil.copy2"): (
+        1,
+        "copies the rekordbox XML to <run_dir>/rekordbox.orig.xml before any move; source untouched",
+    ),
+    ("engine.py", "undo_run", "shutil.copy2"): (
+        1,
+        "undo copies the run's rekordbox XML backup to a tool-named .librarian-restore-tmp",
+    ),
+    ("engine.py", "undo_run", "os.replace"): (
+        1,
+        "undo puts back the rekordbox XML this run rewrote (only if journal says "
+        "rewritten), from its own backup; an XML, never audio",
+    ),
+    ("journal.py", "write_journal", "os.replace"): (
+        1,
+        "atomic write of the tool's own journal.json from its own per-process temp file",
+    ),
+    ("rekordbox.py", "_atomic_write", "os.replace"): (
+        1,
+        "atomic write of a rekordbox XML from a tool-named temp; the engine backs the "
+        "live XML up before rewriting it; never audio",
+    ),
+    ("setplan/store.py", "_atomic_write", "os.replace"): (
+        1,
+        "atomic write of the set-plan store's own JSON/text file from its .tmp sibling",
+    ),
+    ("rekordbox_sync.py", "backup_db", "shutil.copy2"): (
+        1,
+        "copies rekordbox master.db* files OUT to a backup folder the caller names; "
+        "reads the database, never writes it; no audio",
+    ),
+    ("webapp/app.py", "_stream_to", ".unlink()"): (
+        2,
+        "deletes only the upload's own half-written '<name>.<pid>.part' temp file "
+        "(over the size limit, or leftover after the rename)",
+    ),
+}
+
+# Call sites that can destroy or silently replace a user's audio file. NOT
+# allowed; listed so the suite stays green while they are open, and kept honest
+# by the strict xfail below.
+KNOWN_UNSAFE: dict[tuple[str, str, str], tuple[int, str]] = {
+    ("ingest.py", "apply_ingest", "os.rename"): (
+        2,
+        "scout F12: raw os.rename outside the engine (no journal, no undo, no "
+        "backup). The survivor's dest is chosen at plan time; os.rename silently "
+        "replaces a file that exists there by apply time. The quarantine rename "
+        "re-checks just before, so only a race is left there.",
+    ),
+    ("webapp/app.py", "_stream_to", "os.replace"): (
+        1,
+        "upload: dest is checked free before a long stream, then os.replace "
+        "overwrites whatever is there; two concurrent uploads of the same name "
+        "(same process, so the same '.part' temp) can replace one with the other.",
+    ),
+}
+
+
+def test_package_delete_and_replace_calls_are_all_accounted_for():
+    found = package_sites()
+    expected = collections.Counter(
+        {k: n for k, (n, _) in {**ALLOWED, **KNOWN_UNSAFE}.items()}
+    )
+    new = {k: n for k, n in found.items() if n != expected.get(k)}
+    stale = {k: n for k, n in expected.items() if n != found.get(k)}
+    assert not new and not stale, (
+        "delete/replace call sites changed. Read each one: allow-list it with a "
+        f"reason, or fix it.\n  found but not listed (or count differs): {new}\n"
+        f"  listed but not found (or count differs): {stale}"
+    )
+
+
+def test_allow_list_has_reasons_and_no_overlap():
+    assert not set(ALLOWED) & set(KNOWN_UNSAFE)
+    for key, (n, reason) in {**ALLOWED, **KNOWN_UNSAFE}.items():
+        assert n >= 1 and len(reason) > 20, key
+
+
+def test_no_module_imports_a_delete_primitive_by_name():
+    # `from os import remove` would hide a delete from a plain text search.
+    for py in PKG.rglob("*.py"):
+        tree = ast.parse(py.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module in _MODULE_CALLS:
+                bad = {a.name for a in node.names} & _MODULE_CALLS[node.module]
+                assert not bad, f"{py.relative_to(PKG)} imports {bad} from {node.module}"
+
+
+def test_the_detector_sees_each_kind_of_call(tmp_path: Path):
+    src = tmp_path / "m.py"
+    src.write_text(
+        "import os, shutil as sh\nfrom pathlib import Path\n"
+        "def f(p, q):\n"
+        "    os.remove(p); os.unlink(p); sh.rmtree(p); sh.move(p, q); os.rename(p, q)\n"
+        "    Path(p).unlink(); Path(p).rename(q); Path(p).replace(q); os.replace(p, q)\n"
+        "    'a-b'.replace('-', ' ')\n",
+        encoding="utf-8",
+    )
+    labels = sorted(label for _, label in _sites(src))
+    assert labels == sorted([
+        "os.remove", "os.unlink", "shutil.rmtree", "shutil.move", "os.rename",
+        ".unlink()", ".rename()", ".replace()", "os.replace",
+    ])
+
+
+@pytest.mark.xfail(strict=True, reason="open: see KNOWN_UNSAFE (ingest raw os.rename, upload os.replace)")
+def test_no_known_unsafe_call_sites_remain():
+    found = package_sites()
+    assert not [k for k in KNOWN_UNSAFE if found.get(k)]

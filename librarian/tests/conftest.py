@@ -53,6 +53,13 @@ def library(tmp_path: Path) -> Path:
             "BabyChiefDoIt - WENT WEST (Intro Dirty) (1).mp3",
         ],
     )
+    # The copy marker's original, same byte size (different bytes), so the
+    # planner can prove "(1)" is a copy and quarantine it (R11).
+    copy = root / "BabyChiefDoIt - WENT WEST (Intro Dirty) (1).mp3"
+    size = copy.stat().st_size
+    (root / "BabyChiefDoIt - WENT WEST (Intro Dirty).mp3").write_bytes(
+        b"original-copy-of-went-west".ljust(size, b"-")[:size]
+    )
     return root
 
 

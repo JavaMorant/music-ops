@@ -9,8 +9,17 @@ from pathlib import Path
 
 QUARANTINE_DIRNAME = "_quarantine"
 
-# Audio file types the librarian organises. Lower-case, with the dot.
-AUDIO_EXTS = {".mp3", ".wav", ".aiff", ".aif", ".flac", ".m4a", ".aac", ".ogg"}
+# THE one list of track file types, shared by every scanner (and the web
+# upload check). Lower-case, with the dot. .mp4 is here because DJ downloads are
+# often AAC audio in an MP4 box; the video-only containers (.m4v, .mov, .mkv,
+# .webm) are deliberately not, so music videos are never filed, ranked or
+# quarantined as tracks.
+AUDIO_EXTS = frozenset(
+    {".mp3", ".wav", ".aiff", ".aif", ".flac", ".m4a", ".aac", ".ogg", ".opus", ".mp4"}
+)
+
+# Folders the tool itself keeps inside a library; never scanned as tracks.
+STATE_DIRNAMES = frozenset({QUARANTINE_DIRNAME})
 
 
 def default_runs_dir(library_root: Path | None = None) -> Path:
@@ -48,26 +57,48 @@ _ILLEGAL = re.compile(r"[/\\:\x00-\x1f]")
 
 
 def is_audio(path: Path) -> bool:
+    """True when the extension is in the shared list (name rules not applied;
+    scanners use :func:`is_track_file`)."""
     return path.suffix.lower() in AUDIO_EXTS
 
 
+def is_track_file(
+    path: Path, root: Path | None = None, *, extra_skip_dirs: frozenset[str] = frozenset()
+) -> bool:
+    """THE track-file test every scanner uses: is ``path`` a real track under ``root``?
+
+    * the extension is in :data:`AUDIO_EXTS`;
+    * the name does not start with ``.`` (this covers macOS ``._*`` AppleDouble
+      sidecars, which carry an audio extension but hold no audio);
+    * when ``root`` is given, ``path`` is below it and no folder between ``root``
+      and the file is hidden (dot-prefixed, e.g. ``.librarian`` run backups) or
+      a state folder (``_quarantine``, or a name in ``extra_skip_dirs``).
+
+    Only the folders below ``root`` count, so a library that itself lives under a
+    hidden folder is still scanned. Pure path logic: no file is opened.
+    """
+    if path.suffix.lower() not in AUDIO_EXTS or path.name.startswith("."):
+        return False
+    if root is None:
+        return True
+    try:
+        folders = path.relative_to(root).parts[:-1]
+    except ValueError:
+        return False
+    skip = STATE_DIRNAMES | extra_skip_dirs
+    return not any(part.startswith(".") or part in skip for part in folders)
+
+
 def audio_files(root: Path, *, extra_skip_dirs: frozenset[str] = frozenset()) -> list[Path]:
-    """Every audio file under ``root``, sorted. Skips the quarantine dir, any
-    ``extra_skip_dirs`` by name, and any hidden (dot-prefixed) path component such
-    as ``.librarian`` — so the run backups and journals the tool stores under
-    ``.librarian`` are never scanned, counted, or de-duplicated as library tracks
-    (and macOS ``._*`` AppleDouble sidecars are ignored for free)."""
-    skip = {QUARANTINE_DIRNAME, *extra_skip_dirs}
-
-    def visible(rel_parts: tuple[str, ...]) -> bool:
-        if skip & set(rel_parts):
-            return False
-        return not any(part.startswith(".") for part in rel_parts)
-
+    """Every track file under ``root``, sorted (see :func:`is_track_file`): skips
+    the quarantine dir, any ``extra_skip_dirs`` by name, any hidden folder such as
+    ``.librarian`` (so the run backups and journals the tool stores there are
+    never scanned, counted, or de-duplicated as library tracks) and macOS ``._*``
+    AppleDouble sidecars."""
     return sorted(
         p
         for p in root.rglob("*")
-        if p.is_file() and is_audio(p) and visible(p.relative_to(root).parts)
+        if is_track_file(p, root, extra_skip_dirs=extra_skip_dirs) and p.is_file()
     )
 
 
