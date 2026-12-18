@@ -265,7 +265,7 @@ def _backup_sources(plan: Plan, run_dir: Path, full: bool) -> dict:
 
 
 def apply_plan(plan: Plan, runs_dir: Path, *, backup: bool = True, full_backup: bool = False,
-               rb_live: Path | None = None, rb_probes=None) -> Journal:
+               rb_live: Path | None = None, rb_probes=None, notices: list | None = None) -> Journal:
     """Execute a reviewed plan, journaling every step. Returns the Journal.
 
     ``backup`` (default on) copies every file the plan touches into the run's
@@ -277,11 +277,15 @@ def apply_plan(plan: Plan, runs_dir: Path, *, backup: bool = True, full_backup: 
     order (see ``rb_run``): guard, backup, the edits on a scratch copy, the file
     moves, verify, swap last. ``rb_live``/``rb_probes`` are for tests; by default the
     library is located from Rekordbox's own settings and the real probes are used.
+    ``notices``, when given, receives a plain sentence per unfinished run settled first
+    (W10: say plainly what was found).
     """
     preflight(plan)
     from . import rb_run
 
-    rb_run.settle_before(runs_dir, plan.library_root, live=rb_live)  # W10, before any run
+    found = rb_run.settle_before(runs_dir, plan.library_root, live=rb_live)  # W10, before any run
+    if notices is not None:
+        notices.extend(found)
     db = None
     if plan.rekordbox_db or plan.rb_edits:  # DbApply refuses edits without the flag
         db = rb_run.DbApply(plan, runs_dir, live=rb_live, probes=rb_probes)
@@ -419,7 +423,7 @@ def apply_plan(plan: Plan, runs_dir: Path, *, backup: bool = True, full_backup: 
 
 
 def undo_run(run_id: str, runs_dir: Path, *, library_root: Path | None = None,
-             rb_live: Path | None = None, rb_probes=None) -> Journal:
+             rb_live: Path | None = None, rb_probes=None, notices: list | None = None) -> Journal:
     """Reverse a run completely: every completed move back to where it was, and
     the rekordbox XML restored byte-for-byte from its backup.
 
@@ -449,9 +453,11 @@ def undo_run(run_id: str, runs_dir: Path, *, library_root: Path | None = None,
 
     from . import rb_run
 
-    rb_run.settle_unfinished(runs_dir, live=rb_live)  # W10, before any undo
+    found = rb_run.settle_unfinished(runs_dir, live=rb_live)  # W10, before any undo
     journal = load_journal(run_dir)
-    rb_run.settle_before(runs_dir, journal.library_root, live=rb_live)  # and the library's own
+    found += rb_run.settle_before(runs_dir, journal.library_root, live=rb_live)  # and the library's own
+    if notices is not None:  # (``notices`` as in apply_plan)
+        notices.extend(dict.fromkeys(found))
     if journal.status == UNDONE:
         raise EngineError(f"run {run_id} has already been undone")
 

@@ -620,8 +620,13 @@ def apply(
         _require_cue_safety(p, no_rekordbox)
         rd = _resolve_runs_dir(runs_dir, p.library_root)
         undo_hint = f"librarian undo <run-id> --runs-dir {rd}"
+    notices: list = []
     try:
-        journal = apply_plan(p, rd, backup=not no_backup, full_backup=full_backup)
+        try:
+            journal = apply_plan(p, rd, backup=not no_backup, full_backup=full_backup, notices=notices)
+        finally:
+            for msg in notices:  # unfinished runs settled first (W10)
+                typer.secho(msg, fg="yellow")
     except DbSwapError as exc:
         typer.secho(f"\nThe Rekordbox library update stopped at its last step: {exc}", fg="red", err=True)
         typer.secho("Do not press Undo yet and do not open Rekordbox. Run  librarian runs --library "
@@ -678,8 +683,13 @@ def undo(
 ) -> None:
     """Reverse a run — files, rekordbox XML, and Rekordbox's library (newest run first)."""
     rd = db_runs_dir(library) if library is not None else _resolve_runs_dir(runs_dir, None)
+    notices: list = []
     try:
-        journal = undo_run(run_id, rd)
+        try:
+            journal = undo_run(run_id, rd, notices=notices)
+        finally:
+            for msg in notices:  # unfinished runs settled first (W10)
+                typer.secho(msg, fg="yellow")
     except DbSwapError as exc:
         typer.secho(f"The undo stopped at its last step: {exc}", fg="red", err=True)
         raise typer.Exit(1)

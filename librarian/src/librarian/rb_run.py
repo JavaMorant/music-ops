@@ -243,6 +243,13 @@ def undo_db(journal: Journal, runs_dir: Path, *, move_back, live: Path | None = 
     if newer:
         raise _engine_error(f"Undo the newer run {newer[0]} first: runs that changed Rekordbox are "
                             "undone newest first.")
+    broken: list = []
+    list_runs(Path(runs_dir), broken=broken)
+    later = [b for b in broken if Path(b.path).parent.name[:15] >= journal.run_id[:15]]
+    if later:  # W10: never skipped silently; W13: newest first cannot be checked past it
+        raise _engine_error(f"The journal of a later run cannot be read ({later[0].path}), so it is "
+                            "not known whether that run changed Rekordbox after this one. Nothing "
+                            "was changed; ask for help before undoing this run.")
     undos = section.setdefault("undos", [])
     if undos and undos[-1].get("outcome") == OUT_SWAPPED:  # its swap happened; only the status was left
         _mark_put_back(journal, (undos[-1].get("undo_plan") or {}).get("files_back", []))

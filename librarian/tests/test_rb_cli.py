@@ -143,3 +143,32 @@ def test_a_failure_after_the_moves_names_its_cause(live, lib, plan_file, monkeyp
     r = runner.invoke(app, ["apply", str(plan_file)])
     assert r.exit_code == 1
     assert "simulated cause" in r.output and "undo" in r.output
+
+
+def _unfinish_last_run(lib: Path) -> str:
+    """Make the latest database run look as if its process died after the swap."""
+    from librarian.journal import list_runs, write_journal
+
+    j = max(list_runs(db_runs_dir(lib)), key=lambda j: j.rekordbox_db["started_ns"])  # ids sort by second
+    j.rekordbox_db["outcome"], j.status = None, "applying"
+    write_journal(j)
+    return j.run_id
+
+
+def test_apply_and_undo_say_what_settling_found(live, lib, plan_file, tmp_path):
+    """W10: what was found when an unfinished run is settled is said plainly on apply
+    and on undo, not only by `runs --library`."""
+    r = runner.invoke(app, ["apply", str(plan_file)])
+    assert r.exit_code == 0, r.output
+    first = _unfinish_last_run(lib)
+    plan = Plan(library_root=lib, actions=[], rekordbox_db=True,
+                rb_edits=[edit_to_dict(CreatePlaylist("Second"))])
+    p2 = tmp_path / "plan2.json"
+    p2.write_text(json.dumps(plan.to_dict()))
+    r = runner.invoke(app, ["apply", str(p2)])
+    assert r.exit_code == 0, r.output
+    assert f"Run {first}: The swap happened; recorded as applied." in r.output
+    second = _unfinish_last_run(lib)
+    r = runner.invoke(app, ["undo", second, "--library", str(lib)])
+    assert r.exit_code == 0, r.output
+    assert f"Run {second}: The swap happened; recorded as applied." in r.output

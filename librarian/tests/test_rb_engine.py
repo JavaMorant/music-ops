@@ -574,3 +574,20 @@ def test_a_plan_that_spells_the_library_another_way_still_relinks_its_rows(tmp_p
     assert _dead_rows(live, lib) == []
     _undo(journal, runs, live)
     assert _rows(live)["1"][0] == str(lib / "a.mp3") and (lib / "a.mp3").exists()
+
+
+def test_an_unreadable_newer_journal_stops_an_undo_of_an_older_database_run(lib, live, runs):
+    """Newest first (W13) cannot be checked against a journal that cannot be read
+    (W10: never skipped silently): the older run's undo is refused and says why."""
+    journal = _apply(_plan(lib, edits=False), runs, live)
+    newer = runs / "29991231-000000-abcdef"  # sorts after every real run id
+    newer.mkdir()
+    (newer / "journal.json").write_text("{not json")
+    with pytest.raises(EngineError, match="cannot be read"):
+        _undo(journal, runs, live)
+    assert (lib / "m" / "a.mp3").exists()
+    (newer / "journal.json").unlink()
+    older = runs / "20000101-000000-abcdef"  # an older broken journal does not stop it
+    older.mkdir()
+    (older / "journal.json").write_text("{not json")
+    assert _undo(journal, runs, live).status == UNDONE
