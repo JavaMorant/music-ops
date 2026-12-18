@@ -22,7 +22,7 @@ from pathlib import Path
 
 from .rb_db import (
     OUT_NOT_SWAPPED, OUT_SWAPPED, OUT_UNDO_PARTIAL, SWAP_TMP_PREFIX, PathIndex, fold, holds, is_noop, nfc,
-    sha256_file, snapshot,
+    same_place, sha256_file, snapshot,
 )
 
 ALL, NONE, MIXED = "all", "none", "mixed"
@@ -152,6 +152,7 @@ class UndoPlan:
 
 
 TAKEN, GONE, RB_AT_PLACE, RB_MOVED = "taken", "gone", "rekordbox", "rekordbox_moved"  # why a file stays (U2)
+LIBRARY_COPY_GONE = "library_copy_gone"  # an edit 10's library copy is no longer there (W14.10)
 
 
 def kept_reason(new_path: str, old_path: str) -> str | None:
@@ -209,13 +210,17 @@ def plan_undo(section: dict, q, copy_ins: dict | None = None) -> UndoPlan:
 
     The files are decided first (W13: per file, before anything moves). A file that is
     not going back keeps its rows where they are, and with them what the run gave or
-    took through those rows: playlist places, plays and rating moved off a set-aside or
-    cleared copy stay with the copy that stays (edits 6 and 7; W15: never onto a copy that
-    is not coming back), and a kept filed copy keeps its genre and genre-playlist place."""
+    took through those rows: playlist places, plays, rating, My Tags and history moved
+    off a set-aside or cleared copy stay with the copy that stays (edits 6 to 9; W15:
+    never onto a copy that is not coming back), and a kept filed copy keeps its genre and
+    genre-playlist place. An edit 10 is its cleared file's relink (W14.10): when that
+    file is not going back, the entry he uses stays on the library copy and none of the
+    file's edits 6 to 10 is reversed."""
     plan = UndoPlan()
     index = None
     copy_ins = copy_ins or {}
     edits = section.get("edits", [])
+    told: set[str] = set()  # files whose "stays with your library copy" sentence is said
     created: dict[str, list[dict]] = {}
     for r in edits:
         if r["type"] == "track_add" and fold(r["path"]) in copy_ins:
@@ -227,10 +232,21 @@ def plan_undo(section: dict, q, copy_ins: dict | None = None) -> UndoPlan:
     staying: dict[str, str] = {}  # row ID -> the name of its file, which is not going back
     kept_new: dict[str, str] = {}  # the same, for rows the run created for a filed copy that stays
     for i, r in enumerate(edits):
-        if r["type"] != "relink":  # every row, journaled or not, by path (W13 with W15)
+        if r["type"] not in ("relink", "take_library_copy"):  # every row, journaled or not, by path (W13, W15)
             continue
         index = index or PathIndex(q("SELECT ID, FolderPath FROM djmdContent"))
         part = parts[i] = UndoPlan()
+        if r["type"] == "take_library_copy":
+            _Planner.take_library_copy(part, q, r, index)
+            if part.files_kept:
+                name = Path(r["new_path"]).name
+                told.add(name)
+                part.left_alone.append(f"{name} is not being put back, so the Rekordbox entry you use stays on your "
+                                       f"library copy ({Path(r['library_copy']).name}) with its cues, playlist "
+                                       "places, plays, rating, My Tags and history.")
+                part.about_files.append(part.left_alone[-1])
+                staying.update({str(row["id"]): name for row in r["rows"]})
+            continue
         copy = copy_ins.get(fold(r["new_path"]))
         if copy is not None:
             r = {**r, "rows": list(r["rows"]) + created.get(fold(r["new_path"]), [])}
@@ -245,7 +261,16 @@ def plan_undo(section: dict, q, copy_ins: dict | None = None) -> UndoPlan:
             staying.update({str(row["id"]): Path(r["new_path"]).name for row in r["rows"]})
             kept_new.update({str(row["id"]): Path(r["new_path"]).name
                              for row in created.get(fold(r["new_path"]), []) if copy is not None})
-    told: set[str] = set()
+    linked = {_stays_with(r, staying, {}) for r in edits if r["type"] in ("mytag_move", "history_move")}
+
+    def say_stays(stays: str) -> None:
+        if stays not in told:
+            told.add(stays)
+            what = ("playlist places, plays, rating, My Tags and history" if stays in linked
+                    else "playlist places, plays and rating")
+            plan.left_alone.append(f"{stays} is not being put back, so its {what} stay with your library copy.")
+            plan.about_files.append(plan.left_alone[-1])
+
     for i, r in reversed(list(enumerate(edits))):
         if i in parts:
             for name, value in parts[i].to_dict().items():
@@ -253,20 +278,13 @@ def plan_undo(section: dict, q, copy_ins: dict | None = None) -> UndoPlan:
             continue
         if r["type"] == "merge_stats" and r.get("parts") is not None:  # W13a: per copy
             for stays in dict.fromkeys(staying[str(p["id"])] for p in r["parts"] if str(p["id"]) in staying):
-                if stays not in told:
-                    told.add(stays)
-                    plan.left_alone.append(f"{stays} is not being put back, so its playlist places, plays and "
-                                           "rating stay with your library copy.")
-                    plan.about_files.append(plan.left_alone[-1])
+                say_stays(stays)
             _Planner.merge_parts(plan, q, r, staying)
             continue
         stays = _stays_with(r, staying, kept_new)
         if stays is not None:
-            if stays not in told and r["type"] in ("repoint", "merge_stats"):
-                told.add(stays)
-                plan.left_alone.append(f"{stays} is not being put back, so its playlist places, plays and rating "
-                                       "stay with your library copy.")
-                plan.about_files.append(plan.left_alone[-1])
+            if r["type"] in ("repoint", "merge_stats", "mytag_move", "history_move"):
+                say_stays(stays)
             continue
         getattr(_Planner, r["type"], _Planner.unknown)(plan, q, r)
     return plan
@@ -274,9 +292,9 @@ def plan_undo(section: dict, q, copy_ins: dict | None = None) -> UndoPlan:
 
 def _stays_with(r: dict, staying: dict[str, str], kept_new: dict[str, str]) -> str | None:
     """The name of the file that is not going back whose rows this edit took from (edits
-    6 and 7), or whose created row it gave a genre or a playlist place; else None."""
+    6 to 9), or whose created row it gave a genre or a playlist place; else None."""
     t = r["type"]
-    if t == "repoint":
+    if t in ("repoint", "mytag_move", "history_move"):
         ids = [r.get("dropped_id")]
     elif t == "merge_stats":
         ids = list(r.get("dropped_ids") or [r.get("dropped_id")])
@@ -338,6 +356,67 @@ class _Planner:
                 {"id": row["id"], "old_folder_path": row["new_folder_path"],
                  "old_file_name": row["new_file_name"], "new_folder_path": row["old_folder_path"],
                  "new_file_name": row["old_file_name"]} for row in reverse]})
+
+    @staticmethod
+    def take_library_copy(plan: UndoPlan, q, r: dict, index: PathIndex) -> None:
+        """W14.10's inverse: it is the cleared file's relink (from the holding folder back
+        to its old place), decided as one, before anything moves: the file goes back only
+        when every surviving row is where the run left it (the moved row at the library
+        copy, the spare rows in the holding folder) or already at its own old path; a row
+        deleted since does not count. Then every row goes back to its own old path in one
+        reversal, and the genre goes back when it still holds the value the run gave it.
+        A spare row can go back to the library copy only while that file is there: when he
+        has removed it, the cleared file stays too (never a row put back at a missing file,
+        never an undo that refuses for good)."""
+        trial = UndoPlan()
+        _Planner.relink(trial, q, r, index)
+        if not trial.files_kept and any(  # (the same check verify makes of every path a reversal writes)
+                not same_place(row["new_folder_path"], r["old_path"]) and not os.path.exists(row["new_folder_path"])
+                for rev in trial.reversals for row in rev["rows"]):
+            why = (f"{r['new_path']} stays where it is: your library copy ({r['library_copy']}) is no longer "
+                   "there, so its Rekordbox entry cannot go back to it.")
+            trial = UndoPlan(files_kept=[r["new_path"]], left_alone=[why], about_files=[why],
+                             kept_why=[[r["new_path"], LIBRARY_COPY_GONE]])
+        for name, value in trial.to_dict().items():
+            getattr(plan, name).extend(value)
+        if plan.files_kept or r["old_genre_id"] == r["new_genre_id"]:
+            return
+        cur = _one(q, "SELECT GenreID FROM djmdContent WHERE ID = :i", {"i": r["moved_id"]})
+        if cur is not None and cur[0] == r["new_genre_id"]:
+            plan.reversals.append({"type": "genre_back", "track_id": r["moved_id"], "genre": None,
+                                   "old_genre_id": r["new_genre_id"], "new_genre_id": r["old_genre_id"]})
+        elif cur is not None:
+            plan.left_alone.append(f"Genre of track {r['moved_id']} left alone: it has had its genre changed "
+                                   "since the run.")
+
+    @staticmethod
+    def _link_back(plan: UndoPlan, q, r: dict, table: str, back: str, what: str) -> None:
+        """Edits 8 and 9 reversed (W14.8, W14.9; the file is being put back): a row goes
+        back to the going row when it still points at the row that stays and the going row
+        still exists; otherwise it stays with the row that stays and is reported."""
+        cur = _one(q, f"SELECT ContentID FROM {table} WHERE ID = :i", {"i": r["row_id"]})
+        if _one(q, "SELECT ID FROM djmdContent WHERE ID = :i", {"i": r["dropped_id"]}) is None:
+            plan.left_alone.append(f"Track {r['dropped_id']} was deleted in Rekordbox since the run, so its {what} "
+                                   f"stays with track {r['keeper_id']}.")
+        elif cur is None:
+            plan.left_alone.append(f"The {what} {r['row_id']} was removed in Rekordbox since the run.")
+        elif cur[0] != r["keeper_id"]:
+            plan.left_alone.append(f"The {what} {r['row_id']} was changed in Rekordbox since the run.")
+        elif table == "djmdSongMyTag" and _one(q, "SELECT ID FROM djmdSongMyTag WHERE ContentID = :c AND MyTagID = :t",
+                                               {"c": r["dropped_id"], "t": r["tag_id"]}) is not None:
+            plan.left_alone.append(f"Track {r['dropped_id']} has that My Tag again since the run, so the one the "
+                                   f"run moved stays with track {r['keeper_id']}.")
+        else:
+            plan.reversals.append({"type": back, "row_id": r["row_id"], "from_id": r["keeper_id"],
+                                   "to_id": r["dropped_id"]})
+
+    @staticmethod
+    def mytag_move(plan: UndoPlan, q, r: dict) -> None:
+        _Planner._link_back(plan, q, r, "djmdSongMyTag", "mytag_back", "My Tag")
+
+    @staticmethod
+    def history_move(plan: UndoPlan, q, r: dict) -> None:
+        _Planner._link_back(plan, q, r, "djmdSongHistory", "history_back", "history entry")
 
     @staticmethod
     def genre(plan: UndoPlan, q, r: dict) -> None:

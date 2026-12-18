@@ -32,11 +32,16 @@ Journal records (W12), one dict per edit, all IDs as strings:
                  "removed" only), renumbered (mode "removed"), keeper_choice (when the
                  copy that stays has two rows)
   merge_stats (7) one per copy that stays: dropped_id (the first), dropped_ids, keeper_id,
-                 plays_added, old_plays, old_rating, merged_rating, keeper_choice
+                 plays_added, old_plays, old_rating, merged_rating, keeper_choice, parts
+  mytag_move (8), history_move (9)  one per row moved: row_id, tag_id | history_id,
+                 dropped_id, keeper_id, keeper_choice
+  take_library_copy (10) old_path, new_path, library_copy, moved_id, spare_ids, rows (as
+                 relink), old_genre_id, new_genre_id
 Reversal records written by an undo: relink_rows (rows as relink), genre_back (as genre),
 entry_remove {entry_id, playlist_id, track_no}, repoint_back {entry_id, from_id, to_id},
 stats_back {track_id, plays_subtract, rating_from, rating_to}, entry_reinsert {row,
-playlist_id, track_no; placed_at, appended, shifted once applied}.
+playlist_id, track_no; placed_at, appended, shifted once applied}, mytag_back and
+history_back {row_id, from_id, to_id}.
 """
 
 from __future__ import annotations
@@ -57,9 +62,10 @@ from uuid import uuid4
 
 from . import __version__
 from .rb_edits import (  # noqa: F401  (re-exported: the edit types live beside the door)
-    ADD_DEFAULTS, ADD_SUFFIXES, EDIT_TYPES, AddToPlaylist, AddTrack, CreatePlaylist, MergeStats, MovePlaces,
-    PathIndex, RbError, Relink, SetGenre, _Edits, _REVERSALS, _text, edit_from_dict, edit_to_dict,
-    expected_counts, fold, holds, is_noop, nfc, place, same_place,
+    ADD_DEFAULTS, ADD_SUFFIXES, EDIT_TYPES, AddToPlaylist, AddTrack, CreatePlaylist, MergeStats, MoveHistory,
+    MoveMyTags, MovePlaces, PathIndex, RbError, Relink, SetGenre, TakeLibraryCopy, _Edits, _REVERSALS, _text,
+    edit_from_dict, edit_to_dict, expected_counts, fold, holds, is_noop, nfc, place, same_place, side_problems,
+    side_rows,
 )
 from .rb_probes import Probes, real_probes
 
@@ -340,19 +346,7 @@ def counts(q) -> dict[str, int]:
     return {k: q(f'SELECT count(*) FROM "{t}"')[0][0] for k, t in COUNT_TABLES.items()}
 
 
-NEVER_CHANGED = ("djmdCue", "djmdSongMyTag", "djmdSongHistory")  # W8, W14: cues, My Tags, history
-
-
-def side_digest(q) -> dict[str, str]:
-    """SHA-256 per table over every row, every column, in ID order, of the tables no
-    edit may change: verify compares the backup's with the updated copy's (W8)."""
-    out = {}
-    for t in NEVER_CHANGED:
-        h = hashlib.sha256()
-        for row in q(f'SELECT * FROM "{t}" ORDER BY ID'):
-            h.update(repr(tuple(row)).encode())
-        out[t] = h.hexdigest()
-    return out
+NEVER_CHANGED = ("djmdCue", "djmdSongMyTag", "djmdSongHistory")  # W8: only edits 8 and 9 move a link row
 
 
 # --- the guard (W4) ---------------------------------------------------------------
@@ -598,9 +592,9 @@ def rehearse(live_db: Path, items: list) -> list[dict]:
 def verify(scratch: Path, records: list[dict], before_counts: dict, moved=(),
            before_side: dict | None = None) -> dict:
     """W8's checks on the committed scratch copy. ``moved`` is (from, to) per file moved;
-    no row may still point at a ``from``. ``before_side`` (``side_digest`` of the backup)
-    proves that no cue, My Tag or history row changed. Raises RbNotSwapped listing every
-    problem."""
+    no row may still point at a ``from``. ``before_side`` (``side_rows`` of the backup)
+    proves that no cue row changed and no My Tag or history row beyond what edits 8 and 9
+    list (``side_problems``). Raises RbNotSwapped listing every problem."""
     scratch, problems = Path(scratch), []
     left = [n for n in os.listdir(scratch.parent) if n.startswith(scratch.name + "-")]
     if left:
@@ -613,15 +607,14 @@ def verify(scratch: Path, records: list[dict], before_counts: dict, moved=(),
             if after[k] != exp[k]:
                 problems.append(f"{k}: expected {exp[k]}, found {after[k]}.")
         if before_side is not None:
-            now = side_digest(q)
-            problems += [f"rows of {t} changed, and they never may." for t in NEVER_CHANGED
-                         if now[t] != before_side.get(t)]
+            problems += side_problems(before_side, side_rows(q, NEVER_CHANGED), records)
         for i, r in enumerate(records):
             if not is_noop(r) and holds(q, r) is not True:
                 problems.append(f"edit {i + 1} ({r['type']}) does not read back as intended.")
         index = PathIndex(q("SELECT ID, FolderPath FROM djmdContent"))
     for r in records:  # every path the edits (or an undo's reversals) introduce
-        new = ({row["new_folder_path"] for row in r["rows"]} if r["type"] in ("relink", "relink_rows")
+        new = ({row["new_folder_path"] for row in r["rows"]} if r["type"] in ("relink", "relink_rows",
+                                                                            "take_library_copy")
                else {r["path"]} if r["type"] == "track_add" else set())
         problems += [f"{p} does not exist on disk." for p in sorted(new) if not os.path.exists(p)]
     for src, dst in moved:  # by real place, not the relink's spelling (W8, W15)
@@ -719,7 +712,7 @@ class DbRun:
             if found:
                 raise found[0]
             self.before_counts = counts(q)
-            self.before_side = side_digest(q)
+            self.before_side = side_rows(q, NEVER_CHANGED)
         self.section["fingerprint"] = fp
         self.scratch = make_scratch(Path(self.section["backup"]), self.section["before_hash"])
         self.record(self.section)

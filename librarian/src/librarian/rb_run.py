@@ -28,11 +28,13 @@ from pathlib import Path
 from . import rb_db, rb_undo
 from .journal import APPLIED, DONE, PENDING, REVERTED, UNDONE, Journal, list_runs, load_journal, write_journal
 from .paths import db_runs_dir
-from .rb_db import OUT_NOT_SWAPPED, OUT_SWAPPED, OUT_UNDO_PARTIAL, DbRun, Relink, fold
+from .rb_db import OUT_NOT_SWAPPED, OUT_SWAPPED, OUT_UNDO_PARTIAL, DbRun, Relink, TakeLibraryCopy, fold
 from .rb_probes import Probes, real_probes
 
-EXPLICIT_TYPES = ("genre", "playlist_add", "playlist_create", "track_add", "repoint", "merge_stats")
-ASIDE_KINDS = ("quarantine", "hold")  # the moves whose rows edits 6 and 7 may take from
+EXPLICIT_TYPES = ("genre", "playlist_add", "playlist_create", "track_add", "repoint", "merge_stats",
+                  "mytag_move", "history_move")
+ASIDE_EDITS = ("repoint", "merge_stats", "mytag_move", "history_move")  # edits 6 to 9
+ASIDE_KINDS = ("quarantine", "hold")  # the moves whose rows edits 6 to 9 may take from
 
 
 def _engine_error(msg: str):
@@ -120,9 +122,11 @@ def running_now(live: Path | None = None) -> bool:
 
 
 def plan_edits(plan) -> list:
-    """The edits a plan makes: a relink for every file it moves (W14.1, W15: every row
-    that points at the file follows it, quarantine moves included), then the plan's
-    explicit edits in order. Refuses what the rulings do not allow."""
+    """The edits a plan makes: an edit 10 for every HOLD that names a library copy (it IS
+    that file's relink, W14.10), a relink for every other file it moves (W14.1, W15:
+    every row that points at the file follows it, quarantine moves included), then the
+    plan's explicit edits in order (edits 6 to 9 name the going copy by its new place and
+    the copy that stays by its path). Refuses what the rulings do not allow."""
     from .engine import _within
 
     if plan.rb_edits and not plan.rekordbox_db:
@@ -167,26 +171,45 @@ def plan_edits(plan) -> list:
                     raise _engine_error(f"The file to add must already be in its final place: {p}")
             if not _within(plan.library_root, p):
                 raise _engine_error(f"The file to add is outside the library {plan.library_root}: {p}")
-        if kind in ("repoint", "merge_stats"):
+        if kind in ASIDE_EDITS:
             _check_aside_edit(plan, edit, srcs, dests)
         explicit.append(edit)
-    return [Relink(str(a.src), str(a.dest)) for a in plan.actions] + explicit
+    takes, libs = [], set()
+    for a in plan.actions:
+        if a.library_copy is None:
+            continue
+        b = Path(a.library_copy)
+        if a.kind != "hold":
+            raise _engine_error(f"Only a copy cleared into the holding folder can give its entry to your library "
+                                f"copy: {a.src}")
+        if fold(b) in libs:
+            raise _engine_error(f"Your library copy {b.name} can take only one other copy's Rekordbox entry in one "
+                                "run (W14.10). Nothing was changed.")
+        if fold(b) in srcs or fold(b) in dests:
+            raise _engine_error(f"Your library copy {b.name} is moved by this run, so no entry can take it. "
+                                "Nothing was changed.")
+        if not _within(plan.library_root, b) or not b.is_file():
+            raise _engine_error(f"The library copy must be a file in your library: {b}")
+        libs.add(fold(b))
+        takes.append(TakeLibraryCopy(str(a.src), str(a.dest), str(b)))
+    return (takes + [Relink(str(a.src), str(a.dest)) for a in plan.actions if a.library_copy is None]
+            + explicit)
 
 
 def _check_aside_edit(plan, edit, srcs: set, dests: set) -> None:
-    """Edits 6 and 7 take only from a copy this run sets aside (its rows have followed
-    it, so they are named by its new place) and give only to a copy that stays: a file
-    in the library, there now, that this run does not move (W14.6, W14.7, W15)."""
+    """Edits 6 to 9 take only from a copy this run sets aside (its rows have followed it,
+    so they are named by its new place) and give only to a copy that stays: a file in
+    the library, there now, that this run does not move (W14.6 to W14.9, W15)."""
     from .engine import _within
 
     aside = {fold(a.dest) for a in plan.actions if a.kind in ASIDE_KINDS}
-    froms = [edit.dropped_path] if edit.type == "repoint" else list(edit.dropped_paths)
+    froms = list(edit.dropped_paths) if edit.type == "merge_stats" else [edit.dropped_path]
     if not froms:
         raise _engine_error("A merge of plays and rating names no copy to take them from.")
     for p in froms:
         if fold(p) not in aside:
-            raise _engine_error(f"Playlist places, plays and rating are moved only from a copy this run sets "
-                                f"aside, named by its new place: {p}")
+            raise _engine_error(f"Playlist places, plays, rating, My Tags and history are moved only from a copy "
+                                f"this run sets aside, named by its new place: {p}")
     keep = Path(edit.keeper_path)
     if fold(keep) in srcs or fold(keep) in dests:
         raise _engine_error(f"The copy that stays is moved by this run, so nothing can move to it: {keep}")

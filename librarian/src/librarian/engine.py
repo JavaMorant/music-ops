@@ -42,7 +42,7 @@ from .journal import (
     new_run_id,
     write_journal,
 )
-from .model import COPY_IN, HOLD, QUARANTINE, WRITABLE_TAGS, Plan
+from .model import COPY_IN, HOLD, PROOF_FIELDS, PROOF_FILES, QUARANTINE, WRITABLE_TAGS, Plan
 from .rb_db import RbSwapError
 
 
@@ -248,6 +248,45 @@ def _preflight_hold(action, root: Path) -> None:
     if not _same_device(src, dest):
         raise EngineError(f"The holding folder ({holding}) is on another drive than {src.parent}, so {src.name} "
                           "cannot be moved there. Nothing was changed.")
+    if action.library_copy is not None:
+        why = _proof_refusal(action, root)
+        if why:
+            raise EngineError(why)
+
+
+def _proof_refusal(action, root: Path) -> str | None:
+    """W14.10 and window ruling L7: a cleared copy's entry takes the library copy only when
+    the two files hold the same audio at the same place. The plan carries the proof (per
+    file: size, modified time, where the audio starts, its length, its SHA-256); the run
+    is refused, with nothing changed, when the two proofs differ in size, start, length or
+    hash, or when either file's size or modified time on disk is not its proof's."""
+    src, lib = action.src, Path(action.library_copy)
+    again = "Scan again; nothing was changed."
+    try:
+        p = {k: {f: action.proof[k][f] for f in PROOF_FIELDS} for k in PROOF_FILES}
+    except (KeyError, TypeError):
+        return f"The check that {src.name} and your library copy hold the same audio is incomplete. {again}"
+    for k, v in p.items():
+        ints = [v[f] for f in PROOF_FIELDS if f != "sha256"]
+        if (any(type(n) is not int or n < 0 for n in ints) or not isinstance(v["sha256"], str)
+                or len(v["sha256"]) != 64 or v["audio_length"] <= 0 or 2 * v["audio_length"] < v["size"]
+                or v["audio_start"] + v["audio_length"] > v["size"]):
+            return f"The check that {src.name} and your library copy hold the same audio is not usable. {again}"
+    if not _within(root, lib) or _norm(lib) == _norm(root):
+        return f"Your library copy ({lib}) is not in your library {root}. Nothing was changed."
+    if any(p["src"][f] != p["library_copy"][f] for f in ("size", "audio_start", "audio_length", "sha256")):
+        return (f"{src.name} and your library copy {lib.name} do not hold the same audio at the same place, so its "
+                "Rekordbox entry cannot take your library copy. Nothing was changed.")
+    for path, k in ((src, "src"), (lib, "library_copy")):
+        try:
+            st = os.lstat(path)
+        except OSError:
+            return f"{path.name} is no longer at {path.parent}. {again}"
+        if _is_cloud_only(st) or not stat.S_ISREG(st.st_mode):
+            return f"{path} is not a plain file on this Mac now. {again}"
+        if st.st_size != p[k]["size"] or st.st_mtime_ns != p[k]["mtime_ns"]:
+            return f"{path.name} has changed since it was compared with the other copy. {again}"
+    return None
 
 
 # --- COPY-IN (window ruling N6) ----------------------------------------------------------
@@ -1045,14 +1084,17 @@ def _undo_report(journal: Journal, reasons: dict[int, str], db_report: dict | No
     last = (section.get("undos") or [{}])[-1]
     reversed_ = last.get("outcome") == "swapped" and any(
         not rb_db.is_noop(r) or r["type"] == "stats_back" for r in last.get("reversals") or [])
-    took = set()  # rows edits 6 and 7 took from (their file's places, plays, rating went to the copy that stays)
+    took = set()  # rows edits 6 to 10 took from (their places, plays, rating, My Tags, history went to the copy that stays)
     for r in section.get("edits") or []:
-        if r["type"] == "repoint":
+        if r["type"] in ("repoint", "mytag_move", "history_move"):
             took.add(str(r.get("dropped_id")))
         elif r["type"] == "merge_stats":
             took.update(str(d) for d in (r.get("dropped_ids") or [r.get("dropped_id")]))
+        elif r["type"] == "take_library_copy":
+            took.add(str(r["moved_id"]))
     rows_of = {_norm(Path(r["new_path"])): {str(row["id"]) for row in r["rows"]}
-               for r in section.get("edits") or [] if r["type"] == "relink"}
+               for r in section.get("edits") or [] if r["type"] in ("relink", "take_library_copy")}
+    took_copy = {_norm(Path(r["new_path"])) for r in section.get("edits") or [] if r["type"] == "take_library_copy"}
     files = []
     for i, e in enumerate(journal.actions):
         a, c = e.action, e.copy or {}
@@ -1060,6 +1102,8 @@ def _undo_report(journal: Journal, reasons: dict[int, str], db_report: dict | No
         if not back and not (applied(e) or i in reasons):
             continue  # never moved: nothing to say
         f = {"name": a.src.name, "kind": a.kind, "back": back, "src": str(a.src), "dest": str(a.dest)}
+        if a.library_copy is not None:
+            f["library_copy"] = str(a.library_copy)
         if back:
             if a.kind == COPY_IN and c.get("undone"):
                 f["undone"] = c["undone"]
@@ -1070,6 +1114,8 @@ def _undo_report(journal: Journal, reasons: dict[int, str], db_report: dict | No
                 held = c.get("held")
                 f["held"] = held if held and os.path.lexists(held) else None
             f["rb_kept"] = bool(rows_of.get(_norm(a.dest), set()) & took) and section.get("outcome") == "swapped"
+            # W14.10: the entry he uses (cues, playlists, history) stays on his library copy
+            f["entry_on_library_copy"] = _norm(a.dest) in took_copy and section.get("outcome") == "swapped"
         files.append(f)
     about = set((db_report or {}).get("about_files") or [])
     notes = [n for n in (db_report or {}).get("left_alone") or [] if n not in about]

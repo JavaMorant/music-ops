@@ -158,8 +158,51 @@ class MergeStats:
     type = "merge_stats"
 
 
+@dataclass(frozen=True)
+class MoveMyTags:
+    """8. My Tags follow (W14.8): each My Tag assignment of every row of the going copy
+    (named by its new place, as for edit 6) moves in place to the row that stays, its
+    place in the tag's list kept, unless the row that stays has that tag already
+    (counting assignments moved to it earlier in the run): then it is left where it is.
+    Nothing is removed or renumbered. One journal record per assignment moved."""
+    dropped_path: str
+    keeper_path: str
+    type = "mytag_move"
+
+
+@dataclass(frozen=True)
+class MoveHistory:
+    """9. History follows (W14.9): each history entry of every row of the going copy
+    moves in place to the row that stays. Nothing is removed or renumbered. One journal
+    record per entry moved."""
+    dropped_path: str
+    keeper_path: str
+    type = "history_move"
+
+
+@dataclass(frozen=True)
+class TakeLibraryCopy:
+    """10. A cleared copy's entry takes the library copy (W14.10). It IS the relink of the
+    cleared file (a HOLD from ``old_path`` to ``new_path`` in the holding folder): its one
+    row is given ``library_copy``'s path, and every row at ``library_copy`` (one or none)
+    is given ``new_path``; the row that moves onto the library copy takes the library
+    row's Genre when that row has one and the two differ. Each row's path is written once.
+    Only between two files of the same size (the engine has checked the proof of the same
+    audio; the writer checks the sizes again here). Derived from the HOLD action by
+    ``rb_run.plan_edits``, never listed in a plan."""
+    old_path: str
+    new_path: str
+    library_copy: str
+    type = "take_library_copy"
+
+
 EDIT_TYPES = {c.type: c for c in (Relink, SetGenre, AddToPlaylist, CreatePlaylist, AddTrack, MovePlaces,
-                                  MergeStats)}
+                                  MergeStats, MoveMyTags, MoveHistory, TakeLibraryCopy)}
+# The My Tag and history rows an edit (or its reversal) moves, by record type: verify lets
+# exactly these rows differ from the backup, and only in LINK_MAY_DIFFER (W8, added).
+LINK_TABLES = {"mytag_move": "djmdSongMyTag", "mytag_back": "djmdSongMyTag",
+               "history_move": "djmdSongHistory", "history_back": "djmdSongHistory"}
+LINK_MAY_DIFFER = ("ContentID", "rb_local_usn", "updated_at")
 
 
 def edit_to_dict(edit) -> dict:
@@ -431,6 +474,91 @@ class _Edits:
             rec["keeper_choice"] = k["choice"]
         return [rec]
 
+    # -- edits 8, 9 and 10 (nothing he made is left on a spare entry, W18) -----------------
+    def _link_rows(self, e, table: str, model, kind: str, extra: str) -> list[dict]:
+        """8 and 9: each row of ``table`` of every going row has its ContentID changed in
+        place to the row that stays (one write per row; nothing removed or renumbered).
+        For My Tags, an assignment whose tag the row that stays already has (counting
+        those moved to it in this run: every query flushes first) is left where it is."""
+        k = self.keeper(e.keeper_path)
+        out = []
+        for did in self._dropped_rows(e.dropped_path, k):
+            for (rid,) in self.sql(f"SELECT ID FROM {table} WHERE ContentID = :c ORDER BY ID", {"c": did}):
+                rid = str(rid)
+                row = self.db.query(model).filter_by(ID=rid).one()
+                value = getattr(row, extra)
+                if kind == "mytag_move" and self.sql(
+                        "SELECT count(*) FROM djmdSongMyTag WHERE ContentID = :k AND MyTagID = :t",
+                        {"k": k["id"], "t": value})[0][0]:
+                    continue  # the row that stays has this tag: this assignment stays where it is
+                self.touch(kind, rid)
+                row.ContentID = k["id"]
+                rec = {"type": kind, "row_id": rid, ("tag_id" if kind == "mytag_move" else "history_id"):
+                       None if value is None else str(value), "dropped_id": did, "keeper_id": k["id"]}
+                if k["choice"]:
+                    rec["keeper_choice"] = k["choice"]
+                out.append(rec)
+        return out
+
+    def mytag_move(self, e: MoveMyTags) -> list[dict]:
+        return self._link_rows(e, "djmdSongMyTag", self.t.DjmdSongMyTag, "mytag_move", "MyTagID")
+
+    def history_move(self, e: MoveHistory) -> list[dict]:
+        return self._link_rows(e, "djmdSongHistory", self.t.DjmdSongHistory, "history_move", "HistoryID")
+
+    def take_library_copy(self, e: TakeLibraryCopy) -> dict:
+        """10, in one edit: the cleared copy's one row gets the library copy's path, every
+        row at the library copy gets the cleared file's place in the holding folder, each
+        row's path written once; Genre by ID from the library row (W14.10)."""
+        name, lib_name = Path(e.old_path).name, Path(e.library_copy).name
+        if same_place(e.old_path, e.library_copy):
+            raise RbError(f"{name} is your library copy itself; nothing was changed.")
+        moving = self.index.at(e.old_path)
+        if len(moving) != 1:
+            raise RbError(f"{name} has {len(moving)} Rekordbox entries; its entry can take your library copy "
+                          "only when it has exactly one. Nothing was changed.")
+        spare = sorted(self.index.at(e.library_copy), key=_id_key)
+        if len(spare) > 1:
+            raise RbError(f"Your library copy {lib_name} has {len(spare)} Rekordbox entries; another entry can "
+                          "take it only when it has one or none. Nothing was changed.")
+        hold = nfc(os.path.realpath(nfc(e.new_path)))
+        if self.index.at(e.new_path):
+            raise RbError(f"A Rekordbox track already points at {hold}; the file cannot be cleared there.")
+        try:
+            sizes = [os.stat(p if os.path.exists(p) else nfc(p)).st_size for p in (e.old_path, e.library_copy)]
+        except OSError as exc:
+            raise RbError(f"{name} or your library copy {lib_name} is not there ({exc.strerror}). Scan again; "
+                          "nothing was changed.") from None
+        if sizes[0] != sizes[1]:
+            raise RbError(f"{name} and your library copy {lib_name} are not the same size now, so its Rekordbox "
+                          "entry cannot take your library copy. Scan again; nothing was changed.")
+        lib_p, a = nfc(os.path.realpath(nfc(e.library_copy))), moving[0]
+        rows = []
+        for cid, new_p in [(a, lib_p)] + [(b, hold) for b in spare]:
+            self.touch("path", cid)
+            c = self.content(cid)
+            rows.append({"id": cid, "old_folder_path": c.FolderPath, "old_file_name": c.FileNameL,
+                         "new_folder_path": new_p, "new_file_name": new_p.rsplit("/", 1)[-1]})
+        for row in rows:
+            c = self.content(row["id"])
+            c.FolderPath = row["new_folder_path"]  # the order update_content_path uses (W7)
+            if c.FileNameL != row["new_file_name"]:
+                c.FileNameL = row["new_file_name"]
+            self.index.remove(row["id"])
+        for row in rows:
+            self.index.add(row["id"], row["new_folder_path"])
+        c = self.content(a)
+        old_g = c.GenreID
+        new_g = self.content(spare[0]).GenreID if spare else None
+        if new_g in (None, "") or new_g == old_g:
+            new_g = old_g
+        else:
+            self.touch("genre", a)
+            c.GenreID = new_g
+        return {"type": "take_library_copy", "old_path": str(e.old_path), "new_path": nfc(e.new_path),
+                "library_copy": nfc(e.library_copy), "moved_id": a, "spare_ids": spare, "rows": rows,
+                "old_genre_id": old_g, "new_genre_id": new_g}
+
     # -- reversals written by an undo (decided in rb_undo) --------------------------------
     def relink_rows(self, r: dict) -> dict:
         for row in r["rows"]:
@@ -485,8 +613,17 @@ class _Edits:
                                       f'VALUES ({", ".join(f":{c}" for c in names)})'), row)
         return {**r, "placed_at": no, "appended": no != want, "shifted": shifted}
 
+    def mytag_back(self, r: dict) -> dict:
+        self.db.query(self.t.DjmdSongMyTag).filter_by(ID=r["row_id"]).one().ContentID = r["to_id"]
+        return r
 
-_REVERSALS = {"relink_rows", "genre_back", "entry_remove", "repoint_back", "stats_back", "entry_reinsert"}
+    def history_back(self, r: dict) -> dict:
+        self.db.query(self.t.DjmdSongHistory).filter_by(ID=r["row_id"]).one().ContentID = r["to_id"]
+        return r
+
+
+_REVERSALS = {"relink_rows", "genre_back", "entry_remove", "repoint_back", "stats_back", "entry_reinsert",
+              "mytag_back", "history_back"}
 
 
 def _text(sql):
@@ -512,7 +649,7 @@ def holds(q, r: dict) -> bool | None:
     if is_noop(r):
         return None
     t, one = r["type"], (lambda sql, p: (q(sql, p) or [None])[0])
-    if t in ("relink", "relink_rows"):
+    if t in ("relink", "relink_rows", "take_library_copy"):
         states = set()
         for row in r["rows"]:
             cur = one("SELECT FolderPath, FileNameL FROM djmdContent WHERE ID = :i", {"i": row["id"]})
@@ -524,7 +661,15 @@ def holds(q, r: dict) -> bool | None:
                 states.add(False)
             else:
                 states.add(None)
+        if t == "take_library_copy" and r["old_genre_id"] != r["new_genre_id"]:  # and the genre it took
+            cur = one("SELECT GenreID FROM djmdContent WHERE ID = :i", {"i": r["moved_id"]})
+            if cur is not None:  # (a row deleted since tells nothing, as above)
+                states.add({r["new_genre_id"]: True, r["old_genre_id"]: False}.get(cur[0]))
         return states.pop() if len(states) == 1 else None
+    if t in LINK_TABLES:  # 8, 9 and their reversals: the row's ContentID
+        cur = one(f"SELECT ContentID FROM {LINK_TABLES[t]} WHERE ID = :i", {"i": r["row_id"]})
+        to, frm = (r["keeper_id"], r["dropped_id"]) if t.endswith("_move") else (r["to_id"], r["from_id"])
+        return None if cur is None else {to: True, frm: False}.get(cur[0])
     if t in ("genre", "genre_back"):
         cur = one("SELECT GenreID FROM djmdContent WHERE ID = :i", {"i": r["track_id"]})
         return None if cur is None else {r["new_genre_id"]: True, r["old_genre_id"]: False}.get(cur[0])
@@ -550,8 +695,39 @@ def holds(q, r: dict) -> bool | None:
     return None
 
 
+def side_rows(q, tables) -> dict:
+    """Every row of each table by ID, with the column names: W8's side check."""
+    out = {}
+    for t in tables:
+        cols = [c[1] for c in q(f'PRAGMA table_info("{t}")')]
+        i = cols.index("ID")
+        out[t] = (cols, {str(row[i]): tuple(row) for row in q(f'SELECT * FROM "{t}"')})
+    return out
+
+
+def side_problems(before: dict, now: dict, records: list[dict]) -> list[str]:
+    """W8, with edits 8 and 9: no cue row ever changes; no My Tag or history row is added
+    or removed; one the records do not list is identical in every column to the backup,
+    and one they list differs only in ``LINK_MAY_DIFFER`` (its ContentID is read back
+    by ``holds``)."""
+    listed: dict[str, set] = {}
+    for r in records:
+        if r["type"] in LINK_TABLES:
+            listed.setdefault(LINK_TABLES[r["type"]], set()).add(str(r["row_id"]))
+    out = []
+    for t, (cols, old) in before.items():
+        new, mine = now[t][1], listed.get(t, set())
+        free = [k for k, c in enumerate(cols) if c not in LINK_MAY_DIFFER]
+        if set(old) != set(new) or any(
+                old[i] != new[i] if i not in mine else any(old[i][k] != new[i][k] for k in free) for i in old):
+            out.append(f"rows of {t} changed" + (" beyond what this update lists." if mine else
+                                                  ", and they never may."))
+    return out
+
+
 def expected_counts(before: dict, records: list[dict]) -> dict:
-    """Before-counts plus exactly what the records imply; cues, My Tags, history never move."""
+    """Before-counts plus exactly what the records imply; no cue, My Tag or history row is
+    ever added or removed (edits 8 and 9 change rows in place)."""
     exp = dict(before)
     for r in records:
         t = r["type"]

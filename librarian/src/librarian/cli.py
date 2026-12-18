@@ -832,6 +832,22 @@ def _describe_edit(r: dict) -> str:
                 + (" (already in it)" if r["skipped"] else f" at the end (no. {r['track_no']})"))
     if t == "track_add":
         return f"add a track row for {r['path']} (title {r['title']!r})"
+    if t == "repoint":
+        return (f"playlist {r['playlist_id']}, place {r['track_no']}: track {r['dropped_id']} -> track "
+                f"{r['keeper_id']}" + (" (it is there already: the place is taken out, the tracks after it move "
+                                       "up one)" if r["mode"] == "removed" else ""))
+    if t == "merge_stats":
+        return (f"add the plays of track{'s' if len(r['dropped_ids']) != 1 else ''} {', '.join(r['dropped_ids'])} "
+                f"({r['plays_added']}) to track {r['keeper_id']}; its rating {r['old_rating']} -> {r['merged_rating']}")
+    if t == "mytag_move":
+        return f"My Tag {r['tag_id']}: from track {r['dropped_id']} to track {r['keeper_id']}"
+    if t == "history_move":
+        return f"history entry (list {r['history_id']}): from track {r['dropped_id']} to track {r['keeper_id']}"
+    if t == "take_library_copy":
+        spare = ", ".join(r["spare_ids"])
+        return (f"track {r['moved_id']} (at {r['old_path']}) moves onto your library copy {r['library_copy']}"
+                + (f"; its old entry {spare} follows the cleared file to {r['new_path']}" if spare else "")
+                + ("; it takes the library copy's genre" if r["old_genre_id"] != r["new_genre_id"] else ""))
     return t
 
 
