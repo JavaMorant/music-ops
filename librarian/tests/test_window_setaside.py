@@ -194,3 +194,17 @@ def test_the_page_offers_apply_check_again_the_result_and_undo(tmp_path, home, l
                   "set aside (never deleted)", "showResult(page.result)"):
         assert words in page, words
     assert "quarantine" not in page.lower() and "https://" not in page
+
+
+def test_the_undo_words_when_no_set_aside_copy_could_go_back():
+    from types import SimpleNamespace as NS
+
+    from librarian.journal import DONE
+    from librarian.model import QUARANTINE
+    from librarian.window.setaside import describe_undo
+
+    e = NS(action=NS(kind=QUARANTINE), status=DONE)
+    j = NS(actions=[e, e], undo_notes=["why"], rekordbox_db={"undos": [{"outcome": "swapped", "reversals": []}]})
+    d = describe_undo(j)
+    assert "points at it again" not in d["message"] and "put back too" not in d["message"], d["message"]
+    assert "2 set-aside copies could not be put back" in d["message"] and d["notes"] == ["why"]

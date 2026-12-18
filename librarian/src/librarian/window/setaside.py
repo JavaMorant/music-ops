@@ -257,8 +257,10 @@ def describe_undo(j) -> dict:
     aside = [e for e in j.actions if e.action.kind == QUARANTINE]
     back = [e for e in aside if e.status == REVERTED]
     stay = [e for e in aside if e.status == DONE]  # left where it is: see the notes
-    msg = (f"Undone: {_plural(len(back), 'set-aside copy', 'set-aside copies')} "
-           f"{'is' if len(back) == 1 else 'are'} back where {'it was' if len(back) == 1 else 'they were'}.")
+    msg = "Undone:"
+    if back or not stay:
+        msg += (f" {_plural(len(back), 'set-aside copy', 'set-aside copies')} "
+                f"{'is' if len(back) == 1 else 'are'} back where {'it was' if len(back) == 1 else 'they were'}.")
     if stay:
         msg += (f" {_plural(len(stay), 'set-aside copy', 'set-aside copies')} could not be put back: see below "
                 "why.")
@@ -266,12 +268,16 @@ def describe_undo(j) -> dict:
     if last.get("outcome") == "swapped":
         places = sum(1 for r in last.get("reversals", []) if r["type"] in ("repoint_back", "entry_reinsert"))
         stats = sum(1 for r in last.get("reversals", []) if r["type"] == "stats_back")
-        bits = ["each copy's entry points at it again"]
+        bits = ["each copy's entry points at it again"] if back else []
         if places:
             bits.append(f"playlist places given back to the set-aside copies: {places}")
         if stats:
             bits.append(f"plays and ratings taken back off the copies that stay: {stats}")
-        msg += " Rekordbox was put back too: " + "; ".join(bits) + "."
+        if bits:
+            msg += " Rekordbox was put back too: " + "; ".join(bits) + "."
+        if stay:
+            msg += (" In Rekordbox, the entries of the copies that could not be put back stay with them, and their "
+                    "playlist places, plays and ratings stay with the copies that stay.")
     return {"message": msg, "notes": list(j.undo_notes)}
 
 
