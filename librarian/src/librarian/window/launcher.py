@@ -45,9 +45,15 @@ def ours_listening(port: int, timeout: float = 1.5) -> bool:
 
 
 def port_taken(port: int) -> bool:
+    """Can the port not be taken? (A trial bind, like the server's own: a connection
+    attempt can hang on a program that listens but never answers.)"""
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        s.settimeout(0.5)
-        return s.connect_ex(("127.0.0.1", port)) == 0
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            s.bind(("127.0.0.1", port))
+        except OSError:
+            return True
+        return False
 
 
 def build_server(ctx: WindowContext, port: int):

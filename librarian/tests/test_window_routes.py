@@ -1,0 +1,307 @@
+"""The window's routes: the guard on every route (G3), Home, Runs (G8), jobs (G5), the
+Rekordbox facts and guard (G4, G7), the old doors (G7), the library being away (G12),
+the pages and their words (G10)."""
+
+from __future__ import annotations
+
+import json
+import time
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from rb_testdb import (  # noqa: F401  (_remove_scratch_folders is an autouse fixture)
+    _remove_scratch_folders,
+    HOUSE_GENRE, HOUSE_PLAYLIST, add_entry, add_track, build_db, fake_probes, make_file,
+)
+
+from librarian.journal import APPLYING, Journal, JournalAction, write_journal
+from librarian.model import Action, Plan
+from librarian.paths import db_runs_dir
+from librarian.webapp.app import create_app
+from librarian.webapp.state import AppConfig
+from librarian.window import routes
+from librarian.window import settings as st
+from librarian.window.routes import PLUG_IN, WindowContext, old_door_refusal
+
+LOCAL = "http://127.0.0.1"
+
+
+def _client(tmp_path: Path, *, library: Path | None, live: Path | None = None, probes=None,
+            home: Path | None = None, persist: bool = False):
+    home = home or tmp_path / "home"
+    s = st.defaults(home, library)
+    ctx = WindowContext.create(home, settings=s, rb_live=live, probes=probes or fake_probes(), persist=persist)
+    lib = library or tmp_path / "unset"
+    cfg = AppConfig(library_root=lib, runs_dir=db_runs_dir(lib), allowed_root_bases=[home, tmp_path])
+    return TestClient(create_app(cfg, window=ctx), base_url=LOCAL), ctx
+
+
+@pytest.fixture
+def lib(tmp_path: Path) -> Path:
+    root = tmp_path / "Music" / "Library"
+    make_file(root / "House" / "Artist - Known.mp3", b"known")
+    make_file(root / "House" / "Chammak Challo_spotdown.org.mp3", b"junk-name")
+    return root
+
+
+@pytest.fixture
+def live(tmp_path: Path, lib: Path) -> Path:
+    db = build_db(tmp_path / "rb", xml=True)
+    add_track(db, "1", str(lib / "House" / "Artist - Known.mp3"), genre=HOUSE_GENRE)
+    add_track(db, "2", str(lib / "House" / "Chammak Challo_spotdown.org.mp3"), genre=HOUSE_GENRE)
+    add_entry(db, HOUSE_PLAYLIST, "1", 1)
+    return db
+
+
+# --- G3: Host and Origin on every route, GET included ---------------------------------------
+@pytest.mark.parametrize("method,path", [
+    ("get", "/api/home"), ("get", "/api/config"), ("get", "/api/runs"), ("get", "/api/window/runs"),
+    ("get", "/api/jobs"), ("get", "/home.html"), ("get", "/"), ("get", "/api/rekordbox/guard"),
+    ("post", "/api/quit"), ("post", "/api/plan"), ("post", "/api/rekordbox/refresh"),
+])
+def test_host_and_origin_refused_on_every_route(tmp_path, lib, method, path):
+    client, _ = _client(tmp_path, library=lib)
+    r = getattr(client, method)(path, headers={"Host": "evil.example"})
+    assert r.status_code == 403 and "only answers its own window" in r.json()["detail"]
+    for header in ("Origin", "Referer"):
+        r = getattr(client, method)(path, headers={header: "https://evil.example/page"})
+        assert r.status_code == 403 and "Another website" in r.json()["detail"]
+    r = getattr(client, method)(path, headers={"Origin": "http://127.0.0.1:8791"})
+    assert r.status_code != 403
+
+
+def test_landing_is_home_and_the_pages_share_one_navigation(tmp_path, lib):
+    client, _ = _client(tmp_path, library=lib)
+    r = client.get("/", follow_redirects=False)
+    assert r.status_code == 307 and r.headers["location"] == "/home.html"
+    nav = client.get("/nav.js").text
+    for href in ("/home.html", "/setplan.html", "/pulse.html", "/runs.html"):
+        assert f'"{href}"' in nav
+    assert '["new", null' in nav and '["dupes", null' in nav and "coming next" in nav
+    assert "/index.html" not in nav and '"/"' not in nav and "dedupe.html" not in nav
+    assert "Quit Librarian" in nav
+    for page in ("/home.html", "/runs.html", "/pulse.html", "/setplan.html"):
+        text = client.get(page).text
+        assert '<nav class="tabs" id="nav"' in text and '<script src="/nav.js"></script>' in text
+        assert "cdn" not in text.lower() and "https://" not in text  # nothing from the internet
+    pulse = client.get("/pulse.html").text
+    for dead in ("Add music", "Organise (plan)", "Fold in", "ingFolder", "orgRun", "/api/organise\""):
+        assert dead not in pulse
+    assert "Organise with AI" not in client.get("/index.html").text
+    assert client.get("/docs").status_code == 404  # Swagger would load from a CDN
+
+
+# --- Home ----------------------------------------------------------------------------------
+def test_home_with_library_and_rekordbox(tmp_path, lib, live):
+    client, ctx = _client(tmp_path, library=lib, live=live)
+    h = client.get("/api/home").json()
+    assert h["library"] == {"state": "ready", "message": f"Your library is {lib}.", "path": str(lib),
+                            "check": None}
+    rb = h["rekordbox"]
+    assert rb["found"] and rb["state"] == "ready" and rb["tracks"] == 2 and rb["playlists"] == 1
+    assert rb["open"] is False and rb["read_at"]
+    assert h["new_music"]["ready"] is False and "Coming next" in h["new_music"]["message"]
+    assert h["runs"] == [] and "No runs yet" in h["runs_message"]
+
+
+def test_home_with_no_rekordbox_library_still_works(tmp_path, lib):
+    client, _ = _client(tmp_path, library=lib)
+    h = client.get("/api/home").json()
+    assert not h["rekordbox"]["found"] and "No Rekordbox library" in h["rekordbox"]["message"]
+    g = client.get("/api/rekordbox/guard").json()
+    assert g == {"ok": False, "reasons": [routes.settings_mod_no_rb()], "found": False}
+    assert client.get("/api/window/runs").json()["state"] == "ready"
+
+
+def test_library_not_plugged_in(tmp_path):
+    away = tmp_path / "Volumes-SSD" / "Library"  # never created
+    client, _ = _client(tmp_path, library=away)
+    h = client.get("/api/home").json()
+    assert h["library"]["state"] == "away" and h["library"]["message"] == PLUG_IN
+    assert h["runs_message"] == PLUG_IN
+    r = client.post("/api/library/check")
+    assert r.status_code == 409 and r.json()["detail"] == PLUG_IN
+    runs = client.get("/api/window/runs").json()
+    assert runs["state"] == "away" and runs["message"] == PLUG_IN
+    assert client.get("/api/rekordbox").status_code == 200  # nothing errors
+    assert not away.exists()  # nothing made a folder where the drive should be
+
+
+def test_library_unset_asks_and_choosing_saves_settings(tmp_path, lib):
+    home = tmp_path  # the library folder is inside the home folder
+    client, ctx = _client(tmp_path, library=None, home=home, persist=True)
+    h = client.get("/api/home").json()
+    assert h["library"]["state"] == "unset" and "Choose the folder" in h["library"]["message"]
+    r = client.post("/api/settings/library", json={"path": str(lib)})
+    assert r.status_code == 200 and r.json()["library"] == str(lib)
+    assert json.loads(st.settings_path(home).read_text())["library"] == str(lib)
+    assert client.get("/api/config").json()["library_root"] == str(lib)
+    assert client.post("/api/settings/library", json={"path": "/etc"}).status_code == 403
+    assert "not a folder" in client.post("/api/settings/library", json={"path": str(tmp_path / "no")}).json()["detail"]
+
+
+# --- G7: the guard's status, and the old doors ---------------------------------------------------
+def test_guard_route_shows_the_writers_guard(tmp_path, lib, live):
+    client, _ = _client(tmp_path, library=lib, live=live)
+    g = client.get("/api/rekordbox/guard").json()
+    assert g["found"] and g["ok"] is True and g["reasons"][0].startswith("Ready"), g
+    client2, _ = _client(tmp_path, library=lib, live=live, probes=fake_probes(processes=["rekordbox"]))
+    g = client2.get("/api/rekordbox/guard").json()
+    assert g["ok"] is False and any("Quit Rekordbox" in r for r in g["reasons"])
+
+
+def test_old_apply_refuses_to_move_a_file_rekordbox_knows(tmp_path, lib, live):
+    client, _ = _client(tmp_path, library=lib, live=live)
+    plan = client.post("/api/plan", json={"mode": "cleanup", "organize_by_genre": False}).json()
+    junk = [a for a in plan["actions"] if "spotdown" in a["src"]]
+    assert junk, plan
+    r = client.post("/api/apply", json={"plan_id": plan["plan_id"], "keep_ids": [junk[0]["id"]]})
+    assert r.status_code == 409
+    d = r.json()["detail"]
+    assert "Rekordbox knows 1 of the file" in d and "Nothing was changed" in d and "Untick" in d
+    assert (lib / "House" / "Chammak Challo_spotdown.org.mp3").exists()
+    assert not db_runs_dir(lib).exists()
+
+
+def test_old_door_allows_a_plan_that_updates_rekordbox_or_unknown_files(tmp_path, lib, live):
+    ctx = WindowContext.create(tmp_path, settings=st.defaults(tmp_path, lib), rb_live=live,
+                               probes=fake_probes(), persist=False)
+    known = lib / "House" / "Artist - Known.mp3"
+    move = Action(kind="move", src=known, dest=lib / "Other" / known.name, reason="t")
+    assert old_door_refusal(ctx, Plan(library_root=lib, actions=[move])) is not None
+    assert old_door_refusal(ctx, Plan(library_root=lib, actions=[move], rekordbox_db=True)) is None
+    other = Action(kind="quarantine", src=lib / "x.mp3", dest=lib / "_quarantine" / "x.mp3", reason="t")
+    assert old_door_refusal(ctx, Plan(library_root=lib, actions=[other])) is None
+
+
+def test_old_dedupe_apply_refuses_a_rekordbox_known_copy(tmp_path, monkeypatch, lib, live):
+    from librarian import dedupe
+
+    client, _ = _client(tmp_path, library=lib, live=live)
+    keep, drop = lib / "House" / "Chammak Challo_spotdown.org.mp3", lib / "House" / "Artist - Known.mp3"
+    monkeypatch.setattr(dedupe, "rekordbox_playlists_by_path", lambda *a, **k: {})
+    monkeypatch.setattr(dedupe, "analyze", lambda root, pl_map=None: {"groups": []})
+    monkeypatch.setattr(dedupe, "valid_decisions", lambda d, ds: ds)
+    r = client.post("/api/dedupe/apply", json={"decisions": [{"keep": str(keep), "drop": [str(drop)]}]})
+    assert r.status_code == 409 and "Rekordbox knows" in r.json()["detail"]
+    assert drop.exists()
+
+
+# --- G5: jobs ------------------------------------------------------------------------------
+def _wait(client, job_id, states=("done", "failed", "cancelled")):
+    for _ in range(300):
+        j = client.get(f"/api/jobs/{job_id}").json()
+        if j["state"] in states:
+            return j
+        time.sleep(0.02)
+    raise AssertionError(j)
+
+
+def test_refresh_job_reads_rekordbox_again(tmp_path, lib, live):
+    client, ctx = _client(tmp_path, library=lib, live=live)
+    j = client.post("/api/rekordbox/refresh").json()
+    assert j["kind"] == "refresh-rekordbox" and j["title"] == "Read Rekordbox again"
+    j = _wait(client, j["id"])
+    assert j["state"] == "done" and j["result"]["tracks"] == 2 and j["progress"]["label"] == "Done"
+    assert ctx.facts.reads == 1
+
+
+def test_check_library_job_progress_cancel_and_reattach(tmp_path, lib, monkeypatch):
+    for i in range(30):
+        make_file(lib / "Garage" / f"t{i:02}.mp3", b"x")
+    client, ctx = _client(tmp_path, library=lib)
+    j = client.post("/api/library/check?pause=0.05").json()
+    for _ in range(200):
+        cur = client.get("/api/jobs/current").json()["job"]  # a reopened page re-attaches
+        if cur["progress"]["total"]:
+            break
+        time.sleep(0.02)
+    assert cur["id"] == j["id"] and cur["state"] == "running" and cur["progress"]["total"] == 32
+    busy = client.post("/api/rekordbox/refresh")
+    assert busy.status_code == 409 and "Wait for \"Check the library\"" in busy.json()["detail"]
+    r = client.post(f"/api/jobs/{j['id']}/cancel")
+    assert r.status_code == 200 and "after the current file" in r.json()["detail"]
+    j = _wait(client, j["id"])
+    assert j["state"] == "cancelled" and j["progress"]["done"] < 32
+    assert client.post(f"/api/jobs/{j['id']}/cancel").status_code == 409
+    assert client.get("/api/jobs/nope").status_code == 404
+    assert [x["id"] for x in client.get("/api/jobs").json()["jobs"]] == [j["id"]]
+
+    monkeypatch.setattr(routes, "is_cloud_only", lambda p: p.name == "t03.mp3")
+    j2 = _wait(client, client.post("/api/library/check").json()["id"])
+    assert j2["result"]["tracks"] == 32 and j2["result"]["cloud_only"] == 1
+    assert client.get("/api/home").json()["library"]["check"]["cloud_only"] == 1
+
+
+# --- G8: Runs --------------------------------------------------------------------------------
+def _journal(runs: Path, run_id: str, lib: Path, *, status: str, n: int = 1, kind: str = "move",
+             db: dict | None = None) -> None:
+    acts = [JournalAction(Action(kind=kind, src=lib / f"a{i}.mp3", dest=lib / "B" / f"a{i}.mp3", reason="t"),
+                          status="done" if status != APPLYING else "pending") for i in range(n)]
+    j = Journal(run_id=run_id, library_root=lib, actions=acts, status=status, created=run_id[:15],
+                rekordbox_db=db, run_dir=runs / run_id)
+    write_journal(j)
+
+
+def test_runs_lists_newest_first_with_unfinished_and_broken_runs_shown_plainly(tmp_path, lib, live):
+    runs = db_runs_dir(lib)
+    _journal(runs, "20261201-100000-aaaaaa", lib, status="applied", n=2)
+    _journal(runs, "20261202-100000-bbbbbb", lib, status="applied", kind="quarantine",
+             db={"kind": "apply", "outcome": None, "live_db": str(tmp_path / "another" / "master.db")})
+    _journal(runs, "20261203-100000-cccccc", lib, status=APPLYING)
+    (runs / "20261204-100000-dddddd").mkdir()
+    (runs / "20261204-100000-dddddd" / "journal.json").write_text("{ broken")
+    client, _ = _client(tmp_path, library=lib, live=live)
+    d = client.get("/api/window/runs").json()
+    assert d["state"] == "ready"
+    assert any("belongs to another Rekordbox library" in m for m in d["settled"])
+    ids = [r["run_id"] for r in d["runs"]]
+    assert ids == ["20261203-100000-cccccc", "20261202-100000-bbbbbb", "20261201-100000-aaaaaa",
+                   "20261204-100000-dddddd"]
+    newest, db_run, old, broken = d["runs"]
+    assert newest["unfinished"] and "stopped partway" in newest["status_words"] and newest["undoable"]
+    assert db_run["what"] == "Set aside 1 file (never deleted)." and db_run["unfinished"]
+    assert "not been settled" in db_run["rekordbox"] and not db_run["undoable"]
+    assert old["what"] == "Moved or renamed 2 files." and old["status_words"] == "Done." and not old["undoable"]
+    assert old["when"] == "01 Dec 2026, 10:00"
+    assert broken["broken"] and "cannot be read" in broken["what"] and not broken["undoable"]
+    home = client.get("/api/home").json()
+    assert [r["run_id"] for r in home["runs"]] == ids[:3]
+
+
+def test_undo_only_the_newest_run(tmp_path, lib, live):
+    from librarian.engine import apply_plan
+
+    client, _ = _client(tmp_path, library=lib, live=live)
+    runs = db_runs_dir(lib)
+    a = make_file(lib / "Loose" / "one.mp3", b"1")
+    b = make_file(lib / "Loose" / "two.mp3", b"2")
+    j1 = apply_plan(Plan(library_root=lib, actions=[Action("move", a, lib / "Moved" / a.name, "t")]), runs,
+                    backup=False, rb_live=live, rb_probes=fake_probes())
+    time.sleep(1.1)  # run ids sort by the second
+    j2 = apply_plan(Plan(library_root=lib, actions=[Action("move", b, lib / "Moved" / b.name, "t")]), runs,
+                    backup=False, rb_live=live, rb_probes=fake_probes())
+    r = client.post("/api/window/undo", json={"run_id": j1.run_id})
+    assert r.status_code == 409 and "Only the newest run" in r.json()["detail"]
+    r = client.post("/api/window/undo", json={"run_id": j2.run_id})
+    assert r.status_code == 200 and r.json()["message"] == "Undone: 1 file put back."
+    assert b.exists() and (lib / "Moved" / a.name).exists()
+    d = client.get("/api/window/runs").json()
+    assert d["runs"][0]["status"] == "undone" and not d["runs"][0]["undoable"]
+
+
+# --- Quit (G9) -----------------------------------------------------------------------------
+def test_quit_button(tmp_path, lib):
+    client, ctx = _client(tmp_path, library=lib)
+    r = client.post("/api/quit")
+    assert r.status_code == 409 and "not started by the app" in r.json()["detail"]
+    called = []
+    ctx.quit = lambda: called.append(1)
+    r = client.post("/api/quit")
+    assert r.status_code == 200 and "stopped" in r.json()["message"] and called == [1]
+
+
+def test_ping_names_the_app(tmp_path, lib):
+    client, _ = _client(tmp_path, library=lib)
+    assert client.get("/api/ping").json()["app"] == routes.APP_NAME
