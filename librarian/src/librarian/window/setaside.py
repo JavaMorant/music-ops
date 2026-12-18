@@ -24,9 +24,9 @@ from ..engine import DbSwapError, EngineError, PartialApplyError, apply_plan
 from ..journal import DONE
 from ..model import QUARANTINE, Action, Plan
 from ..paths import QUARANTINE_DIRNAME, norm_key, quarantine_dest
-from ..rb_db import POST_SWAP_WARNING, MergeStats, MovePlaces, edit_to_dict
+from ..rb_db import POST_SWAP_WARNING, MergeStats, MoveHistory, MoveMyTags, MovePlaces, edit_to_dict
 from .duplicates import problems
-from .clearing import follow_counts, moved_words
+from .clearing import follow_counts, missing_todo, moved_words
 from .filing import _plural, guard_now, plain_cause
 from .metacache import is_cloud_only
 
@@ -85,43 +85,44 @@ def revalidate(ctx, items) -> tuple[list[tuple], list[dict]]:
 
 def build_plan(ctx, good, *, rekordbox: bool) -> tuple[Plan, dict]:
     """One run: every copy into the set-aside folder (``<library>/_quarantine``), never
-    onto anything; with Rekordbox, edit 6 for each copy the Collection knows, and one
-    edit 7 per copy that stays, naming every copy merged into it."""
+    onto anything; with Rekordbox, for each copy the Collection knows, everything that can
+    follow goes to the copy that stays (L1): its playlist places (edit 6), one edit 7 per
+    copy that stays naming every copy merged into it, its My Tags (edit 8) and its history
+    (edit 9)."""
     lib = ctx.library
     reserved: set[str] = set()
-    actions, places, merges, both = [], [], {}, []
+    actions, places, tags, history, merges, both = [], [], [], [], {}, []
     for it, a_known, k_known in good:
         dest = quarantine_dest(lib, it.src.name, reserved)
         reserved.add(norm_key(dest))
         actions.append(Action(QUARANTINE, it.src, dest, f"a true copy of {it.keep.name} (set aside, never deleted)"))
         if rekordbox and a_known and k_known:
             places.append(MovePlaces(str(dest), str(it.keep)))
+            tags.append(MoveMyTags(str(dest), str(it.keep)))
+            history.append(MoveHistory(str(dest), str(it.keep)))
             merges.setdefault(str(it.keep), []).append(str(dest))
             both.append(str(it.src))
-    edits = places + [MergeStats(d, k) for k, d in merges.items()]
+    edits = places + [MergeStats(d, k) for k, d in merges.items()] + tags + history
     plan = Plan(library_root=lib, actions=actions, rekordbox_db=rekordbox,
                 rb_edits=[edit_to_dict(e) for e in edits] or None)
     return plan, {"both": both}
 
 
-def rekordbox_words(section: dict | None, *, rekordbox: bool) -> str:
-    """What moved in Rekordbox, in plain words (D4)."""
+def rekordbox_words(j, *, rekordbox: bool) -> str:
+    """What moved in Rekordbox, in his terms (D4, L5): playlist places, plays and ratings,
+    and My Tags and history when any moved."""
     if not rekordbox:
         return NO_REKORDBOX
+    section = j.rekordbox_db
     edits = (section or {}).get("edits", [])
     followed = sum(1 for r in edits if r["type"] == "relink" and r["rows"])
-    places = [r for r in edits if r["type"] == "repoint"]
-    removed = sum(1 for r in places if r["mode"] == "removed")
-    merged = sum(len(r.get("dropped_ids") or [r.get("dropped_id")]) for r in edits if r["type"] == "merge_stats")
     if not followed:
         rb = "Rekordbox was not changed: none of these copies is in your Collection."
     else:
+        c = follow_counts(j, kinds=("quarantine",))
         bits = [f"{'its entry' if followed == 1 else f'the entries of {followed} copies'} followed "
                 f"{'it' if followed == 1 else 'them'} into the set-aside folder, so nothing points at a missing file",
-                f"playlist places moved to the copy that stays: {len(places)}"
-                + (f" ({removed} of them {'was' if removed == 1 else 'were'} already there, so the extra "
-                   f"{'entry was' if removed == 1 else 'entries were'} taken out)" if removed else ""),
-                f"plays and ratings merged: {merged}"]
+                moved_words(c, "the copy that stays")]
         rb = "Rekordbox was updated: " + "; ".join(bits) + "."
         choices = sorted({r["keeper_choice"] for r in edits if r.get("keeper_choice")})
         if choices:
@@ -132,7 +133,7 @@ def rekordbox_words(section: dict | None, *, rekordbox: bool) -> str:
 
 
 def describe_setaside(j, *, rekordbox: bool, both: set, left: list[dict], notices: list[str], library: Path,
-                      sizes: dict) -> dict:
+                      sizes: dict, left_cues: int = 0) -> dict:
     done = [e for e in j.actions if e.action.kind == QUARANTINE and e.status == DONE]
     freed = sum(sizes.get(str(e.action.src), 0) for e in done)
     headline = (f"Set aside {_plural(len(done), 'file')} (never deleted), freeing {size_words(freed)}."
@@ -144,11 +145,17 @@ def describe_setaside(j, *, rekordbox: bool, both: set, left: list[dict], notice
     if rekordbox and outside:
         notes.append(f"{_plural(len(outside), 'copy', 'copies')} {'was' if len(outside) == 1 else 'were'} not in "
                      "your Collection: only the file moved.")
+    if rekordbox and left_cues:
+        notes.append(f"{_plural(left_cues, 'cue')} stayed with the spare {'entry' if left_cues == 1 else 'entries'} "
+                     "in the set-aside folder, as the preview said: cues do not move.")
+    todo = missing_todo(follow_counts(j, kinds=("quarantine",)), "set-aside folder") if rekordbox else None
+    if todo:
+        notes.append(todo)
     from .undowords import undo_question
 
     return {"ok": True, "run_id": j.run_id, "headline": headline, "set_aside": len(done), "freed": freed,
             "freed_words": size_words(freed), "where": where,
-            "rekordbox": rekordbox_words(j.rekordbox_db, rekordbox=rekordbox),
+            "rekordbox": rekordbox_words(j, rekordbox=rekordbox),
             "files": [{"name": e.action.src.name, "folder": _folder(e.action.src, library), "keep": _keep_name(e)}
                       for e in done],
             "notes": notes, "left_alone": left[:LEFT_ALONE_SHOWN], "left_alone_count": len(left), "undo": True,
@@ -252,8 +259,9 @@ def _set_aside(ctx, scan, items, h) -> dict:
     except EngineError as exc:
         return {"ok": False, "message": f"Nothing was set aside and nothing was changed: {exc}", "notes": notices,
                 "left_alone": left[:LEFT_ALONE_SHOWN], "left_alone_count": len(left), "finished": time.time()}
+    left_cues = sum(it.lacking for it, a, k in good if a and k)
     return describe_setaside(j, rekordbox=rekordbox, both=set(info["both"]), left=left, notices=notices,
-                             library=ctx.library, sizes=sizes)
+                             library=ctx.library, sizes=sizes, left_cues=left_cues)
 
 
 # --- after the run: the Runs page's words (the undo's own are undowords.py, U2) ---------------------

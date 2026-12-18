@@ -215,6 +215,11 @@ def test_the_entry_he_uses_moves_onto_his_library_copy_and_undo_puts_it_back(tmp
                               "holding folder; playlist places moved to your library copies: 1; plays and ratings "
                               "merged: 1; My Tags moved: 1; history entries moved: 1.")
     assert r["notes"] == [C.MISSING_TODO.format(folder="holding folder", entries="entry")]
+    assert r["undo_question"] == (
+        "Undo this clearing? Copies still in the holding folder go back where they were, with their playlist places, "
+        "plays, ratings, My Tags and history in Rekordbox, and each Rekordbox entry that moved onto your library copy "
+        "goes back with its copy (your library copy gets its own entry back); copies that are no longer there stay "
+        "as they are. Nothing is deleted.")
     assert "File > Display All Missing Files, then Delete" in r["notes"][0]
     after = _state(live)
     assert after["paths"] == {"20": str(b), "10": str(hold)}  # the entry he uses is on the library copy
@@ -292,3 +297,24 @@ def test_the_preview_leaves_out_a_take_that_no_longer_matches(tmp_path, home, pa
     assert p["clear_count"] == 0 and p["problems"] == [
         f"{SONG}: Its Rekordbox entry can no longer take your library copy (Ana Sol - Song.mp3): the two files do "
         "not hold the same audio, so it was left out. Scan again."]
+
+
+def test_the_undo_words_when_his_library_copy_has_gone_since(tmp_path, home, pair):
+    """Writer reason library_copy_gone: the cleared copy and its edits stay; the words say
+    where the entry he uses points and what to do (U2: from what the undo recorded)."""
+    lib, live, a, b = pair
+    client, ctx = _client(tmp_path, library=lib, live=live, home=home)
+    _scan(client)
+    client.post("/api/newmusic/clear-all", json={"ticked": True})
+    r = _file(client, client.post("/api/newmusic/preview").json()["id"])
+    after = _state(live)
+    away = tmp_path / "away.mp3"
+    b.rename(away)  # his library copy is moved out of the library (a made-up file)
+    _idle(client)
+    u = client.post("/api/window/undo", json={"run_id": r["run_id"]}).json()
+    line = u["files"][0]
+    assert u["tone"] == "warm" and line["where"] == "in the holding folder"
+    assert line["why"].startswith("Your library copy (Ana Sol - Song.mp3) is no longer in your library, so this copy "
+                                  "was not put back")
+    assert "use Relocate on that track" in line["todo"]
+    assert _state(live) == after

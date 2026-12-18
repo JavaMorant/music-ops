@@ -44,8 +44,8 @@ def test_a_run_that_only_cleared_copies_is_not_called_a_filing(tmp_path, home, l
     assert r["filed"] == 0 and r["cleared"] == 2
     q = r["undo_question"]
     assert q == ("Undo this clearing? Copies still in the holding folder go back where they were, with their "
-                 "playlist places, plays and ratings in Rekordbox; copies that are no longer there stay as they "
-                 "are. Nothing is deleted.") and "filing" not in q
+                 "playlist places, plays, ratings, My Tags and history in Rekordbox; copies that are no longer "
+                 "there stay as they are. Nothing is deleted.") and "filing" not in q
     os.unlink(ctx.settings.holding / r["run_id"] / lift.name)  # one cleared copy gone from the holding folder
     u = _undo(client, r["run_id"])
     assert u["headline"] == ("Undone in part: 1 cleared copy back where it was; 1 could not be put back; Rekordbox "

@@ -16,7 +16,7 @@ from pathlib import Path
 from ..engine import COPY_CHANGED, ORIGINAL_GONE, ORIGINAL_TAKEN
 from ..journal import DONE, PENDING, REVERTED
 from ..model import COPY_IN, HOLD, MOVE, QUARANTINE
-from ..rb_undo import GONE, RB_AT_PLACE, RB_MOVED, TAKEN
+from ..rb_undo import GONE, LIBRARY_COPY_GONE, RB_AT_PLACE, RB_MOVED, TAKEN
 
 ORDER = (COPY_IN, HOLD, QUARANTINE, MOVE)
 NOUNS = {COPY_IN: ("filed track", "filed tracks"), HOLD: ("cleared copy", "cleared copies"),
@@ -115,6 +115,14 @@ def _stayed_line(f: dict, *, library, home, linked: bool = False) -> dict:
             todo = "It is safe where it is. To have it back, move it yourself in Finder."
         elif reason in (RB_AT_PLACE, RB_MOVED):
             why, todo = _rb_why(reason), "It is safe where it is."
+        elif reason == LIBRARY_COPY_GONE:  # W14.10: the entry he uses belongs with his library copy
+            lib = Path(f.get("library_copy") or "").name or "your library copy"
+            why = (f"Your library copy ({lib}) is no longer in your library, so this copy was not put back: the "
+                   "Rekordbox entry you use, with its cues, playlist places, plays, rating, My Tags and history, "
+                   "still points at your library copy's place.")
+            todo = ("Rekordbox shows that track as missing until your library copy is back: put it back where it "
+                    "was, or in Rekordbox use Relocate on that track and point it at this copy.")
+            return {"name": f["name"], "back": False, "where": where, "why": why, "todo": todo}
         else:
             why, todo = "It was not put back.", ""
     if f.get("entry_on_library_copy"):  # W14.10: the entry he uses stays on his library copy
@@ -235,9 +243,16 @@ def undo_question(j) -> str:
     filing; a set-aside or clearing run with Rekordbox names what goes back with each copy."""
     kinds = {e.action.kind for e in j.actions if e.status in (DONE, PENDING, REVERTED)}
     section = j.rekordbox_db or {}
-    with_rb = section.get("outcome") == "swapped" and any(
-        r["type"] in ("repoint", "merge_stats") for r in section.get("edits") or [])
-    rb = ", with their playlist places, plays and ratings in Rekordbox" if with_rb else ""
+    swapped = section.get("outcome") == "swapped"
+    types = {r["type"] for r in section.get("edits") or []} if swapped else set()
+    rb = ""
+    if types & {"repoint", "merge_stats", "mytag_move", "history_move"}:
+        what = ("playlist places, plays, ratings, My Tags and history" if types & {"mytag_move", "history_move"}
+                else "playlist places, plays and ratings")
+        rb = f", with their {what} in Rekordbox"
+    if "take_library_copy" in types:  # W14.10: the entry he uses goes back with its copy
+        rb += (", and each Rekordbox entry that moved onto your library copy goes back with its copy (your library "
+               "copy gets its own entry back)")
     if COPY_IN in kinds:
         q = ("Undo this filing? The filed tracks leave your library for the run's undone folder and their originals "
              "go back where they were")

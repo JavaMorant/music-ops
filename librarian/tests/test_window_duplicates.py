@@ -95,7 +95,7 @@ def test_scan_finds_true_copies_a_doubtful_pair_and_two_entries_one_file(tmp_pat
     scan = _scan(client)
     files = _by_name(scan)
     assert scan["counts"] == {"groups": 1, "copies": 2, "pairs": 1, "twins": 1, "ticked": 2,
-                              "freed": scan["counts"]["freed"], "compared": 9, "cloud": 0}
+                              "freed": scan["counts"]["freed"], "compared": 9, "cloud": 0, "held": 0}
     # true copies: the copy with cues stays (D2), the other two are pre-ticked
     g = scan["groups"][0]
     keep = scan["files"][g["keep"]]
@@ -179,7 +179,8 @@ def test_choose_another_copy_to_stay_and_the_refused_change(tmp_path, home, lib,
     assert r.status_code == 200
     ng = r.json()["group"]
     assert ng["keep"] == original and ng["files"][0] == original and ng["suggested"] == old
-    assert sorted(ng["ticked"]) == sorted([old, outside])
+    # D2b: the old copy's three cues are not on the one that stays now, so it is not ticked
+    assert ng["ticked"] == [outside] and r.json()["counts"]["held"] == 1
     # and back
     ng = client.post(f"/api/duplicates/groups/{g['id']}/keep", json={"file_id": old}).json()["group"]
     assert ng["keep"] == old and sorted(ng["ticked"]) == sorted([original, outside])

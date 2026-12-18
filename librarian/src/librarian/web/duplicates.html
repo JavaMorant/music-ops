@@ -114,12 +114,14 @@ function countsLine(scan) {
     [c.twins, c.twins === 1 ? "file with two Rekordbox entries" : "files with two Rekordbox entries"]];
   const cloud = c.cloud ? `<div class="faint" style="margin-top:8px">${plural(c.cloud, "file")} in iCloud, not on this Mac, ${c.cloud === 1 ? "was" : "were"} not compared.</div>` : "";
   const rb = scan.facts_known ? "" : '<div class="faint" style="margin-top:8px">No Rekordbox library on this Mac, so cues, playlists, plays and ratings are not known.</div>';
-  return `<div class="counts" style="margin-top:12px">${bits.map(([n, l]) => `<span><b>${esc(n)}</b>${esc(l)}</span>`).join("")}</div>${cloud}${rb}`;
+  const held = c.held ? `<div class="faint" style="margin-top:8px">${plural(c.held, "copy", "copies")} ${c.held === 1 ? "is" : "are"} not ticked because ${c.held === 1 ? "its" : "their"} Rekordbox ${c.held === 1 ? "entry has" : "entries have"} cues the copy that stays does not have (cues do not move). Open the group to see ${c.held === 1 ? "it" : "them"}.</div>` : "";
+  return `<div class="counts" style="margin-top:12px">${bits.map(([n, l]) => `<span><b>${esc(n)}</b>${esc(l)}</span>`).join("")}</div>${held}${cloud}${rb}`;
 }
 
 // --- true copies -----------------------------------------------------------------------------------
-function fileCells(f) {
-  const tags = f.artist || f.title ? `<div class="muted">${esc(f.artist || "?")} – ${esc(f.title || "?")}</div>` : "";
+function fileCells(f, held) {
+  const tags = (f.artist || f.title ? `<div class="muted">${esc(f.artist || "?")} – ${esc(f.title || "?")}</div>` : "")
+    + (held ? `<div class="reason warm">${esc(held)}</div>` : "");
   const rb = f.in_collection === true ? '<span class="badge dim">in Collection</span>'
     : f.in_collection === false ? '<span class="faint">not in Collection</span>' : "";
   return `<td><div class="fname">${esc(f.name)}</div>${tags}</td>
@@ -145,7 +147,7 @@ function groupBody(g) {
       : `<input type="checkbox" data-gtick="${esc(g.id)}" data-file="${esc(id)}" ${g.ticked.includes(id) ? "checked" : ""} title="Set this copy aside (never deleted)">`;
     const act = keep ? (id === g.suggested ? '<span class="faint nowrap">best copy</span>' : '<span class="faint nowrap">your choice</span>')
       : `<button class="secondary small" data-keep="${esc(g.id)}" data-file="${esc(id)}">Keep this</button>`;
-    return `<tr class="${keep ? "keeprow" : ""}"><td>${left}</td>${fileCells(f)}<td>${act}</td></tr>`;
+    return `<tr class="${keep ? "keeprow" : ""}"><td>${left}</td>${fileCells(f, keep ? "" : (g.held || {})[id])}<td>${act}</td></tr>`;
   }).join("");
   return `<div class="gbody">${g.reason ? `<div class="reason" style="margin-bottom:8px">${esc(g.reason)}</div>` : ""}
     <table><thead><tr><th style="width:66px"></th>${FILE_HEAD}<th style="width:104px"></th></tr></thead><tbody>${rows}</tbody></table></div>`;
@@ -165,6 +167,7 @@ function pairSide(p, id) {
       <div class="fname">${esc(f.name)}</div>
       ${f.artist || f.title ? `<div class="muted">${esc(f.artist || "?")} – ${esc(f.title || "?")}</div>` : ""}
       <dl>${facts.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>
+      ${(p.held || {})[id] ? `<div class="reason warm" style="margin-bottom:6px">If this one is set aside: ${esc(p.held[id])}</div>` : ""}
       <label class="setaside"><input type="checkbox" data-ptick="${esc(p.id)}" data-file="${esc(id)}" ${p.ticked === id ? "checked" : ""}> Set this one aside (never deleted)</label>
     </div>`;
 }
@@ -294,12 +297,12 @@ function showPreview(p, scroll) {
       <th>The copy that stays</th><th style="width:76px">Size</th><th style="width:250px">Rekordbox</th></tr></thead><tbody>${p.items.slice(0, shown.preview).map((i) => `<tr>
       <td><div class="fname">${esc(i.file.name)}</div><div class="faint">${esc(i.file.folder)}</div></td><td class="arrow">→</td>
       <td><div class="fname">${esc(i.keep.name)}</div><div class="faint">${esc(i.keep.folder)}</div></td>
-      <td>${size(i.size)}</td><td class="reason">${esc(i.rekordbox)}</td></tr>`).join("")}
+      <td>${size(i.size)}</td><td class="reason">${esc(i.rekordbox)}${i.warn ? `<div class="reason warm">${esc(i.warn)}</div>` : ""}</td></tr>`).join("")}
       <tr class="total"><td colspan="3">Total${p.items.length > shown.preview ? ` (all ${p.items.length} files)` : ""}</td><td>${size(p.size)}</td><td></td></tr></tbody></table>${more("preview", p.items.length)}` : "";
   $("preview").innerHTML = `<section class="panel group" id="previewPanel"><h2>Preview <span class="n">${p.count}</span>
       <span class="note">${esc(p.message)}</span></h2>${probs}${table}
       <div id="applyBar">${applyBar(p)}</div>
-      <div class="faint" style="margin-top:8px">Each ticked copy moves into your library's set-aside folder (never deleted). In Rekordbox its entry follows it, and its playlist places, plays and rating move to the copy that stays. Setting aside can be undone.</div></section>`;
+      <div class="faint" style="margin-top:8px">Each ticked copy moves into your library's set-aside folder (never deleted). In Rekordbox its entry follows it, and its playlist places, plays, rating, My Tags and history move to the copy that stays; cues stay with the entry. Setting aside can be undone.</div></section>`;
   $("preview").querySelectorAll("[data-more]").forEach((el) => { el.onclick = () => { shown.preview += PAGE; showPreview(lastPreview, false); }; });
   wireApply();
   if (scroll) $("previewPanel").scrollIntoView({ behavior: "smooth", block: "start" });

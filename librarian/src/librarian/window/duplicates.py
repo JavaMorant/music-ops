@@ -30,11 +30,14 @@ from typing import Callable
 from uuid import uuid4
 
 from ..dedup_v2 import FileInfo, plan_groups
+from .clearing import cues_behind, staying_entry
 from .metacache import is_cloud_only
+from .rbfacts import cues_lacking
 from .rbfacts import key as rb_key
 
 APPLY_LATER = "Build the preview, then set the ticked copies aside from it."
-LINE_BOTH = "Its playlist places, plays and rating move to the copy that stays."
+LINE_BOTH = "Its playlist places, plays, rating, My Tags and history move to the copy that stays."
+ASIDE_FOLDER = "set-aside folder"
 LINE_NOT_IN = "Not in your Collection."
 LINE_NO_RB = "No Rekordbox library on this Mac: only the file is set aside."
 
@@ -91,11 +94,18 @@ class CopyGroup:
     def order(self) -> list[str]:
         return [self.keep] + [f for f in self.files if f != self.keep]
 
+    def pre_ticked(self, scan: DupScan) -> set[str]:
+        """D2b: the copies pre-ticked against the copy that stays now: those whose entries
+        hold no cue the staying copy's entry lacks (L4)."""
+        return {f for f in self.files if f != self.keep and not scan.cues_left(f, self.keep)}
+
     def to_dict(self, scan: DupScan) -> dict:
+        held = {f: cues_behind(n, ASIDE_FOLDER) for f in self.order() if f != self.keep
+                for n in [scan.cues_left(f, self.keep)] if n}
         return {"id": self.id, "kind": "copies", "files": self.order(), "keep": self.keep,
                 "suggested": self.suggested, "ticked": [f for f in self.order() if f in self.ticked],
                 "reason": self.reason, "freed": sum(scan.files[f].size for f in self.ticked),
-                "title": scan.files[self.keep].name}
+                "title": scan.files[self.keep].name, "held": held}
 
 
 @dataclass
@@ -111,9 +121,11 @@ class Pair:
     def other(self, fid: str) -> str:
         return self.b if fid == self.a else self.a
 
-    def to_dict(self) -> dict:
+    def to_dict(self, scan: DupScan | None = None) -> dict:
+        held = {} if scan is None else {f: cues_behind(n, ASIDE_FOLDER) for f in (self.a, self.b)
+                                         for n in [scan.cues_left(f, self.other(f))] if n}
         return {"id": self.id, "kind": "pair", "a": self.a, "b": self.b, "reason": self.reason,
-                "ticked": self.ticked}
+                "ticked": self.ticked, "held": held}
 
 
 @dataclass
@@ -141,6 +153,11 @@ class DupScan:
     compared: int = 0
     cloud: int = 0
     finished: float = field(default_factory=time.time)
+    left: dict = field(default_factory=dict)  # (a copy, the copy that stays) -> cues that would stay behind (L3)
+
+    def cues_left(self, fid: str, keep: str) -> int:
+        """How many cues of ``fid``'s entries the entry of ``keep`` lacks (L3, L4)."""
+        return self.left.get((fid, keep), 0)
 
     def group(self, gid: str) -> CopyGroup | None:
         return next((g for g in self.groups if g.id == gid), None)
@@ -163,16 +180,18 @@ class DupScan:
 
     def counts(self) -> dict:
         aside = self.aside()
+        held = sum(1 for g in self.groups for f in g.files
+                   if f != g.keep and f not in g.ticked and self.cues_left(f, g.keep))
         return {"groups": len(self.groups), "copies": sum(len(g.files) - 1 for g in self.groups),
                 "pairs": len(self.pairs), "twins": len(self.twins), "ticked": len(aside),
                 "freed": sum(self.files[f].size for f in aside), "compared": self.compared,
-                "cloud": self.cloud}
+                "cloud": self.cloud, "held": held}
 
     def to_dict(self) -> dict:
         return {"id": self.id, "library": str(self.library), "finished": self.finished,
                 "facts_known": self.facts_known, "counts": self.counts(),
                 "files": {k: f.to_dict() for k, f in self.files.items()},
-                "groups": [g.to_dict(self) for g in self.groups], "pairs": [p.to_dict() for p in self.pairs],
+                "groups": [g.to_dict(self) for g in self.groups], "pairs": [p.to_dict(self) for p in self.pairs],
                 "twins": [t.to_dict() for t in self.twins],
                 "apply": {"enabled": False, "message": APPLY_LATER}}
 
@@ -276,6 +295,7 @@ def scan_duplicates(index, facts, *, progress: Callable[[int, int, str], None] =
         return ids[k]
 
     ids: dict[str, str] = {}
+    left: dict[tuple[str, str], int] = {}
     for i, bucket in enumerate(buckets):
         check()
         live = sorted((t for t in bucket if not t.cloud), key=lambda t: str(t.path))
@@ -287,16 +307,35 @@ def scan_duplicates(index, facts, *, progress: Callable[[int, int, str], None] =
             if g.drops:
                 members = [g.keep] + list(g.drops)
                 fids = [fid(track[str(m.path)], m) for m in members]
-                groups.append(CopyGroup(f"g{len(groups) + 1}", fids, fids[0], fids[0], set(fids[1:]),
-                                        SAME_REASON))
+                for x in fids:
+                    for y in fids:
+                        if x != y:
+                            left[(x, y)] = _cues_left(facts, files[x].path, files[y].path)
+                groups.append(CopyGroup(f"g{len(groups) + 1}", fids, fids[0], fids[0],
+                                        {f for f in fids[1:] if not left[(f, fids[0])]}, SAME_REASON))
             for r in g.review:
                 a = fid(track[str(r.against.path)], r.against)
                 b = fid(track[str(r.file.path)], r.file)
+                left[(a, b)] = _cues_left(facts, files[a].path, files[b].path)
+                left[(b, a)] = _cues_left(facts, files[b].path, files[a].path)
                 pairs.append(Pair(f"p{len(pairs) + 1}", a, b, _plain(r.reason)))
     progress(len(buckets), len(buckets), "Done")
     return DupScan(id=uuid4().hex[:10], library=library, files=files, groups=groups, pairs=pairs,
                    twins=two_entries_one_file(facts, library), facts_known=known, compared=compared,
-                   cloud=sum(1 for t in index.tracks if t.cloud))
+                   cloud=sum(1 for t in index.tracks if t.cloud), left={k: v for k, v in left.items() if v})
+
+
+def _cues_left(facts, aside: Path, keep: Path) -> int:
+    """The cues of the entries at ``aside`` that the entry staying at ``keep`` lacks (L3),
+    the staying entry chosen as the writer chooses it. 0 without Rekordbox facts."""
+    if facts is None:
+        return 0
+    mine = facts.find_all(aside)
+    if not mine:
+        return 0
+    staying = staying_entry(facts.find_all(keep))
+    other = staying.cue_list if staying is not None else []
+    return sum(len(cues_lacking(t.cue_list, other)) for t in mine)
 
 
 # --- changing the ticks ---------------------------------------------------------------------------
@@ -381,10 +420,9 @@ def choose_keeper(scan: DupScan, gid: str, fid: str) -> dict:
                        "knows as the copy that stays.")
     old_keep, old_ticked = g.keep, set(g.ticked)
 
-    def change():
+    def change():  # D2b: the pre-ticking again, against the copy that stays now
         g.keep = fid
-        g.ticked.discard(fid)
-        g.ticked.add(old_keep)
+        g.ticked = g.pre_ticked(scan)
 
     def undo():
         g.keep, g.ticked = old_keep, old_ticked
@@ -404,13 +442,13 @@ def tick_pair(scan: DupScan, pid: str, fid: str, ticked: bool) -> dict:
     if not ticked:
         if p.ticked == fid:
             p.ticked = None
-        return {"pair": p.to_dict(), "counts": scan.counts()}
+        return {"pair": p.to_dict(scan), "counts": scan.counts()}
 
     def change():
         p.ticked = fid
 
     _guarded(scan, change, lambda: setattr(p, "ticked", before))
-    return {"pair": p.to_dict(), "counts": scan.counts()}
+    return {"pair": p.to_dict(scan), "counts": scan.counts()}
 
 
 # --- the preview ------------------------------------------------------------------------------------
@@ -426,10 +464,12 @@ class AsideItem:
     rb_track_id: str | None        # Rekordbox's track at ``src``
     rb_keep_id: str | None         # Rekordbox's track at ``keep``
     rekordbox: str                 # the one plain line about Rekordbox
+    warn: str | None = None        # L4: cues that would stay behind (he ticked it himself)
+    lacking: int = 0               # L4: how many
 
     def to_dict(self, scan: DupScan) -> dict:
         return {"file": scan.files[self.file_id].to_dict(), "keep": scan.files[self.keep_id].to_dict(),
-                "size": self.size, "source": self.source, "rekordbox": self.rekordbox,
+                "size": self.size, "source": self.source, "rekordbox": self.rekordbox, "warn": self.warn,
                 "both_in_collection": self.rb_track_id is not None and self.rb_keep_id is not None}
 
 
@@ -471,9 +511,11 @@ def preview(scan: DupScan) -> tuple[list[AsideItem], list[str]]:
         if bad:
             probs.append(bad)
             continue
+        n = scan.cues_left(fid, kid) if scan.facts_known and f.in_collection and k.in_collection else 0
         items.append(AsideItem(fid, f.path, kid, k.path, f.size, source[fid],
                                f.rb["id"] if f.rb else None, k.rb["id"] if k.rb else None,
-                               rekordbox_line(f.in_collection, k.in_collection, has_rekordbox=scan.facts_known)))
+                               rekordbox_line(f.in_collection, k.in_collection, has_rekordbox=scan.facts_known),
+                               warn=cues_behind(n, ASIDE_FOLDER) if n else None, lacking=n))
     order = {g.id: i for i, g in enumerate(scan.groups)}
     order.update({p.id: len(order) + i for i, p in enumerate(scan.pairs)})
     items.sort(key=lambda it: (order.get(it.source, 0), str(it.src)))
