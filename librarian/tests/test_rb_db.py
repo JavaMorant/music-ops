@@ -584,3 +584,41 @@ def test_a_snapshot_that_cannot_be_opened_removes_its_copy_and_says_so(tmp_path,
     with pytest.raises(rb_db.RbError, match="Could not take a clean copy of your Rekordbox library"):
         rb_db.snapshot(bad)
     assert made and not [d for d in made if os.path.exists(d)]
+
+
+# --- gate step 2, should-fix 5: stale working copies ------------------------------------------------
+def test_a_database_run_removes_only_its_own_stale_working_copies(live, run_dir, tmp_path, monkeypatch):
+    """At the start of a database run or undo, scratch and snapshot folders this tool
+    made (its name prefixes, in its own temp folder) and more than a day old go;
+    a fresh one, a foreign one and one elsewhere stay."""
+    import time
+
+    tmp = tmp_path / "own-tmp"
+    tmp.mkdir()
+    monkeypatch.setattr(rb_db.tempfile, "tempdir", str(tmp))
+    old = time.time() - 2 * 86400
+
+    def folder(path: Path, *, stale: bool) -> Path:
+        make_file(path / "master.db", b"copy")
+        if stale:
+            os.utime(path / "master.db", (old, old))
+            os.utime(path, (old, old))
+        return path
+
+    stale = [folder(tmp / f"{rb_db.SCRATCH_PREFIX}old1", stale=True),
+             folder(tmp / f"{rb_db.SNAP_PREFIX}old2", stale=True)]
+    keep = [folder(tmp / f"{rb_db.SCRATCH_PREFIX}fresh", stale=False),
+            folder(tmp / f"{rb_db.SNAP_PREFIX}fresh", stale=False),
+            folder(tmp / "someone-elses-old-folder", stale=True),
+            folder(tmp_path / "elsewhere" / f"{rb_db.SCRATCH_PREFIX}old3", stale=True)]
+    make_file(tmp / f"{rb_db.SCRATCH_PREFIX}a-file-not-a-folder", b"x")
+    os.utime(tmp / f"{rb_db.SCRATCH_PREFIX}a-file-not-a-folder", (old, old))
+    run = _run(live, run_dir)
+    run.prepare()
+    try:
+        assert not any(p.exists() for p in stale)
+        assert all(p.exists() for p in keep)
+        assert (tmp / f"{rb_db.SCRATCH_PREFIX}a-file-not-a-folder").exists()
+        assert run.scratch.exists()
+    finally:
+        run.close()

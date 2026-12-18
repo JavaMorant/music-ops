@@ -430,6 +430,36 @@ def backup(live_db: Path, backup_dir: Path) -> dict:
     return {"backup": str(dst), "backup_xml": str(xml_dst) if xml_dst else None, "before_hash": before}
 
 
+STALE_AFTER = 24 * 3600  # seconds
+
+
+def sweep_stale(now: float | None = None) -> list[str]:
+    """Remove scratch and snapshot folders this tool made (its own name prefixes, directly
+    in its own temp folder) that are more than a day old: what a killed process left.
+    Nothing else: not a fresh one (a run may be using it), not a file, not a link, not
+    a folder named otherwise or kept anywhere else."""
+    import time
+
+    now = time.time() if now is None else now
+    removed = []
+    try:
+        entries = list(os.scandir(tempfile.gettempdir()))
+    except OSError:
+        return removed
+    for e in entries:
+        if not e.name.startswith((SCRATCH_PREFIX, SNAP_PREFIX)) or not e.is_dir(follow_symlinks=False):
+            continue
+        try:  # its newest time, the folder's or any file's in it
+            newest = max([e.stat(follow_symlinks=False).st_mtime]
+                         + [f.stat(follow_symlinks=False).st_mtime for f in os.scandir(e.path)])
+        except OSError:
+            continue
+        if now - newest > STALE_AFTER:
+            shutil.rmtree(e.path, ignore_errors=True)
+            removed.append(e.path)
+    return removed
+
+
 def make_scratch(backup_db: Path, expect_hash: str) -> Path:
     """The scratch copy, made FROM the verified backup into a private temp folder on the
     internal disk, without the playlist XML (so pyrekordbox never rewrites one)."""
@@ -654,6 +684,7 @@ class DbRun:
 
     def prepare(self) -> None:
         """Guard a, b, c, f -> backup and proof -> guard d, e on the backup -> scratch."""
+        sweep_stale()  # working copies a killed run or undo left, more than a day old
         check_live(self.live_db, self.probes, backup_dir=self.run_dir)
         self.section.update(backup(self.live_db, self.run_dir / BACKUP_DIR))
         with reader(Path(self.section["backup"])) as q:

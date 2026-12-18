@@ -156,6 +156,11 @@ ALLOWED: dict[tuple[str, str, str], tuple[int, str]] = {
         "removes the just-made scratch mkdtemp folder when its copy fails the hash; "
         "only the tool's own copy of the backup",
     ),
+    ("rb_db.py", "sweep_stale", "shutil.rmtree"): (
+        1,
+        "removes only folders named with the tool's own scratch/snapshot prefixes, directly in "
+        "its own temp folder, more than a day old (copies a killed run left); never audio",
+    ),
     ("rb_db.py", "DbRun.close", "shutil.rmtree"): (
         1,
         "removes the scratch folder, which is only ever set by make_scratch (a "
