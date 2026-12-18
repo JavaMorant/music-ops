@@ -54,21 +54,28 @@ from uuid import uuid4
 
 from . import __version__
 from .rb_edits import (  # noqa: F401  (re-exported: the edit types live beside the door)
-    ADD_DEFAULTS, ADD_SUFFIXES, EDIT_TYPES, AddToPlaylist, AddTrack, CreatePlaylist, RbError, Relink,
-    SetGenre, _Edits, _REVERSALS, _text, edit_from_dict, edit_to_dict, expected_counts, fold, holds,
-    is_noop, nfc,
+    ADD_DEFAULTS, ADD_SUFFIXES, EDIT_TYPES, AddToPlaylist, AddTrack, CreatePlaylist, PathIndex, RbError,
+    Relink, SetGenre, _Edits, _REVERSALS, _text, edit_from_dict, edit_to_dict, expected_counts, fold, holds,
+    is_noop, nfc, place, same_place,
 )
 from .rb_probes import Probes, real_probes
 
 KNOWN_FINGERPRINTS = {"2733b542f808b6a3": "Rekordbox 7.2.14 (47 tables, 752 columns), 17 Dec 2026"}
 SWAP_TMP_PREFIX = ".librarian-swap-"  # no master.db* pattern matches it
 SCRATCH_PREFIX = "librarian-rb-scratch-"
+SNAP_PREFIX = "librarian-rb-snap-"
+BACKUP_DIR = "rekordbox-db"  # a run's (or an undo's) backup folder
 XML_NAME = "masterPlaylists6.xml"
 OUT_SWAPPED, OUT_NOT_SWAPPED, OUT_UNDO_PARTIAL = "swapped", "not swapped", "undo-partial"
 GB = 1 << 30
 _SQLITE_HEADER = b"SQLite format 3\x00"
 COUNT_TABLES = {"tracks": "djmdContent", "cues": "djmdCue", "entries": "djmdSongPlaylist",
                 "mytags": "djmdSongMyTag", "history": "djmdSongHistory"}
+
+
+POST_SWAP_WARNING = ("Rekordbox started while the library was being updated. Quit Rekordbox without "
+                     "changing anything, then run  librarian rekordbox-status --library <your library>  : "
+                     "it checks that the changes are in the library.")
 
 
 class RbRefused(RbError):
@@ -171,15 +178,59 @@ def _is_encrypted(path: Path) -> bool:
 
 
 def _key() -> str:
-    from pyrekordbox.db6.database import BLOB
-    from pyrekordbox.utils import deobfuscate
+    with quiet_pyrekordbox():
+        from pyrekordbox.db6.database import BLOB
+        from pyrekordbox.utils import deobfuscate
 
-    return deobfuscate(BLOB)
+        return deobfuscate(BLOB)
+
+
+def _in_temp(path: Path) -> bool:
+    return os.path.realpath(path).startswith(os.path.realpath(tempfile.gettempdir()) + os.sep)
+
+
+_LIVE_SEEN: set[str] = set()  # live databases this process was given (snapshot, a run)
+
+
+def _is_live(path: Path) -> bool:
+    """The very file of a live library: the located one or one this process was given."""
+    live = {*_LIVE_SEEN}
+    with contextlib.suppress(Exception):
+        found = locate_db(Path.home())
+        if found is not None:
+            live.add(str(found))
+    for other in live:
+        with contextlib.suppress(OSError):
+            if os.path.samefile(path, other):
+                return True
+    return False
+
+
+def _tool_copy(path: Path, *, prefixes: tuple[str, ...], backup_ok: bool) -> bool:
+    """A copy by identity as well as by location (W1): not the live library's file, a
+    single link to its bytes, and in a folder the tool made (a temp folder named with
+    one of ``prefixes``, or, when ``backup_ok``, a run's ``rekordbox-db`` folder)."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return False
+    parent = Path(os.path.realpath(path)).parent
+    made = (_in_temp(parent / "x") and parent.name.startswith(prefixes)) or (
+        backup_ok and parent.name == BACKUP_DIR)
+    return made and st.st_nlink == 1 and not _is_live(path)
+
+
+def _assert_copy(path: Path) -> None:
+    """Plain SQL opens only copies: a snapshot or scratch copy in the tool's own temp
+    folder, or a run's verified backup (``<run>/rekordbox-db/``). Never the live library (W1)."""
+    if not _tool_copy(path, prefixes=(SNAP_PREFIX, SCRATCH_PREFIX), backup_ok=True):
+        raise RbError(f"internal: the librarian only reads copies of a Rekordbox library, not {path}")
 
 
 def _connect(path: Path):
     """A plain SQL connection to a COPY: sqlcipher3 for his encrypted file, sqlite3 for
     the unencrypted test database. Never a pyrekordbox database (W1)."""
+    _assert_copy(path)
     if _is_encrypted(path):
         import sqlcipher3
 
@@ -204,6 +255,10 @@ class Snapshot:
     """A private copy of the live library, read with plain SQL (W2)."""
 
     def __init__(self, folder: Path, path: Path) -> None:
+        # It removes its folder on close, so it must be a snapshot folder of its own.
+        if not (_in_temp(folder) and Path(folder).name.startswith(SNAP_PREFIX)
+                and Path(path).parent == Path(folder)):
+            raise RbError(f"internal: the librarian only reads copies of a Rekordbox library, not {path}")
         self.folder, self.path = folder, path
         self._con = _connect(path)
 
@@ -239,21 +294,31 @@ def snapshot(live_db: Path, *, tries: int = 3) -> Snapshot:
     plain reads, retrying while the live files' size or time move; integrity_check on
     the copy. The live file is never opened with SQLite."""
     live_db = Path(live_db)
+    _LIVE_SEEN.add(str(live_db))
     for _ in range(tries):
-        folder = Path(tempfile.mkdtemp(prefix="librarian-rb-snap-"))
-        before = _stat_sig(live_db)
-        for suffix in ("", "-wal", "-shm"):
-            src = live_db.with_name(live_db.name + suffix)
-            if src.exists():
-                _copy_plain(src, folder / src.name)
-                os.chmod(folder / src.name, 0o600)
-        if _stat_sig(live_db) == before:
-            snap = Snapshot(folder, folder / live_db.name)
-            if snap.query("PRAGMA integrity_check")[0][0] == "ok":
-                return snap
-            snap.close()
-        else:
-            shutil.rmtree(folder, ignore_errors=True)
+        folder = Path(tempfile.mkdtemp(prefix=SNAP_PREFIX))
+        snap, ok = None, False
+        try:  # a copy that cannot be made, opened or checked leaves nothing behind
+            before = _stat_sig(live_db)
+            for suffix in ("", "-wal", "-shm"):
+                src = live_db.with_name(live_db.name + suffix)
+                if src.exists():
+                    _copy_plain(src, folder / src.name)
+                    os.chmod(folder / src.name, 0o600)
+            if _stat_sig(live_db) == before and (folder / live_db.name).is_file():
+                snap = Snapshot(folder, folder / live_db.name)
+                ok = snap.query("PRAGMA integrity_check")[0][0] == "ok"
+                if ok:
+                    return snap
+        except RbError:  # the tool's own internal refusal: never hidden
+            raise
+        except Exception:  # unreadable, torn or missing: try again, then the plain error below
+            pass
+        finally:
+            if not ok:
+                if snap is not None:
+                    snap.close()
+                shutil.rmtree(folder, ignore_errors=True)
     raise RbError("Could not take a clean copy of your Rekordbox library (it kept changing "
                   "or the copy failed its check). Try again in a minute.")
 
@@ -365,6 +430,36 @@ def backup(live_db: Path, backup_dir: Path) -> dict:
     return {"backup": str(dst), "backup_xml": str(xml_dst) if xml_dst else None, "before_hash": before}
 
 
+STALE_AFTER = 24 * 3600  # seconds
+
+
+def sweep_stale(now: float | None = None) -> list[str]:
+    """Remove scratch and snapshot folders this tool made (its own name prefixes, directly
+    in its own temp folder) that are more than a day old: what a killed process left.
+    Nothing else: not a fresh one (a run may be using it), not a file, not a link, not
+    a folder named otherwise or kept anywhere else."""
+    import time
+
+    now = time.time() if now is None else now
+    removed = []
+    try:
+        entries = list(os.scandir(tempfile.gettempdir()))
+    except OSError:
+        return removed
+    for e in entries:
+        if not e.name.startswith((SCRATCH_PREFIX, SNAP_PREFIX)) or not e.is_dir(follow_symlinks=False):
+            continue
+        try:  # its newest time, the folder's or any file's in it
+            newest = max([e.stat(follow_symlinks=False).st_mtime]
+                         + [f.stat(follow_symlinks=False).st_mtime for f in os.scandir(e.path)])
+        except OSError:
+            continue
+        if now - newest > STALE_AFTER:
+            shutil.rmtree(e.path, ignore_errors=True)
+            removed.append(e.path)
+    return removed
+
+
 def make_scratch(backup_db: Path, expect_hash: str) -> Path:
     """The scratch copy, made FROM the verified backup into a private temp folder on the
     internal disk, without the playlist XML (so pyrekordbox never rewrites one)."""
@@ -378,10 +473,25 @@ def make_scratch(backup_db: Path, expect_hash: str) -> Path:
 
 
 def _is_scratch(path: Path) -> bool:
-    """A scratch or test path: under the temp folder, with no playlist XML beside it."""
+    """A scratch copy (or a snapshot, for a rehearsal) the tool made, by identity as well
+    as location, with no playlist XML beside it."""
     real = os.path.realpath(path)
-    tmp = os.path.realpath(tempfile.gettempdir()) + os.sep
-    return real.startswith(tmp) and not os.path.exists(os.path.join(os.path.dirname(real), XML_NAME))
+    return (_tool_copy(path, prefixes=(SCRATCH_PREFIX, SNAP_PREFIX), backup_ok=False)
+            and not os.path.exists(os.path.join(os.path.dirname(real), XML_NAME)))
+
+
+@contextlib.contextmanager
+def quiet_pyrekordbox():
+    """Hold pyrekordbox's logger at ERROR while the tool uses it: its debug log prints
+    the database key, and its warnings (no playlist XML beside a scratch copy, no
+    Pioneer folder) are about the tool's own copies and must not reach him."""
+    log = logging.getLogger("pyrekordbox")
+    old_level = log.level
+    log.setLevel(logging.ERROR)
+    try:
+        yield
+    finally:
+        log.setLevel(old_level)
 
 
 @contextlib.contextmanager
@@ -391,28 +501,21 @@ def _rb_open(path: Path):
         raise RbError("internal: a second pyrekordbox database was about to be opened")
     if not _is_scratch(path):
         raise RbError(f"internal: pyrekordbox may only open a scratch copy, not {path}")
-    from pyrekordbox import Rekordbox6Database
+    with quiet_pyrekordbox():
+        from pyrekordbox import Rekordbox6Database
 
-    log = logging.getLogger("pyrekordbox")
-    old_level = log.level
-    log.setLevel(logging.WARNING)  # its debug log prints the database key
-    try:
         db = Rekordbox6Database(path=path, unlock=_is_encrypted(path))
-    except BaseException:
-        log.setLevel(old_level)
-        raise
-    db._librarian_path = Path(path)
-    _OPEN_RB.append(db)
-    try:
-        yield db
-    finally:
+        db._librarian_path = Path(path)
+        _OPEN_RB.append(db)
         try:
-            if db.session is not None:
-                db.close()
+            yield db
         finally:
-            db.engine.dispose()  # side files go only after dispose
-            _OPEN_RB.clear()
-            log.setLevel(old_level)
+            try:
+                if db.session is not None:
+                    db.close()
+            finally:
+                db.engine.dispose()  # side files go only after dispose
+                _OPEN_RB.clear()
 
 
 def _commit(db) -> None:
@@ -490,13 +593,13 @@ def verify(scratch: Path, records: list[dict], before_counts: dict, moved=()) ->
         for i, r in enumerate(records):
             if not is_noop(r) and holds(q, r) is not True:
                 problems.append(f"edit {i + 1} ({r['type']}) does not read back as intended.")
-        paths = {fold(fp) for (fp,) in q("SELECT FolderPath FROM djmdContent") if fp}
+        index = PathIndex(q("SELECT ID, FolderPath FROM djmdContent"))
     for r in records:  # every path the edits (or an undo's reversals) introduce
         new = ({row["new_folder_path"] for row in r["rows"]} if r["type"] in ("relink", "relink_rows")
                else {r["path"]} if r["type"] == "track_add" else set())
         problems += [f"{p} does not exist on disk." for p in sorted(new) if not os.path.exists(p)]
-    for src, dst in moved:
-        if fold(src) != fold(dst) and fold(src) in paths:
+    for src, dst in moved:  # by real place, not the relink's spelling (W8, W15)
+        if not same_place(src, dst) and index.at(src):
             problems.append(f"a track still points at {src}, which was moved.")
     if problems:
         raise RbNotSwapped("The library update failed its checks: " + " ".join(problems))
@@ -514,6 +617,7 @@ def swap(live_db: Path, scratch: Path, section: dict, record: Callable[[dict], N
         if section.get("after_hash") not in (None, after):
             raise RbNotSwapped("The updated copy changed after it was checked.")
         section["after_hash"], section["temp_file"] = after, str(tmp)
+        record(section)  # named before a byte is written, so settling can remove it (W10)
         if _copy_plain(scratch, tmp, sync=True) != after:
             raise RbNotSwapped("The copy written beside the library did not match.")
         os.chmod(tmp, stat.S_IMODE(live_db.stat().st_mode))
@@ -545,15 +649,15 @@ def swap(live_db: Path, scratch: Path, section: dict, record: Callable[[dict], N
         section["post_swap"] = [str(r) for r in after]
         with contextlib.suppress(Exception):  # swapped already: the warning must still reach him
             record(section)
-        return ["Rekordbox started while the library was being updated. Quit Rekordbox without "
-                "changing anything, then check again."]
+        return [POST_SWAP_WARNING]
     return []
 
 
 # --- a run -------------------------------------------------------------------------------
 def new_section(kind: str, live_db: Path, probes: Probes) -> dict:
     """The journal's ``rekordbox_db`` section (W12), as plain JSON-safe data."""
-    import pyrekordbox
+    with quiet_pyrekordbox():
+        import pyrekordbox
 
     return {"format": 1, "kind": kind, "live_db": str(live_db),
             "versions": {"librarian": __version__, "pyrekordbox": getattr(pyrekordbox, "__version__", "?"),
@@ -571,6 +675,7 @@ class DbRun:
                  probes: Probes | None = None, kind: str = "run",
                  known_fingerprints: dict | None = None) -> None:
         self.live_db, self.run_dir, self.record = Path(live_db), Path(run_dir), record
+        _LIVE_SEEN.add(str(self.live_db))
         self.probes = probes or real_probes()
         self.known = known_fingerprints
         self.section = new_section(kind, self.live_db, self.probes)
@@ -579,8 +684,9 @@ class DbRun:
 
     def prepare(self) -> None:
         """Guard a, b, c, f -> backup and proof -> guard d, e on the backup -> scratch."""
+        sweep_stale()  # working copies a killed run or undo left, more than a day old
         check_live(self.live_db, self.probes, backup_dir=self.run_dir)
-        self.section.update(backup(self.live_db, self.run_dir / "rekordbox-db"))
+        self.section.update(backup(self.live_db, self.run_dir / BACKUP_DIR))
         with reader(Path(self.section["backup"])) as q:
             fp, found = row_refusals(q, self.known)
             if found:

@@ -94,8 +94,8 @@ def test_snapshot_copies_wal_and_retries_when_live_moves(live, monkeypatch):
 
 
 def test_fingerprint_of_ddl_database_is_his(live):
-    with rb_db.reader(live) as q:
-        fp, tables, cols = rb_db.fingerprint(q)
+    with rb_db.snapshot(live) as snap:  # the plain SQL opener reads only the tool's own copies
+        fp, tables, cols = rb_db.fingerprint(snap.query)
     assert (fp, tables, cols) == (FP, 47, 752)
     assert fp in rb_db.KNOWN_FINGERPRINTS
 
@@ -498,3 +498,127 @@ def test_real_probes_on_a_temp_file(tmp_path):
     with open(db, "rb"):
         held = rb_probes.holders([db])
     assert any(f"({os.getpid()})" in h for h in held)
+
+
+def test_verify_dead_path_check_compares_real_places(live, run_dir, tmp_path):
+    """A row left at a moved file's old place is caught however the move spells that
+    place (a symlinked folder, a '..'): the check does not share the relink's spelling."""
+    lib = tmp_path / "lib"
+    run, _ = _applied(live, run_dir, [CreatePlaylist("Librarian test")])
+    link = tmp_path / "DJ"
+    os.symlink(lib, link)
+    make_file(lib / "m" / "a.mp3")  # row 1 still points at lib/a.mp3, which is gone
+    for spelled in (link / "a.mp3", Path(str(tmp_path / "live" / ".." / "lib" / "a.mp3"))):
+        with pytest.raises(RbNotSwapped, match="still points"):
+            run.verify(moved=[(str(spelled), str(link / "m" / "a.mp3"))])
+    run.close()
+
+
+def test_a_kill_while_the_temp_file_is_written_leaves_it_journaled(live, run_dir, monkeypatch):
+    """W10 first bullet: the temp file's name is in the journal before a byte of it is
+    written, so settling after a kill in that window removes it (no orphan copy of the
+    library is left beside it)."""
+    from librarian import rb_undo
+
+    run, _ = _applied(live, run_dir, [CreatePlaylist("Librarian test")])
+    run.verify()
+
+    class Killed(BaseException):
+        pass
+
+    seen = {}
+    real_copy = rb_db._copy_plain
+
+    def copy_then_die(src, dst, *, sync=False):
+        if not Path(dst).name.startswith(rb_db.SWAP_TMP_PREFIX):
+            return real_copy(src, dst, sync=sync)
+        seen["journal"] = Journal(run_dir / "journal.json").load()  # as the dead process left it
+        Path(dst).write_bytes(Path(src).read_bytes()[:4096])  # half written
+        seen["tmp"] = Path(dst)
+        raise Killed()
+
+    monkeypatch.setattr(rb_db, "_copy_plain", copy_then_die)
+    with pytest.raises(Killed):
+        run.swap()
+    monkeypatch.undo()
+    seen["tmp"].write_bytes(b"half")  # a real kill runs no clean-up: the file stays
+    section = seen["journal"]
+    assert section["outcome"] is None
+    s = rb_undo.settle_interrupted(section, live)
+    assert s.outcome == "not swapped" and s.removed_temp == str(seen["tmp"])
+    assert listdir(live.parent) == ["master.db", "masterPlaylists6.xml"]
+    run.close()
+
+
+def test_test_cleanup_removes_only_this_processs_scratch_copies(live, run_dir):
+    """The suite's clean-up must not delete a scratch copy another process is using."""
+    import tempfile
+
+    from rb_testdb import scratch_cleanup
+
+    with scratch_cleanup():
+        other = Path(tempfile.mkdtemp(prefix=rb_db.SCRATCH_PREFIX))  # another process's run
+        run = _run(live, run_dir)
+        run.prepare()  # this test's own, never closed
+        mine = run.scratch.parent
+    try:
+        assert other.is_dir() and not mine.exists()
+    finally:
+        other.rmdir()
+
+
+# --- gate step 2, should-fix 3: a snapshot that cannot be opened leaves nothing behind -------------
+@pytest.mark.parametrize("what", ["not-a-database", "plain-sqlite-garbage", "missing"])
+def test_a_snapshot_that_cannot_be_opened_removes_its_copy_and_says_so(tmp_path, monkeypatch, what):
+    import tempfile
+
+    bad = tmp_path / "rb" / "master.db"
+    bad.parent.mkdir()
+    if what == "not-a-database":
+        bad.write_bytes(os.urandom(64 * 1024))
+    elif what == "plain-sqlite-garbage":
+        bad.write_bytes(b"SQLite format 3\x00" + os.urandom(64 * 1024))
+    made, real = [], tempfile.mkdtemp
+    monkeypatch.setattr(rb_db.tempfile, "mkdtemp",
+                        lambda *a, **k: made.append(real(*a, **k)) or made[-1])
+    with pytest.raises(rb_db.RbError, match="Could not take a clean copy of your Rekordbox library"):
+        rb_db.snapshot(bad)
+    assert made and not [d for d in made if os.path.exists(d)]
+
+
+# --- gate step 2, should-fix 5: stale working copies ------------------------------------------------
+def test_a_database_run_removes_only_its_own_stale_working_copies(live, run_dir, tmp_path, monkeypatch):
+    """At the start of a database run or undo, scratch and snapshot folders this tool
+    made (its name prefixes, in its own temp folder) and more than a day old go;
+    a fresh one, a foreign one and one elsewhere stay."""
+    import time
+
+    tmp = tmp_path / "own-tmp"
+    tmp.mkdir()
+    monkeypatch.setattr(rb_db.tempfile, "tempdir", str(tmp))
+    old = time.time() - 2 * 86400
+
+    def folder(path: Path, *, stale: bool) -> Path:
+        make_file(path / "master.db", b"copy")
+        if stale:
+            os.utime(path / "master.db", (old, old))
+            os.utime(path, (old, old))
+        return path
+
+    stale = [folder(tmp / f"{rb_db.SCRATCH_PREFIX}old1", stale=True),
+             folder(tmp / f"{rb_db.SNAP_PREFIX}old2", stale=True)]
+    keep = [folder(tmp / f"{rb_db.SCRATCH_PREFIX}fresh", stale=False),
+            folder(tmp / f"{rb_db.SNAP_PREFIX}fresh", stale=False),
+            folder(tmp / "someone-elses-old-folder", stale=True),
+            folder(tmp_path / "elsewhere" / f"{rb_db.SCRATCH_PREFIX}old3", stale=True)]
+    make_file(tmp / f"{rb_db.SCRATCH_PREFIX}a-file-not-a-folder", b"x")
+    os.utime(tmp / f"{rb_db.SCRATCH_PREFIX}a-file-not-a-folder", (old, old))
+    run = _run(live, run_dir)
+    run.prepare()
+    try:
+        assert not any(p.exists() for p in stale)
+        assert all(p.exists() for p in keep)
+        assert (tmp / f"{rb_db.SCRATCH_PREFIX}a-file-not-a-folder").exists()
+        assert run.scratch.exists()
+    finally:
+        run.close()

@@ -7,6 +7,7 @@ SQL after a run, as Rekordbox does at launch, hourly and on stick plug-in.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -190,15 +191,24 @@ def test_run_whose_database_step_fails_leaves_live_untouched_and_undoable(lib, l
     assert tree_digest(lib) == before and rb_db.sha256_file(live) == live_hash
 
 
-def test_failure_before_the_moves_is_a_partial_apply_with_nothing_moved(lib, live, runs, monkeypatch):
+def test_guard_d_e_and_the_edits_come_before_the_journal(lib, live, runs, monkeypatch):
+    """W9's order: guard -> backup -> d, e on the backup -> scratch -> the edits ->
+    journal. A refusal there has changed nothing and leaves no run to undo."""
     before, live_hash = tree_digest(lib), rb_db.sha256_file(live)
     monkeypatch.setattr(rb_db, "KNOWN_FINGERPRINTS", {"0" * 16: "not this one"})
-    with pytest.raises(PartialApplyError, match="format") as exc:
+    with pytest.raises(EngineError, match="format") as exc:
         _apply(_plan(lib), runs, live)
+    assert not isinstance(exc.value, PartialApplyError)
     assert tree_digest(lib) == before and rb_db.sha256_file(live) == live_hash
-    assert exc.value.journal.rekordbox_db["outcome"] == "not swapped"
+    assert list_runs(runs) == []
     monkeypatch.undo()
-    assert _undo(exc.value.journal, runs, live).status == UNDONE
+    plan = _plan(lib, edits=False)
+    plan.rb_edits = [edit_to_dict(SetGenre("Gqom", track_id="99"))]  # no such track
+    with pytest.raises(EngineError, match="No Rekordbox track 99") as exc:
+        _apply(plan, runs, live)
+    assert not isinstance(exc.value, PartialApplyError)
+    assert tree_digest(lib) == before and rb_db.sha256_file(live) == live_hash
+    assert list_runs(runs) == []
 
 
 def test_failure_at_the_swap_is_a_distinct_error_settled_by_hashes(lib, live, runs, monkeypatch):
@@ -398,9 +408,20 @@ def test_guard_status_in_plain_words(lib, live):
 
 
 def test_engine_keeps_safe_move_for_db_undo(lib, live, runs, monkeypatch):
-    """A db undo moves files back through the engine's never-clobber move."""
+    """A db undo moves files back through the engine's never-clobber move. (A file that
+    is already at the old place when the undo is planned is kept instead: see the gate's
+    must-fix 1 tests below. This one appears after the plan, just before the move.)"""
+    from librarian import rb_undo
+
     journal = _apply(_plan(lib, edits=False), runs, live)
-    make_file(lib / "a.mp3", b"someone put a file here")
+    real_plan = rb_undo.plan_undo
+
+    def plan_then_a_file_appears(section, q):
+        plan = real_plan(section, q)
+        make_file(lib / "a.mp3", b"someone put a file here")
+        return plan
+
+    monkeypatch.setattr(rb_undo, "plan_undo", plan_then_a_file_appears)
     with pytest.raises(UndoPartialError, match="refusing to overwrite"):
         _undo(journal, runs, live)
     assert (lib / "a.mp3").read_bytes() == b"someone put a file here"
@@ -424,3 +445,437 @@ def test_settling_without_a_library_reports_and_does_not_block(lib, live, runs, 
     msgs = rb_run.settle_unfinished(runs)
     assert msgs and "could not be settled" in msgs[0]
     assert load_journal(journal.run_dir).rekordbox_db["outcome"] is None
+
+
+def test_a_file_only_run_elsewhere_settles_the_librarys_database_runs_first(lib, live, runs, tmp_path):
+    """W10 before ANY run or undo: a file-only run kept in another runs folder still
+    settles an unfinished database run in the library's own folder (W5)."""
+    journal = _apply(_plan(lib, edits=False), runs, live)
+    journal.rekordbox_db["outcome"] = None  # the process died after its swap
+    journal.status = "applying"
+    write_journal(journal)
+    other = tmp_path / "file-only-runs"
+    plan = Plan(library_root=lib, actions=[Action(MOVE, lib / "c.mp3", lib / "m" / "c.mp3", "x")])
+    file_run = apply_plan(plan, other, rb_live=live)
+    settled = load_journal(journal.run_dir)
+    assert settled.rekordbox_db["outcome"] == "swapped" and settled.status == APPLIED
+    # And an undo from the other folder settles it too.
+    settled.rekordbox_db["outcome"] = None
+    write_journal(settled)
+    undo_run(file_run.run_id, other, rb_live=live)
+    assert load_journal(journal.run_dir).rekordbox_db["outcome"] == "swapped"
+
+
+def test_tag_repairs_are_refused_in_a_database_run(lib, live, runs):
+    from librarian.model import TagEdit
+
+    before, live_hash = tree_digest(lib), rb_db.sha256_file(live)
+    plan = _plan(lib, edits=False)
+    plan.tag_edits = [TagEdit(lib / "c.mp3", {"genre": "Gqom"})]
+    with pytest.raises(EngineError, match="Tag repairs go in their own run"):
+        rb_run.DbApply(plan, runs, live=live, probes=fake_probes())  # (preflight would need real audio)
+    assert tree_digest(lib) == before and rb_db.sha256_file(live) == live_hash
+    assert list_runs(runs) == []
+
+
+# --- review fixes, step 2 -----------------------------------------------------------------------
+def _dead_rows(live: Path, lib: Path) -> list:
+    return sorted(cid for cid, (fp, _g) in _rows(live).items()
+                  if fp and fp.startswith(str(lib)) and not os.path.exists(fp))
+
+
+@pytest.mark.parametrize("session", ["reimport", "delete-reimport", "relocate"])
+def test_a_row_rekordbox_put_at_a_moved_files_new_place_keeps_that_file(lib, live, runs, session):
+    """W13 with W15: a row the run did not journal (a re-import, or another row relocated
+    onto the file) points at a moved file's new place. Moving the file back would leave
+    that row dead and the undo could never pass its check, so the file and its rows stay,
+    and the undo finishes."""
+    from rb_testdb import nfd
+
+    journal = _apply(_plan(lib, edits=False), runs, live)
+    new_a = str(lib / "m" / "a.mp3")
+    if session == "reimport":  # a second row, at the NFD spelling of the new place
+        add_track(live, "77", nfd(new_a))
+    elif session == "delete-reimport":  # the run's row deleted and the file imported again
+        sql(live, "DELETE FROM djmdContent WHERE ID = '1'")
+        add_track(live, "77", new_a)
+    else:  # another row relocated onto the moved file
+        sql(live, "UPDATE djmdContent SET FolderPath = ? WHERE ID = '3'", (new_a,))
+    undone = _undo(journal, runs, live)
+    assert undone.status == UNDONE
+    assert (lib / "m" / "a.mp3").exists() and not (lib / "a.mp3").exists()
+    assert (lib / "b.mp3").exists()  # the other file still went back
+    assert _dead_rows(live, lib) == []
+    report = undone.rekordbox_db["undos"][-1]["undo_plan"]
+    assert any("stays where it is" in s and "a.mp3" in s for s in report["left_alone"])
+
+
+def test_undo_partial_whose_file_is_already_back_is_finished_even_with_a_new_row(lib, live, runs,
+                                                                                    monkeypatch):
+    """A row that appears at the new place after an undo-partial already moved the file
+    back is not a reason to refuse for good: the next undo finishes (W13)."""
+    before = tree_digest(lib)
+    journal = _apply(_plan(lib, edits=False), runs, live)
+    real_verify = rb_db.DbRun.verify
+    calls = {"n": 0}
+
+    def verify_fails_once(self, moved=()):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise rb_db.RbNotSwapped("simulated check failure")
+        return real_verify(self, moved)
+
+    monkeypatch.setattr(rb_db.DbRun, "verify", verify_fails_once)
+    with pytest.raises(UndoPartialError):
+        _undo(journal, runs, live)
+    add_track(live, "77", str(lib / "m" / "a.mp3"))  # Rekordbox wrote a row there meanwhile
+    undone = _undo(load_journal(journal.run_dir), runs, live)
+    assert undone.status == UNDONE and tree_digest(lib) == before
+    assert _rows(live)["1"][0] == str(lib / "a.mp3")
+
+
+def test_a_second_undo_of_a_not_swapped_run_counts_files_already_put_back(lib, live, runs, monkeypatch):
+    """W13: an action recorded as done whose source exists and whose destination is gone
+    counts as already put back, also in the undo of a run whose database was never
+    swapped (the engine's file-only branch)."""
+    before, live_hash = tree_digest(lib), rb_db.sha256_file(live)
+    monkeypatch.setattr(rb_db.DbRun, "verify", lambda self, moved=(): (_ for _ in ()).throw(
+        rb_db.RbNotSwapped("simulated")))
+    with pytest.raises(PartialApplyError):
+        _apply(_plan(lib, edits=False), runs, live)
+    monkeypatch.undo()
+    journal = list_runs(runs)[0]
+    assert journal.rekordbox_db["outcome"] == "not swapped"
+
+    class Killed(BaseException):
+        pass
+
+    real_move = engine._safe_move
+
+    def move_then_die(src, dest):
+        real_move(src, dest)
+        raise Killed()  # the process died before the journal said so
+
+    monkeypatch.setattr(engine, "_safe_move", move_then_die)
+    with pytest.raises(Killed):
+        _undo(journal, runs, live)
+    monkeypatch.undo()
+    assert all(a.status == DONE for a in load_journal(journal.run_dir).actions)
+    undone = _undo(journal, runs, live)
+    assert undone.status == UNDONE and all(a.status == REVERTED for a in undone.actions)
+    assert tree_digest(lib) == before and rb_db.sha256_file(live) == live_hash
+
+
+@pytest.mark.parametrize("spelling", ["symlink", "dotdot"])
+def test_a_plan_that_spells_the_library_another_way_still_relinks_its_rows(tmp_path, lib, live, spelling):
+    """W8, W14.1, W15: the rows store the library's real path; the plan reaches the same
+    files through a symlinked folder or a '..'. Every row still follows its file, and
+    the row is written at the file's real place."""
+    if spelling == "symlink":
+        root = tmp_path / "DJ"
+        os.symlink(lib, root)
+    else:
+        root = Path(str(tmp_path / "rb" / ".." / "lib"))
+    plan = Plan(library_root=root, actions=[Action(MOVE, root / "a.mp3", root / "m" / "a.mp3", "file it")],
+                rekordbox_db=True)
+    runs = db_runs_dir(root)
+    journal = _apply(plan, runs, live)
+    assert journal.rekordbox_db["outcome"] == "swapped"
+    assert [r["id"] for r in journal.rekordbox_db["edits"][0]["rows"]] == ["1"]
+    assert _rows(live)["1"][0] == str(lib / "m" / "a.mp3")
+    assert _dead_rows(live, lib) == []
+    _undo(journal, runs, live)
+    assert _rows(live)["1"][0] == str(lib / "a.mp3") and (lib / "a.mp3").exists()
+
+
+def test_an_unreadable_newer_journal_stops_an_undo_of_an_older_database_run(lib, live, runs):
+    """Newest first (W13) cannot be checked against a journal that cannot be read
+    (W10: never skipped silently): the older run's undo is refused and says why."""
+    journal = _apply(_plan(lib, edits=False), runs, live)
+    newer = runs / "29991231-000000-abcdef"  # sorts after every real run id
+    newer.mkdir()
+    (newer / "journal.json").write_text("{not json")
+    with pytest.raises(EngineError, match="cannot be read"):
+        _undo(journal, runs, live)
+    assert (lib / "m" / "a.mp3").exists()
+    (newer / "journal.json").unlink()
+    older = runs / "20000101-000000-abcdef"  # an older broken journal does not stop it
+    older.mkdir()
+    (older / "journal.json").write_text("{not json")
+    assert _undo(journal, runs, live).status == UNDONE
+
+
+# --- gate step 2: undo decides from the disk before anything moves (M1; W13, W15) ------------
+def _three(lib: Path) -> Plan:
+    return Plan(library_root=lib, rekordbox_db=True,
+                actions=[Action(MOVE, lib / n, lib / "m" / n, "file it") for n in ("a.mp3", "b.mp3", "c.mp3")])
+
+
+def _disturb(lib: Path, case: str, name: str) -> None:
+    if case == "old-place-taken":  # the same name downloaded again where it was filed from
+        make_file(lib / name, b"a different download of the same name")
+    elif case == "renamed":  # renamed by hand: at neither journaled place
+        os.rename(lib / "m" / name, lib / "m" / f"renamed by him {name}")
+    else:  # "moved-elsewhere" (the earlier recheck's b_file_gone.py)
+        (lib / "elsewhere").mkdir(exist_ok=True)
+        os.rename(lib / "m" / name, lib / "elsewhere" / name)
+
+
+@pytest.mark.parametrize("which", ["a.mp3", "c.mp3"])
+@pytest.mark.parametrize("case", ["old-place-taken", "renamed", "moved-elsewhere"])
+def test_undo_keeps_a_file_that_cannot_go_back_and_finishes_the_rest(lib, live, runs, case, which):
+    """Gate must-fix 1: one file that cannot go back no longer stops the undo for good
+    with the files already moved back left with dead rows. It is decided from the disk
+    before anything moves: that file is kept and reported, its rows are not relinked,
+    everything else completes, and a second undo finds nothing left to do."""
+    journal = _apply(_three(lib), runs, live)
+    rows_run = _rows(live)
+    _disturb(lib, case, which)
+    dead_before = _dead_rows(live, lib)
+    undone = _undo(journal, runs, live)
+    assert undone.status == UNDONE
+    rows = _rows(live)
+    others = [n for n in ("a.mp3", "b.mp3", "c.mp3") if n != which]
+    ids = {"a.mp3": "1", "b.mp3": "2", "c.mp3": "3"}
+    for n in others:  # everything else went back, rows and files
+        assert (lib / n).exists() and not (lib / "m" / n).exists()
+        assert rows[ids[n]][0] == str(lib / n)
+    assert rows[ids[which]][0] == rows_run[ids[which]][0] == str(lib / "m" / which)  # not relinked
+    assert _dead_rows(live, lib) == dead_before  # the undo made no row dead
+    if case == "old-place-taken":
+        assert (lib / which).read_bytes() == b"a different download of the same name"
+        assert (lib / "m" / which).exists()
+    status = {a.action.src.name: a.status for a in undone.actions}
+    assert status[which] == DONE and all(status[n] == REVERTED for n in others)
+    report = undone.rekordbox_db["undos"][-1]["undo_plan"]
+    assert report["files_kept"] == [str(lib / "m" / which)]
+    said = [s for s in report["left_alone"] if which in s]
+    assert said and ("another file" in said[0] if case == "old-place-taken" else "not there" in said[0])
+    assert len(undone.rekordbox_db["undos"]) == 1  # one undo, no undo-partial
+    after = (tree_digest(lib), rb_db.sha256_file(live))
+    with pytest.raises(EngineError, match="already been undone"):
+        _undo(undone, runs, live)
+    assert (tree_digest(lib), rb_db.sha256_file(live)) == after
+
+
+@pytest.mark.parametrize("case", ["old-place-taken", "renamed", "moved-elsewhere"])
+def test_undo_of_a_run_that_never_swapped_keeps_a_file_that_cannot_go_back(lib, live, runs, monkeypatch,
+                                                                           case):
+    """The same rule in the engine's file-only branch (a database run that was never
+    swapped): decided from the disk before anything moves."""
+    live_hash = rb_db.sha256_file(live)
+    monkeypatch.setattr(rb_db.DbRun, "verify", lambda self, moved=(): (_ for _ in ()).throw(
+        rb_db.RbNotSwapped("simulated")))
+    with pytest.raises(PartialApplyError):
+        _apply(_three(lib), runs, live)
+    monkeypatch.undo()
+    journal = list_runs(runs)[0]
+    assert journal.rekordbox_db["outcome"] == "not swapped"
+    _disturb(lib, case, "a.mp3")
+    undone = _undo(journal, runs, live)
+    assert undone.status == UNDONE
+    for n in ("b.mp3", "c.mp3"):
+        assert (lib / n).exists() and not (lib / "m" / n).exists()
+    status = {a.action.src.name: a.status for a in undone.actions}
+    assert status == {"a.mp3": DONE, "b.mp3": REVERTED, "c.mp3": REVERTED}
+    if case == "old-place-taken":
+        assert (lib / "a.mp3").read_bytes() == b"a different download of the same name"
+        assert (lib / "m" / "a.mp3").exists()
+    kept = undone.rekordbox_db["files_left_alone"]
+    assert len(kept) == 1 and "a.mp3" in kept[0]
+    assert rb_db.sha256_file(live) == live_hash
+    after = tree_digest(lib)
+    with pytest.raises(EngineError, match="already been undone"):
+        _undo(undone, runs, live)
+    assert tree_digest(lib) == after
+
+
+# --- gate step 2: one lock between processes (M2; W10) -------------------------------------------
+BUSY = "Another librarian run is updating Rekordbox right now. Wait for it to finish, then try again."
+
+
+@pytest.fixture
+def held(live):
+    """The live database's lock, held as another process holds it: on an open file
+    description of its own (flock locks conflict between descriptions)."""
+    import fcntl
+
+    path = rb_run.lock_path(live)
+    assert path.parent != live.parent and "Librarian" in path.parts  # never beside master.db
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    yield fd
+    with contextlib.suppress(OSError):
+        os.close(fd)
+
+
+def _lock_is_free(live) -> bool:
+    import fcntl
+
+    fd = os.open(rb_run.lock_path(live), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except BlockingIOError:
+        return False
+    finally:
+        os.close(fd)
+
+
+def test_apply_refuses_while_another_process_holds_the_lock(lib, live, runs, held):
+    before, live_hash = tree_digest(lib), rb_db.sha256_file(live)
+    with pytest.raises(EngineError) as exc:
+        _apply(_plan(lib), runs, live)
+    assert str(exc.value) == BUSY and not isinstance(exc.value, PartialApplyError)
+    assert tree_digest(lib) == before and rb_db.sha256_file(live) == live_hash
+    assert list_runs(runs) == []
+    os.close(held)
+    assert _apply(_plan(lib), runs, live).status == APPLIED
+    assert _lock_is_free(live)  # held only until apply returns
+
+
+def test_undo_refuses_while_another_process_holds_the_lock(lib, live, runs):
+    import fcntl
+
+    journal = _apply(_plan(lib), runs, live)
+    after_run, files = rb_db.sha256_file(live), tree_digest(lib)
+    fd = os.open(rb_run.lock_path(live), os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    try:
+        with pytest.raises(EngineError) as exc:
+            _undo(journal, runs, live)
+        assert str(exc.value) == BUSY and not isinstance(exc.value, UndoPartialError)
+    finally:
+        os.close(fd)
+    assert rb_db.sha256_file(live) == after_run and tree_digest(lib) == files
+    assert not load_journal(journal.run_dir).rekordbox_db.get("undos")
+    assert _undo(journal, runs, live).status == UNDONE
+    assert _lock_is_free(live)
+
+
+def test_settling_leaves_a_run_that_is_still_working_alone(lib, live, runs):
+    """A second command must not settle a run in flight ("not swapped: press Undo")."""
+    import fcntl
+
+    journal = _apply(_plan(lib, edits=False), runs, live)
+    journal.rekordbox_db["outcome"], journal.status = None, "applying"  # as while it works
+    write_journal(journal)
+    fd = os.open(rb_run.lock_path(live), os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    try:
+        msgs = rb_run.settle_unfinished(runs, live=live)
+        assert msgs and "running now" in msgs[0] and "Undo" not in msgs[0]
+        assert load_journal(journal.run_dir).rekordbox_db["outcome"] is None
+        assert rb_run.running_now(live) is True
+        # A file-only run elsewhere still goes ahead, and leaves that run alone too.
+        plan = Plan(library_root=lib, actions=[Action(MOVE, lib / "c.mp3", lib / "m" / "c.mp3", "x")])
+        notices: list = []
+        apply_plan(plan, lib.parent / "file-only-runs", rb_live=live, notices=notices)
+        assert any("running now" in n for n in notices)
+        assert load_journal(journal.run_dir).rekordbox_db["outcome"] is None
+    finally:
+        os.close(fd)
+    assert rb_run.running_now(live) is False
+    assert rb_run.settle_unfinished(runs, live=live)  # settled once it has finished
+    assert load_journal(journal.run_dir).rekordbox_db["outcome"] == "swapped"
+
+
+def test_the_lock_is_released_when_a_run_fails(lib, live, runs, monkeypatch):
+    monkeypatch.setattr(rb_db.DbRun, "verify", lambda self, moved=(): (_ for _ in ()).throw(
+        rb_db.RbNotSwapped("simulated")))
+    with pytest.raises(PartialApplyError):
+        _apply(_plan(lib), runs, live)
+    assert _lock_is_free(live)
+
+
+# --- gate step 2, should-fix 1: words on failure ---------------------------------------------------
+def test_an_undo_refused_before_anything_changed_says_so_and_records_no_undo_partial(lib, live, runs,
+                                                                                     monkeypatch):
+    journal = _apply(_plan(lib), runs, live)
+    files, after_run = tree_digest(lib), rb_db.sha256_file(live)
+    monkeypatch.setattr(rb_db, "KNOWN_FINGERPRINTS", {"0" * 16: "not this one"})
+    for _ in (1, 2):  # a second try says the same and still records nothing
+        with pytest.raises(EngineError) as exc:
+            _undo(journal, runs, live)
+        msg = str(exc.value)
+        assert not isinstance(exc.value, UndoPartialError)
+        assert msg.startswith(f"The undo of run {journal.run_id} did not start: Rekordbox has changed "
+                              "its database format")
+        assert "Nothing was changed" in msg and "partway" not in msg and "Press Undo" not in msg
+        assert load_journal(journal.run_dir).rekordbox_db.get("undos") == []
+        assert tree_digest(lib) == files and rb_db.sha256_file(live) == after_run
+    monkeypatch.undo()
+    assert _undo(journal, runs, live).status == UNDONE
+
+
+def test_the_partway_sentence_names_the_bare_cause_and_what_to_do(lib, live, runs, monkeypatch):
+    journal = _apply(_plan(lib), runs, live)
+
+    def final_guard_sees_rekordbox(self, moved=()):
+        raise rb_db.RbNotSwapped("Rekordbox is still running (rekordbox). Quit Rekordbox and try again.")
+
+    monkeypatch.setattr(rb_db.DbRun, "verify", final_guard_sees_rekordbox)
+    with pytest.raises(UndoPartialError) as exc:
+        _undo(journal, runs, live)
+    assert str(exc.value) == (
+        f"Undo of run {journal.run_id} stopped partway: Rekordbox is still running (rekordbox). Quit "
+        "Rekordbox and try again. Your Rekordbox library was not changed. Make sure Rekordbox is closed, "
+        "do not use Relocate in Rekordbox meanwhile, then run the same undo again to finish it.")
+    assert "Press Undo to put any moved files back" not in str(exc.value)
+
+
+def test_pyrekordbox_log_lines_do_not_reach_him(lib, live, caplog):
+    import logging
+
+    caplog.set_level(logging.DEBUG)
+    rb_run.preview(_plan(lib), live)
+    assert [r for r in caplog.records if r.name.startswith("pyrekordbox")] == []
+
+
+def _rekordbox_starts_at_the_swap(monkeypatch):
+    """Probes that see Rekordbox only once the rename has happened."""
+    started = {"now": False}
+    real_replace = rb_db.os.replace
+
+    def replace(src, dst):
+        real_replace(src, dst)
+        if str(dst).endswith("master.db"):
+            started["now"] = True
+
+    monkeypatch.setattr(rb_db.os, "replace", replace)
+    p = fake_probes()
+    p.processes = lambda: ["rekordbox"] if started["now"] else []
+    return p, started
+
+
+def test_rekordbox_starting_at_the_swap_names_a_check_that_reads_the_run_back(lib, live, runs, monkeypatch):
+    probes, started = _rekordbox_starts_at_the_swap(monkeypatch)
+    journal = _apply(_plan(lib), runs, live, probes=probes)
+    monkeypatch.undo()
+    assert journal.rekordbox_db["post_swap"]
+    warning = rb_db.POST_SWAP_WARNING
+    assert "check again" not in warning and "librarian rekordbox-status --library" in warning
+    ok, lines = rb_run.guard_status(live, fake_probes(), library=lib)
+    assert ok and lines[-1] == (f"Checked run {journal.run_id} (Rekordbox started while it was being "
+                                "written): all of its changes are in the library.")
+    # Rekordbox wrote its old view of one row back: the check says so and what to do.
+    sql(live, "UPDATE djmdContent SET FolderPath = ? WHERE ID = '1'", (str(lib / "a.mp3"),))
+    ok, lines = rb_run.guard_status(live, fake_probes(), library=lib)
+    assert lines[-1].startswith(f"Not all of the changes of run {journal.run_id} are in the library")
+    assert f"librarian undo {journal.run_id} --library {lib}" in lines[-1]
+
+
+def test_the_unreadable_later_run_refusal_names_its_folder_and_what_to_do(lib, live, runs):
+    """Gate should-fix 6: name the run's folder and what he can do, not 'ask for help'."""
+    journal = _apply(_plan(lib, edits=False), runs, live)
+    newer = runs / "29991231-000000-abcdef"
+    newer.mkdir()
+    (newer / "journal.json").write_text("{not json")
+    with pytest.raises(EngineError) as exc:
+        _undo(journal, runs, live)
+    msg = str(exc.value)
+    assert str(newer) in msg and "ask for help" not in msg and "Nothing was changed" in msg
+    assert f"move that folder out of the runs folder ({runs})" in msg and msg.endswith("then try again.")
+    newer.rename(lib.parent / "moved-out")  # what the sentence says to do
+    assert _undo(journal, runs, live).status == UNDONE

@@ -14,6 +14,7 @@ of it is built around the safety invariants:
 
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
 import unicodedata
@@ -265,7 +266,7 @@ def _backup_sources(plan: Plan, run_dir: Path, full: bool) -> dict:
 
 
 def apply_plan(plan: Plan, runs_dir: Path, *, backup: bool = True, full_backup: bool = False,
-               rb_live: Path | None = None, rb_probes=None) -> Journal:
+               rb_live: Path | None = None, rb_probes=None, notices: list | None = None) -> Journal:
     """Execute a reviewed plan, journaling every step. Returns the Journal.
 
     ``backup`` (default on) copies every file the plan touches into the run's
@@ -277,11 +278,27 @@ def apply_plan(plan: Plan, runs_dir: Path, *, backup: bool = True, full_backup: 
     order (see ``rb_run``): guard, backup, the edits on a scratch copy, the file
     moves, verify, swap last. ``rb_live``/``rb_probes`` are for tests; by default the
     library is located from Rekordbox's own settings and the real probes are used.
+    ``notices``, when given, receives a plain sentence per unfinished run settled first
+    (W10: say plainly what was found).
     """
     preflight(plan)
     from . import rb_run
 
-    rb_run.settle_unfinished(runs_dir, live=rb_live)  # W10, before any run
+    if plan.rekordbox_db:  # one database run at a time, between processes, until it returns
+        with rb_run.locked(rb_run.locate(rb_live)):
+            return _apply_plan(plan, runs_dir, backup=backup, full_backup=full_backup, rb_live=rb_live,
+                               rb_probes=rb_probes, notices=notices)
+    return _apply_plan(plan, runs_dir, backup=backup, full_backup=full_backup, rb_live=rb_live,
+                       rb_probes=rb_probes, notices=notices)
+
+
+def _apply_plan(plan: Plan, runs_dir: Path, *, backup: bool, full_backup: bool, rb_live, rb_probes,
+                notices) -> Journal:
+    from . import rb_run
+
+    found = rb_run.settle_before(runs_dir, plan.library_root, live=rb_live)  # W10, before any run
+    if notices is not None:
+        notices.extend(found)
     db = None
     if plan.rekordbox_db or plan.rb_edits:  # DbApply refuses edits without the flag
         db = rb_run.DbApply(plan, runs_dir, live=rb_live, probes=rb_probes)
@@ -303,18 +320,27 @@ def apply_plan(plan: Plan, runs_dir: Path, *, backup: bool = True, full_backup: 
         run_dir=run_dir,
     )
 
-    # Journal before anything: the run is recorded on disk before we copy or
-    # move a single byte, so even a crash during backup leaves an auditable run
-    # that `librarian runs` will list.
     run_dir.mkdir(parents=True, exist_ok=True)
+    if db is not None:
+        # W9: the database backup and its proof, guard d and e (read on the backup), the
+        # scratch copy and the edits on it all come before the journal. A refusal here
+        # has changed nothing (the backup copy is kept: backups are never pruned, W5).
+        try:
+            db.begin(journal)
+        except BaseException as exc:
+            db.close()
+            if not isinstance(exc, Exception):
+                raise
+            raise EngineError(str(exc)) from exc
+
+    # Journal before anything moves: the run is recorded on disk before we copy or
+    # move a single file, so even a crash during backup leaves an auditable run
+    # that `librarian runs` will list.
     write_journal(journal)
 
     # Past this point the run exists on disk and actions may execute, so any
     # failure is a PARTIAL apply (recover with `undo`), never "nothing changed".
     try:
-        if db is not None:  # backup + proof, scratch copy, edits on it: before any file moves
-            db.begin(journal)
-
         # Safety net: back up at-risk files before the first move, then re-journal
         # so the backup is part of the audit trail.
         if backup:
@@ -410,7 +436,7 @@ def apply_plan(plan: Plan, runs_dir: Path, *, backup: bool = True, full_backup: 
 
 
 def undo_run(run_id: str, runs_dir: Path, *, library_root: Path | None = None,
-             rb_live: Path | None = None, rb_probes=None) -> Journal:
+             rb_live: Path | None = None, rb_probes=None, notices: list | None = None) -> Journal:
     """Reverse a run completely: every completed move back to where it was, and
     the rekordbox XML restored byte-for-byte from its backup.
 
@@ -436,12 +462,42 @@ def undo_run(run_id: str, runs_dir: Path, *, library_root: Path | None = None,
     if run_dir.resolve().parent != runs_dir.resolve():
         raise EngineError(f"invalid run id (escapes runs dir): {run_id!r}")
     if not (run_dir / "journal.json").exists():
+        if not runs_dir.parent.is_dir():
+            raise EngineError(f"The folder that holds the runs ({runs_dir.parent}) is not there: if it is "
+                              "on a drive, that drive is not connected. Connect it and try again; nothing "
+                              "was changed.")
         raise EngineError(f"no run found with id {run_id} under {runs_dir}")
 
     from . import rb_run
 
-    rb_run.settle_unfinished(runs_dir, live=rb_live)  # W10, before any undo
+    try:
+        peek = load_journal(run_dir)
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:  # (OSError: the drive itself)
+        raise EngineError(f"The journal of run {run_id} cannot be read ({run_dir / 'journal.json'}), so "
+                          "the librarian cannot undo it. Nothing was changed. The run's backups are in "
+                          f"{run_dir}.") from exc
+    lock = contextlib.nullcontext()
+    if peek.rekordbox_db is not None:
+        try:
+            live_db = rb_run.locate(rb_live)
+        except EngineError:  # no library: nothing of Rekordbox's can be touched (settling says so)
+            live_db = None
+        if live_db is not None:  # one database run at a time, between processes, until it returns
+            lock = rb_run.locked(live_db)
+    with lock:
+        return _undo_run(run_id, runs_dir, run_dir, library_root=library_root, rb_live=rb_live,
+                         rb_probes=rb_probes, notices=notices)
+
+
+def _undo_run(run_id: str, runs_dir: Path, run_dir: Path, *, library_root, rb_live, rb_probes,
+              notices) -> Journal:
+    from . import rb_run, rb_undo
+
+    found = rb_run.settle_unfinished(runs_dir, live=rb_live)  # W10, before any undo
     journal = load_journal(run_dir)
+    found += rb_run.settle_before(runs_dir, journal.library_root, live=rb_live)  # and the library's own
+    if notices is not None:  # (``notices`` as in apply_plan)
+        notices.extend(dict.fromkeys(found))
     if journal.status == UNDONE:
         raise EngineError(f"run {run_id} has already been undone")
 
@@ -489,20 +545,23 @@ def undo_run(run_id: str, runs_dir: Path, *, library_root: Path | None = None,
 
     db_report = None
     if journal.rekordbox_db is not None:
-        def move_back(files_back) -> None:
+        def move_back(files_back) -> list:
             for frm, to in files_back:
                 if not _within(root, Path(frm)) or not _within(root, Path(to)):
                     raise EngineError(f"refusing undo: a move escapes library root {root}: {frm}")
+            moved = []
             for frm, to in files_back:
                 frm, to = Path(frm), Path(to)
                 if frm.exists():
                     _safe_move(frm, to)
+                    moved.append((str(frm), str(to)))
                 elif not to.exists():  # source gone and destination there = already back
                     raise EngineError(f"cannot put {frm} back: it is not there and not at {to}")
                 for entry in journal.actions:
                     if _norm(entry.action.dest) == _norm(frm) and _norm(entry.action.src) == _norm(to):
                         entry.status = REVERTED
                 write_journal(journal)
+            return moved
 
         try:
             db_report = rb_run.undo_db(journal, runs_dir, move_back=move_back, live=rb_live,
@@ -510,10 +569,36 @@ def undo_run(run_id: str, runs_dir: Path, *, library_root: Path | None = None,
         except RbSwapError as exc:
             raise DbSwapError(run_id, journal, exc) from exc
 
+    # A database run that was never swapped: decide from the disk, before anything
+    # moves, which files cannot go back (another file at the old place, or the file at
+    # neither place). They are kept and reported; the rest of the undo completes (W13).
+    kept: set[int] = set()
+    if db_report is None and journal.rekordbox_db is not None:
+        lines = []
+        for i, entry in enumerate(journal.actions):
+            if _applied(entry):
+                why = rb_undo.cannot_go_back(str(entry.action.dest), str(entry.action.src))
+                if why:
+                    kept.add(i)
+                    lines.append(why)
+        if lines:
+            journal.rekordbox_db["files_left_alone"] = lines
+            write_journal(journal)
+
     # Reverse the applied moves in the opposite order they were applied. (A database
     # run that was swapped has moved its files back above, file by file.)
-    for entry in reversed(journal.actions):
+    for i, entry in reversed(list(enumerate(journal.actions))):
+        if i in kept:
+            continue
         if db_report is None and _applied(entry):
+            if (journal.rekordbox_db is not None and entry.status == DONE
+                    and entry.action.src.exists() and not entry.action.dest.exists()):
+                # W13: a second undo must be safe to run. Done, source there and
+                # destination gone = already put back by an undo that died before
+                # it could say so (a database run that was never swapped).
+                entry.status = REVERTED
+                write_journal(journal)
+                continue
             _safe_move(entry.action.dest, entry.action.src)
             entry.status = REVERTED
             write_journal(journal)

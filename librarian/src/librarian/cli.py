@@ -594,6 +594,26 @@ def inbox(
     typer.echo(f"Review both, then:  librarian apply {out}")
 
 
+def _plain_failure(exc: BaseException, look: str) -> str | None:
+    """A drive that dropped out, or a database error, as a sentence that says what to do
+    (``look`` is the command that settles and lists the runs). None for anything else."""
+    if isinstance(exc, OSError):
+        return (f"The drive that holds the library dropped out, or a file on it could not be reached "
+                f"({exc}). Reconnect it, then run  {look}  : it settles any unfinished run before it "
+                "lists them. Do not open Rekordbox meanwhile.")
+    if any(c.__name__ == "DatabaseError" for c in type(exc).__mro__):
+        return (f"Rekordbox's library, or a copy of it, could not be read ({exc}). Quit Rekordbox, wait "
+                f"a minute, then run  {look}  to see where things stand.")
+    return None
+
+
+def _post_swap_line(library_root: Path) -> str:
+    """W8's last step, as a named check rather than "check again"."""
+    return ("Rekordbox started while the library was being updated. Quit Rekordbox without changing "
+            f"anything, then run  librarian rekordbox-status --library {library_root}  : it checks "
+            "that the changes are in the library.")
+
+
 @app.command()
 def apply(
     plan_file: Annotated[Path, typer.Argument(exists=True, dir_okay=False, help="Reviewed plan JSON from `librarian plan`")],
@@ -620,8 +640,13 @@ def apply(
         _require_cue_safety(p, no_rekordbox)
         rd = _resolve_runs_dir(runs_dir, p.library_root)
         undo_hint = f"librarian undo <run-id> --runs-dir {rd}"
+    notices: list = []
     try:
-        journal = apply_plan(p, rd, backup=not no_backup, full_backup=full_backup)
+        try:
+            journal = apply_plan(p, rd, backup=not no_backup, full_backup=full_backup, notices=notices)
+        finally:
+            for msg in notices:  # unfinished runs settled first (W10)
+                typer.secho(msg, fg="yellow")
     except DbSwapError as exc:
         typer.secho(f"\nThe Rekordbox library update stopped at its last step: {exc}", fg="red", err=True)
         typer.secho("Do not press Undo yet and do not open Rekordbox. Run  librarian runs --library "
@@ -631,6 +656,7 @@ def apply(
     except PartialApplyError as exc:
         typer.secho("\nApply FAILED partway — the library is partially changed, NOT unchanged.",
                     fg="red", err=True)
+        typer.secho(f"Cause: {exc.__cause__ or exc}", fg="red", err=True)
         if exc.journal.rekordbox_db is not None:
             typer.secho("Your Rekordbox library was not changed. Press Undo to put the moved files "
                         "back, and do not use Relocate in Rekordbox meanwhile.", fg="yellow", err=True)
@@ -639,6 +665,14 @@ def apply(
         raise typer.Exit(1)
     except EngineError as exc:
         typer.secho(f"Refused to apply (nothing changed): {exc}", fg="red", err=True)
+        raise typer.Exit(1)
+    except Exception as exc:
+        look = (f"librarian runs --library {p.library_root}" if p.rekordbox_db
+                else f"librarian runs --runs-dir {rd}")
+        said = _plain_failure(exc, look)
+        if said is None:
+            raise
+        typer.secho(said, fg="red", err=True)
         raise typer.Exit(1)
     done = sum(1 for a in journal.actions if a.status == DONE)
     retagged = sum(1 for t in journal.tag_edits if t.status == DONE)
@@ -663,8 +697,7 @@ def apply(
         typer.echo(f"Rekordbox library updated ({n} edit{'s' if n != 1 else ''}); "
                    f"its backup: {journal.rekordbox_db.get('backup')}")
         if journal.rekordbox_db.get("post_swap"):
-            typer.secho("Rekordbox started while the library was being updated. Quit Rekordbox "
-                        "without changing anything, then check again.", fg="yellow")
+            typer.secho(_post_swap_line(p.library_root), fg="yellow")
     typer.echo(f"Run id: {journal.run_id}")
     typer.echo(f"Undo with:  {undo_hint.replace('<run-id>', journal.run_id)}")
 
@@ -677,13 +710,25 @@ def undo(
 ) -> None:
     """Reverse a run — files, rekordbox XML, and Rekordbox's library (newest run first)."""
     rd = db_runs_dir(library) if library is not None else _resolve_runs_dir(runs_dir, None)
+    notices: list = []
     try:
-        journal = undo_run(run_id, rd)
+        try:
+            journal = undo_run(run_id, rd, notices=notices)
+        finally:
+            for msg in notices:  # unfinished runs settled first (W10)
+                typer.secho(msg, fg="yellow")
     except DbSwapError as exc:
         typer.secho(f"The undo stopped at its last step: {exc}", fg="red", err=True)
         raise typer.Exit(1)
     except EngineError as exc:
         typer.secho(str(exc), fg="red", err=True)
+        raise typer.Exit(1)
+    except Exception as exc:
+        look = f"librarian runs --library {library}" if library is not None else f"librarian runs --runs-dir {rd}"
+        said = _plain_failure(exc, look)
+        if said is None:
+            raise
+        typer.secho(said, fg="red", err=True)
         raise typer.Exit(1)
     reverted = sum(1 for a in journal.actions if a.status == "reverted")
     retags = sum(1 for t in journal.tag_edits if t.status == "reverted")
@@ -693,6 +738,8 @@ def undo(
     if retags:
         bits.append(f"{retags} tag repair{'s' if retags != 1 else ''}")
     typer.secho(f"Undid run {run_id}: reversed {', '.join(bits)}.", fg="green")
+    for line in (journal.rekordbox_db or {}).get("files_left_alone") or []:
+        typer.secho(f"  left alone: {line}", fg="yellow")
     undos = (journal.rekordbox_db or {}).get("undos") or []
     if undos:
         report = undos[-1].get("undo_plan") or {}
@@ -701,6 +748,8 @@ def undo(
         for line in report.get("notes", []):
             typer.echo(f"  {line}")
         for w in undos[-1].get("warnings") or []:
+            if undos[-1].get("post_swap"):
+                w = _post_swap_line(journal.library_root)
             typer.secho(w, fg="yellow")
 
 
@@ -710,17 +759,31 @@ def runs(
     library: Annotated[Optional[Path], typer.Option("--library", help="Library root of runs that updated Rekordbox: they live in <library>/../.librarian-runs, and unfinished ones are settled first")] = None,
 ) -> None:
     """List apply runs and their status."""
+    rd = db_runs_dir(library) if library is not None else _resolve_runs_dir(runs_dir, None)
+    look = f"librarian runs --library {library}" if library is not None else f"librarian runs --runs-dir {rd}"
+    try:
+        _list_runs(rd, library)
+    except Exception as exc:
+        said = _plain_failure(exc, look)
+        if said is None:
+            raise
+        typer.secho(said, fg="red", err=True)
+        raise typer.Exit(1)
+
+
+def _list_runs(rd: Path, library: Optional[Path]) -> None:
     if library is not None:
         from . import rb_run
 
-        rd = db_runs_dir(library)
+        if not rd.parent.is_dir():
+            typer.secho(f"The drive that holds the library ({rd.parent}) is not connected. Connect it "
+                        "and try again.", fg="red", err=True)
+            raise typer.Exit(1)
         try:
             for msg in rb_run.settle_unfinished(rd):  # W10, before they are shown
                 typer.secho(msg, fg="yellow")
         except EngineError as exc:
             typer.secho(str(exc), fg="red", err=True)
-    else:
-        rd = _resolve_runs_dir(runs_dir, None)
     broken: list = []
     journals = list_runs(rd, broken=broken)
     for b in broken:
@@ -728,14 +791,25 @@ def runs(
     if not journals:
         typer.echo(f"No runs recorded under {rd}.")
         return
+    busy = None
     for j in journals:
         n = len(j.actions)
         marker = "✓" if j.status == APPLIED else ("↺" if j.status == "undone" else "…")
         db = ""
         if j.rekordbox_db is not None:
-            db = f"  rekordbox: {j.rekordbox_db.get('outcome') or 'unsettled'}"
-            last = (j.rekordbox_db.get("undos") or [{}])[-1].get("outcome")
-            db += f", undo {last}" if last else ""
+            last_undo = (j.rekordbox_db.get("undos") or [{}])[-1]
+            unsettled = j.rekordbox_db.get("outcome") is None or (
+                j.rekordbox_db.get("undos") and last_undo.get("outcome") is None)
+            if unsettled and busy is None:
+                from . import rb_run
+
+                busy = rb_run.running_now()  # another command holds the library's lock
+            if unsettled and busy:
+                db = "  rekordbox: running now"
+            else:
+                db = f"  rekordbox: {j.rekordbox_db.get('outcome') or 'unsettled'}"
+                last = last_undo.get("outcome")
+                db += f", undo {last}" if last else ""
         typer.echo(f"{marker} {j.run_id}  {j.status:8}  {n} actions  {j.library_root}{db}")
 
 

@@ -40,6 +40,48 @@ def fold(path) -> str:
     return nfc(path).casefold()
 
 
+def place(path) -> str:
+    """Where a path really leads: symlinked folders and '..' resolved, then folded.
+    A plan may spell the library through a link or a '..' that the rows do not."""
+    return fold(os.path.realpath(nfc(path)))
+
+
+def same_place(a, b) -> bool:
+    return fold(a) == fold(b) or place(a) == place(b)
+
+
+def _name(path) -> str:
+    return fold(str(path).rsplit("/", 1)[-1])
+
+
+class PathIndex:
+    """Track rows by path, found by folded spelling or by real place. Only rows whose
+    file name matches are resolved, so a lookup costs a few ``realpath`` calls."""
+
+    def __init__(self, rows) -> None:
+        self.path: dict[str, str] = {}
+        self.by_name: dict[str, list[str]] = {}
+        for cid, fp in rows:
+            if fp:
+                self.add(str(cid), fp)
+
+    def add(self, cid: str, fp: str) -> None:
+        self.path[cid] = fp
+        self.by_name.setdefault(_name(fp), []).append(cid)
+
+    def remove(self, cid: str) -> None:
+        self.by_name[_name(self.path.pop(cid))].remove(cid)
+
+    def at(self, path) -> list[str]:
+        """Every row that points at ``path``, however either is spelled."""
+        cands = self.by_name.get(_name(path), [])
+        exact = [c for c in cands if fold(self.path[c]) == fold(path)]
+        if len(exact) == len(cands):
+            return exact
+        where = place(path)
+        return [c for c in cands if c in exact or place(self.path[c]) == where]
+
+
 
 
 @dataclass(frozen=True)
@@ -121,10 +163,7 @@ class _Edits:
         gen = db.generate_unused_id
         db.generate_unused_id = lambda *a, **k: str(gen(*a, **k))
         self.touched: set = set()  # one edit per field per row, so every edit reads back
-        self.index: dict[str, list[str]] = {}
-        for cid, fp in db.session.execute(_text("SELECT ID, FolderPath FROM djmdContent")):
-            if fp:
-                self.index.setdefault(fold(fp), []).append(str(cid))
+        self.index = PathIndex(db.session.execute(_text("SELECT ID, FolderPath FROM djmdContent")))
 
     def content(self, cid):
         return self.db.query(self.t.DjmdContent).filter_by(ID=str(cid)).one_or_none()
@@ -133,7 +172,7 @@ class _Edits:
         if track_id is not None:
             ids = [str(track_id)]
         else:
-            ids = self.index.get(fold(track_path or ""), [])
+            ids = self.index.at(track_path or "")
             if len(ids) > 1:
                 raise RbError(f"{len(ids)} Rekordbox tracks point at {track_path}; choose one by ID.")
         row = self.content(ids[0]) if ids else None
@@ -165,11 +204,13 @@ class _Edits:
 
     # -- the five edit types ------------------------------------------------------------
     def relink(self, e: Relink) -> dict:
-        old_f, new_p = fold(e.old_path), nfc(e.new_path)
-        if fold(new_p) != old_f and self.index.get(fold(new_p)):
+        # Rows are found by spelling or by real place, and written at the file's real
+        # place: the plan may reach the library through a symlinked folder or a '..'.
+        new_p = nfc(os.path.realpath(nfc(e.new_path)))
+        if not same_place(e.old_path, e.new_path) and self.index.at(e.new_path):
             raise RbError(f"A Rekordbox track already points at {new_p}; the file cannot be relinked there.")
         new_name, rows = new_p.rsplit("/", 1)[-1], []
-        for cid in self.index.pop(old_f, []):
+        for cid in self.index.at(e.old_path):
             self.touch("path", cid)
             c = self.content(cid)
             rows.append({"id": cid, "old_folder_path": c.FolderPath, "old_file_name": c.FileNameL,
@@ -177,8 +218,9 @@ class _Edits:
             c.FolderPath = new_p  # the order update_content_path uses (W7)
             if c.FileNameL != new_name:
                 c.FileNameL = new_name
-            self.index.setdefault(fold(new_p), []).append(cid)
-        return {"type": "relink", "old_path": str(e.old_path), "new_path": new_p, "rows": rows}
+            self.index.remove(cid)
+            self.index.add(cid, new_p)
+        return {"type": "relink", "old_path": str(e.old_path), "new_path": nfc(e.new_path), "rows": rows}
 
     def genre(self, e: SetGenre) -> dict:
         c = self.track(e.track_id, e.track_path)
@@ -218,7 +260,7 @@ class _Edits:
         path = Path(e.path)
         if path.suffix.lower() not in ADD_SUFFIXES:
             raise RbError(f"Only mp3, m4a, wav, aif, aiff and flac files can be added: {path.name}")
-        if self.index.get(fold(path)):
+        if self.index.at(path):
             raise RbError(f"A Rekordbox track already exists for {path}.")
         if os.path.exists(nfc(path)):
             path = Path(nfc(path))
@@ -226,7 +268,7 @@ class _Edits:
             raise RbError(f"The file must be in its final place before its track is added: {path}")
         title = e.title or _tag_title(path) or path.stem
         c = self.db.add_content(path, Title=title, **ADD_DEFAULTS)
-        self.index.setdefault(fold(path), []).append(str(c.ID))
+        self.index.add(str(c.ID), str(path))
         return {"type": "track_add", "path": str(path), "track_id": str(c.ID), "title": title}
 
     # -- reversals written by an undo (decided in rb_undo) --------------------------------

@@ -44,8 +44,12 @@ def live(tmp_path: Path) -> Path:
 
 
 def _write(path: Path, statements) -> None:
-    """Plain SQL writes to the COPY (standing in for Rekordbox itself)."""
-    con = rb_db._connect(path)
+    """Plain SQL writes to the COPY (standing in for Rekordbox itself). Not through rb_db's
+    opener: that one opens only the tool's own snapshot, scratch and backup copies."""
+    import sqlcipher3
+
+    con = sqlcipher3.connect(str(path))
+    con.execute(f"PRAGMA key = '{rb_db._key()}'")
     try:
         for sql, params in statements:
             con.execute(sql, params)

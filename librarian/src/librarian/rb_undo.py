@@ -16,11 +16,12 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from .rb_db import (
-    OUT_NOT_SWAPPED, OUT_SWAPPED, OUT_UNDO_PARTIAL, SWAP_TMP_PREFIX, fold, holds, is_noop,
+    OUT_NOT_SWAPPED, OUT_SWAPPED, OUT_UNDO_PARTIAL, SWAP_TMP_PREFIX, PathIndex, fold, holds, is_noop,
     sha256_file, snapshot,
 )
 
@@ -148,6 +149,27 @@ class UndoPlan:
         return asdict(self)
 
 
+def cannot_go_back(new_path: str, old_path: str) -> str | None:
+    """Why a moved file cannot be put back, decided from the disk before anything moves
+    (W13, W15), or None. A file at its new place while ANOTHER file sits at its old
+    place, or a file at neither place, is kept: moving the rest must not stop at it."""
+    new, old = Path(new_path), Path(old_path)
+    at_new, at_old = os.path.lexists(new), os.path.lexists(old)
+    if at_new and at_old:
+        try:
+            if os.path.samefile(new, old):  # a case-only rename: the very same file
+                return None
+        except OSError:
+            pass
+        return (f"{new} stays where it is: another file is now at its old place ({old}), and the "
+                "librarian never overwrites a file.")
+    if not at_new and not at_old:
+        return (f"{new} could not be put back: it is not there and not at its old place ({old}); it "
+                "was moved or renamed outside the librarian. Find it in Finder; its tracks in "
+                "Rekordbox still point at where the librarian last put it.")
+    return None  # at the new place only (moves back), or at the old place only (already back)
+
+
 def _one(q, sql: str, params: dict):
     rows = q(sql, params)
     return rows[0] if rows else None
@@ -157,14 +179,36 @@ def plan_undo(section: dict, q) -> UndoPlan:
     """Decide, per edit and by its current value, what an undo reverses (newest edit
     first). Only the compared field counts; timestamps and counters never do."""
     plan = UndoPlan()
+    index = None
     for r in reversed(section.get("edits", [])):
-        getattr(_Planner, r["type"], _Planner.unknown)(plan, q, r)
+        if r["type"] == "relink":  # every row, journaled or not, by path (W13 with W15)
+            index = index or PathIndex(q("SELECT ID, FolderPath FROM djmdContent"))
+            _Planner.relink(plan, q, r, index)
+        else:
+            getattr(_Planner, r["type"], _Planner.unknown)(plan, q, r)
     return plan
 
 
 class _Planner:
     @staticmethod
-    def relink(plan: UndoPlan, q, r: dict) -> None:
+    def relink(plan: UndoPlan, q, r: dict, index: PathIndex | None = None) -> None:
+        mine = {row["id"] for row in r["rows"]}
+        others = [c for c in (index.at(r["new_path"]) if index else []) if c not in mine]
+        if others and os.path.exists(r["new_path"]):
+            # Rekordbox put a row of its own at the file's new place (a re-import, or
+            # another row relocated onto it). Moving the file back would leave that row
+            # dead (W15), so the file and all of its rows stay, as for a blocked row.
+            plan.files_kept.append(r["new_path"])
+            plan.left_alone += [f"{r['new_path']} stays where it is: Rekordbox track {c}, which this "
+                                "run did not change, now points at it." for c in others]
+            return
+        why = cannot_go_back(r["new_path"], r["old_path"])
+        if why:  # nothing has moved yet: keep this file, its rows are not relinked
+            plan.files_kept.append(r["new_path"])
+            plan.left_alone.append(why)
+            return
+        plan.notes += [f"Rekordbox track {c} points at {r['new_path']}, where the file no longer is: "
+                       "relocate it in Rekordbox." for c in others]
         reverse, blocked = [], []
         for row in r["rows"]:
             cur = _one(q, "SELECT FolderPath FROM djmdContent WHERE ID = :i", {"i": row["id"]})
