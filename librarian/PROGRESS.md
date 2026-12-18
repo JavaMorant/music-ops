@@ -2,6 +2,31 @@
 
 Newest first. Times come from the clock.
 
+## Fri 18 Dec 2026 15:23: the old pages closed in the app; the safety gate running
+
+- `feat/librarian-window` at c30ae1b, pushed. The lead's own run of the suite: 1262 passed, 3 skipped, 1 expected
+  failure (the known gap of the duplicate rules; the never-delete list of known unsafe call sites is now empty).
+  Run `wf_ba10015f-43a` built five points in five commits: G15 the app serves its six pages and the routes they
+  call, and every old page and route answers 410 with a sentence naming the page to use (e166e06); G15a
+  `librarian serve` prints one sentence and starts nothing (87da328); ingest's renames and the old upload's replace
+  use the engine's never-replacing rename (b9ca6e1); a preview an apply found stale is dropped from the page
+  (2cfa90e); seven small uneven points (c30ae1b). The builder's driven run: 26 of 26 checks, no failed request on the
+  six pages. Screenshots and the lists of kept and closed routes: `~/dev/librarian-build/out/window/doors/`.
+- Running now, run `wf_02be9655-e80` (`~/dev/librarian-build/work/gate2.js`, `tip: c30ae1b`): the second safety
+  gate (one Fable reviewer, read-only, with an Opus fallback if it returns nothing), then an Opus fix round and an
+  Opus recheck. Its notes: `work/gate2-notes.md`. It works unattended; the fixer commits on the branch and nothing
+  is pushed until the lead has run the suite.
+- Ready for after the gate: `work/runbook.js` (the sheet for the supervised first run rewritten for this code, its
+  check script extended, every step rehearsed on a copy of his database with stand-in files; a second reader follows
+  it cold; the writer mends). Then the merge into `main`.
+- For the first run with him (counted on a copy of his database): 183 of his 196 Downloads entries have one
+  same-size twin in the library; 117 have a cue while the twin has a My Tag; only 4 match ruling L8 exactly (the twin
+  also has a history entry). The sheet will list those to choose from.
+- Small points left for a later round: `~/dev/librarian-build/notes/polish-list.md`, last section.
+- Power: on battery since 12:27; 72% at 15:23 (about 12% an hour with a builder and test runs).
+
+The table and the ETA below (in the 11:38 block) are unchanged.
+
 ## Fri 18 Dec 2026 14:30: one app with six pages, merged and pushed; the doors builder running
 
 - `feat/librarian-window` at 6504975, pushed: the merge of `feat/librarian-sets-history` (merge commit 15563f4) plus

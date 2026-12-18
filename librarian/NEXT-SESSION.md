@@ -1,7 +1,7 @@
 # Librarian December build: next session
 
 START HERE: read `librarian/PROGRESS.md` (newest first), then the Decision Spec at
-`~/Skye/00-Inbox/grill-dj-librarian-app-2026-12-17.md`. Written Fri 18 Dec 2026 13:07. He is travelling: the Mac is
+`~/Skye/00-Inbox/grill-dj-librarian-app-2026-12-17.md`. Written Fri 18 Dec 2026 15:25. He is travelling: the Mac is
 with him (on battery since 12:27 on 18 Dec); the SSD and the sticks are not connected.
 
 ## State
@@ -12,36 +12,38 @@ with him (on battery since 12:27 on 18 Dec); the SSD and the sticks are not conn
   `~/dev/librarian-build/notes/rb-gate-fable.json`. It has NOT run on his real library. The supervised first run
   comes first: `~/dev/librarian-build/out/step2/first-run-runbook.md` (with `first_run_check.py`). It needs him at the
   Mac for about twenty minutes, the SSD plugged in, Rekordbox closed, the sticks unplugged, mains power.
-- Step 3, the window: rules in `~/dev/librarian-build/notes/window-rulings.md` (read its last four sections first:
-  "Nothing he made in Rekordbox is left behind", "The Dock icon (G9a)", "The first-run latch (G14)", "After the review
-  of nothing left behind"). Branch `feat/librarian-window` in `~/dev/music-ops-wt-lib-win` (wrapper
-  `~/dev/librarian-build/bin/lpy-win`), pushed at 8d5dc80 (the lead's suite run: 1069 passed, 3 skipped, 2 expected
-  failures).
-  - Built and reviewed on made-up data: the foundation; New music (scan, genres, preview, filing, clearing copies he
-    already has, undo); Duplicates (scan, preview, set aside, undo); "nothing left behind" (writer edits 8, 9 and 10:
-    My Tags and history follow, a cleared copy's entry takes the library copy when the audio is the same, with the
-    engine checking the audio itself); the words pass (names, never database IDs).
-  - Running when this was written: run `wf_e2b1622d-652`, script `~/dev/librarian-build/work/ruled-merge.js` with
-    `only: 'ruled'`: one builder for the rulings after the review and the first-run latch G14. If it was cut off:
-    read `git -C ~/dev/music-ops-wt-lib-win log` (it commits each item), then start the script again with the same
-    arguments (the builder is told to carry on from what it finds).
-- Step 4, Sets and History: built and reviewed on made-up data and on a copy of his database. Branch
-  `feat/librarian-sets-history` in `~/dev/music-ops-wt-lib-sets` (wrapper `lpy-sets`), pushed at cb919fd (the
-  builder's suite run: 1063 passed). Rules: `~/dev/librarian-build/notes/sets-history-rulings.md`. The Dock icon's
-  script is on this branch too (`librarian app-bundle`); the install steps are in
-  `~/dev/librarian-build/notes/install-checklist.md`.
-- After the running builder, in order:
-  1. The lead runs the suite on `feat/librarian-window` and pushes.
-  2. The merge builder: the same script with `only: 'merge'`, `sets_tip: 'cb919fd'` and `prev` set to the first
-     builder's report (from that run's `journal.jsonl`). It merges `feat/librarian-sets-history` into
-     `feat/librarian-window` and drives the whole app on made-up data (screenshots in `out/window/merged/`).
-  3. The lead's checks (suite, screenshots), push.
-  4. The safety gate: `~/dev/librarian-build/work/gate2.js` with `args: {tip, notes}` (Fable, with an Opus
-     fallback; then an Opus fix round and a recheck).
-  5. The runbook for the first run gets the gate's additions; merge into `main`; push.
-  6. With him: the supervised first run (at its end the lead sets `first_run_passed: true` in the settings file by
-     hand), then the install by the checklist, then the real filing and clearing of his Downloads.
-- The worktrees `~/dev/music-ops-wt-lib` and `~/dev/music-ops-wt-lib-rb` are no longer needed (their branches are on `main`).
+- Steps 3 and 4, the app: ONE branch now, `feat/librarian-window` in `~/dev/music-ops-wt-lib-win` (wrapper
+  `~/dev/librarian-build/bin/lpy-win`), pushed at c30ae1b (the lead's suite run: 1262 passed, 3 skipped, 1 expected
+  failure). `feat/librarian-sets-history` (cb919fd) is merged into it (merge commit 15563f4); its worktree
+  `~/dev/music-ops-wt-lib-sets` is no longer needed. Rules: `~/dev/librarian-build/notes/window-rulings.md` (read its
+  last five sections first, from "Nothing he made in Rekordbox is left behind" to "After the latch builder") and
+  `notes/sets-history-rulings.md`.
+  - Built and reviewed on made-up data, each with an independent review and a fix round: six pages (Home, New music,
+    Duplicates, Sets, History, Runs); filing and clearing with "nothing left behind" (writer edits 6 to 10; the engine
+    proves an entry's audio itself before it moves); set aside; sets written as playlists; History reading snapshots;
+    the first-run latch G14 (no page can change anything until the settings file says `first_run_passed` true, set by
+    hand); the old pages closed inside the app (G15) and `librarian serve` closed (G15a); nothing in the package can
+    replace a file; the Dock icon's script (`librarian app-bundle`, install steps in
+    `~/dev/librarian-build/notes/install-checklist.md`).
+  - Running when this was written: run `wf_02be9655-e80`, script `~/dev/librarian-build/work/gate2.js` with
+    `args: {tip: 'c30ae1b', notes: ...}` (the notes are in `work/gate2-notes.md`): the second safety gate (Fable, with
+    an Opus fallback), an Opus fix round, an Opus recheck. If it was cut off: its scripts and records are in
+    `~/dev/librarian-build/work/gate2/`; start the script again with that run id and the same arguments (finished
+    agents come back from the journal), or read `git -C ~/dev/music-ops-wt-lib-win log` for what the fixer committed.
+- After the gate, in order:
+  1. Read the gate's result (`notes/showres.py` on that run's `journal.jsonl`: labels `gate:fable`, `fix:gate`,
+     `recheck:gate`); rule on what it left for the lead; run the suite; push.
+  2. The sheet for the first run: `~/dev/librarian-build/work/runbook.js` with
+     `args: {tip, additions_file, notes}` (save the gate's `runbook_additions` and findings to a file first). It writes
+     `~/dev/librarian-build/out/first-run/runbook.md`, `first_run_check.py` and `rehearsal.md`; a second reader
+     follows the sheet cold; the writer mends.
+  3. Merge `feat/librarian-window` into `main`; run the suite there; push. Update `install-checklist.md` for the latch
+     (Home shows its line until the first run is done; the lead sets it by hand, then the app is restarted).
+  4. With him (about 45 minutes at the Mac, SSD plugged in, sticks out, on mains): a dry look through the app with
+     the latch off; the supervised first run by the sheet; the latch set by hand; one copy cleared and one set written
+     through the app, each looked at in Rekordbox and undone; then the first real batches of his Downloads.
+- The worktrees `~/dev/music-ops-wt-lib`, `~/dev/music-ops-wt-lib-rb` and `~/dev/music-ops-wt-lib-sets` are no longer
+  needed (their branches are merged).
 
 ## Learned today with Rekordbox closed (11:58 to 12:00)
 
@@ -74,8 +76,9 @@ with him (on battery since 12:27 on 18 Dec); the SSD and the sticks are not conn
   Its guard blocks the real Rekordbox folders, the sticks' PIONEER folders, `~/Documents`, and any file change
   outside the build folder, the build worktrees and temp folders.
   Suite: `cd librarian && ~/dev/librarian-build/bin/lpy -m pytest -q -p no:cacheprovider`
-- Never start `librarian serve` bare: its pages open the live Rekordbox database and the sticks. Do not start
-  `librarian app` against his real home either until the install with him.
+- `librarian serve` is closed on `feat/librarian-window` (it prints one sentence and starts nothing); on `main` it
+  still starts the old pages until the merge, so never start it. Do not start `librarian app` against his real home
+  until the install with him.
 - Never open audio under `~/Documents` (iCloud placeholders download when opened).
 - No `--apply`, no `APPLY=1`, no `run_*.py` against a real folder.
 - Agents must never print credential values found in a database copy (one did on 17 Dec; masked at once).
@@ -91,9 +94,8 @@ with him (on battery since 12:27 on 18 Dec); the SSD and the sticks are not conn
 
 - `feat/setplan-catalogue-toggle` (1 commit, unmerged): ruled "not merged" on 18 Dec. The new Sets page replaces the
   old set-builder page, which the window cannot reach. The branch is left in place; tell him at the merge.
-- Two old call sites can overwrite a file (ingest's raw rename, the upload handler's replace): held open by a strict
-  expected-failure test (`tests/test_never_delete_package.py`, `KNOWN_UNSAFE`). The merge builder is asked to close
-  both (point 7 of its brief); if it leaves them, the gate's fix round takes them.
+- The two old call sites that could overwrite a file are closed on `feat/librarian-window` (b9ca6e1): the never-delete
+  test's list of known unsafe call sites is empty.
 - His one-off jobs (outside the app): 86 Rekordbox rows pointing into iCloud Documents, 11 dead rows, 4 missing iCloud
   WAVs, 7,422 "._" files, Rekordbox backups on the gig SSD, 39 files with two Rekordbox rows, 397 true copies in the
   library (the Duplicates page will offer them).
