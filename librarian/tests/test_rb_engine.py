@@ -458,6 +458,9 @@ def test_tag_repairs_are_refused_in_a_database_run(lib, live, runs):
 
 
 # --- review fixes, step 2 -----------------------------------------------------------------------
+def _dead_rows(live: Path, lib: Path) -> list:
+    return sorted(cid for cid, (fp, _g) in _rows(live).items()
+                  if fp and fp.startswith(str(lib)) and not os.path.exists(fp))
 
 
 def test_a_second_undo_of_a_not_swapped_run_counts_files_already_put_back(lib, live, runs, monkeypatch):
@@ -491,3 +494,24 @@ def test_a_second_undo_of_a_not_swapped_run_counts_files_already_put_back(lib, l
     assert undone.status == UNDONE and all(a.status == REVERTED for a in undone.actions)
     assert tree_digest(lib) == before and rb_db.sha256_file(live) == live_hash
 
+
+@pytest.mark.parametrize("spelling", ["symlink", "dotdot"])
+def test_a_plan_that_spells_the_library_another_way_still_relinks_its_rows(tmp_path, lib, live, spelling):
+    """W8, W14.1, W15: the rows store the library's real path; the plan reaches the same
+    files through a symlinked folder or a '..'. Every row still follows its file, and
+    the row is written at the file's real place."""
+    if spelling == "symlink":
+        root = tmp_path / "DJ"
+        os.symlink(lib, root)
+    else:
+        root = Path(str(tmp_path / "rb" / ".." / "lib"))
+    plan = Plan(library_root=root, actions=[Action(MOVE, root / "a.mp3", root / "m" / "a.mp3", "file it")],
+                rekordbox_db=True)
+    runs = db_runs_dir(root)
+    journal = _apply(plan, runs, live)
+    assert journal.rekordbox_db["outcome"] == "swapped"
+    assert [r["id"] for r in journal.rekordbox_db["edits"][0]["rows"]] == ["1"]
+    assert _rows(live)["1"][0] == str(lib / "m" / "a.mp3")
+    assert _dead_rows(live, lib) == []
+    _undo(journal, runs, live)
+    assert _rows(live)["1"][0] == str(lib / "a.mp3") and (lib / "a.mp3").exists()

@@ -498,3 +498,17 @@ def test_real_probes_on_a_temp_file(tmp_path):
     with open(db, "rb"):
         held = rb_probes.holders([db])
     assert any(f"({os.getpid()})" in h for h in held)
+
+
+def test_verify_dead_path_check_compares_real_places(live, run_dir, tmp_path):
+    """A row left at a moved file's old place is caught however the move spells that
+    place (a symlinked folder, a '..'): the check does not share the relink's spelling."""
+    lib = tmp_path / "lib"
+    run, _ = _applied(live, run_dir, [CreatePlaylist("Librarian test")])
+    link = tmp_path / "DJ"
+    os.symlink(lib, link)
+    make_file(lib / "m" / "a.mp3")  # row 1 still points at lib/a.mp3, which is gone
+    for spelled in (link / "a.mp3", Path(str(tmp_path / "live" / ".." / "lib" / "a.mp3"))):
+        with pytest.raises(RbNotSwapped, match="still points"):
+            run.verify(moved=[(str(spelled), str(link / "m" / "a.mp3"))])
+    run.close()

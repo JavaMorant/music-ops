@@ -54,9 +54,9 @@ from uuid import uuid4
 
 from . import __version__
 from .rb_edits import (  # noqa: F401  (re-exported: the edit types live beside the door)
-    ADD_DEFAULTS, ADD_SUFFIXES, EDIT_TYPES, AddToPlaylist, AddTrack, CreatePlaylist, RbError, Relink,
-    SetGenre, _Edits, _REVERSALS, _text, edit_from_dict, edit_to_dict, expected_counts, fold, holds,
-    is_noop, nfc,
+    ADD_DEFAULTS, ADD_SUFFIXES, EDIT_TYPES, AddToPlaylist, AddTrack, CreatePlaylist, PathIndex, RbError,
+    Relink, SetGenre, _Edits, _REVERSALS, _text, edit_from_dict, edit_to_dict, expected_counts, fold, holds,
+    is_noop, nfc, place, same_place,
 )
 from .rb_probes import Probes, real_probes
 
@@ -490,13 +490,13 @@ def verify(scratch: Path, records: list[dict], before_counts: dict, moved=()) ->
         for i, r in enumerate(records):
             if not is_noop(r) and holds(q, r) is not True:
                 problems.append(f"edit {i + 1} ({r['type']}) does not read back as intended.")
-        paths = {fold(fp) for (fp,) in q("SELECT FolderPath FROM djmdContent") if fp}
+        index = PathIndex(q("SELECT ID, FolderPath FROM djmdContent"))
     for r in records:  # every path the edits (or an undo's reversals) introduce
         new = ({row["new_folder_path"] for row in r["rows"]} if r["type"] in ("relink", "relink_rows")
                else {r["path"]} if r["type"] == "track_add" else set())
         problems += [f"{p} does not exist on disk." for p in sorted(new) if not os.path.exists(p)]
-    for src, dst in moved:
-        if fold(src) != fold(dst) and fold(src) in paths:
+    for src, dst in moved:  # by real place, not the relink's spelling (W8, W15)
+        if not same_place(src, dst) and index.at(src):
             problems.append(f"a track still points at {src}, which was moved.")
     if problems:
         raise RbNotSwapped("The library update failed its checks: " + " ".join(problems))
