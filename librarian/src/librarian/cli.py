@@ -704,6 +704,8 @@ def undo(
     if retags:
         bits.append(f"{retags} tag repair{'s' if retags != 1 else ''}")
     typer.secho(f"Undid run {run_id}: reversed {', '.join(bits)}.", fg="green")
+    for line in (journal.rekordbox_db or {}).get("files_left_alone") or []:
+        typer.secho(f"  left alone: {line}", fg="yellow")
     undos = (journal.rekordbox_db or {}).get("undos") or []
     if undos:
         report = undos[-1].get("undo_plan") or {}

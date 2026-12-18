@@ -149,6 +149,27 @@ class UndoPlan:
         return asdict(self)
 
 
+def cannot_go_back(new_path: str, old_path: str) -> str | None:
+    """Why a moved file cannot be put back, decided from the disk before anything moves
+    (W13, W15), or None. A file at its new place while ANOTHER file sits at its old
+    place, or a file at neither place, is kept: moving the rest must not stop at it."""
+    new, old = Path(new_path), Path(old_path)
+    at_new, at_old = os.path.lexists(new), os.path.lexists(old)
+    if at_new and at_old:
+        try:
+            if os.path.samefile(new, old):  # a case-only rename: the very same file
+                return None
+        except OSError:
+            pass
+        return (f"{new} stays where it is: another file is now at its old place ({old}), and the "
+                "librarian never overwrites a file.")
+    if not at_new and not at_old:
+        return (f"{new} could not be put back: it is not there and not at its old place ({old}); it "
+                "was moved or renamed outside the librarian. Find it in Finder; its tracks in "
+                "Rekordbox still point at where the librarian last put it.")
+    return None  # at the new place only (moves back), or at the old place only (already back)
+
+
 def _one(q, sql: str, params: dict):
     rows = q(sql, params)
     return rows[0] if rows else None
@@ -180,6 +201,11 @@ class _Planner:
             plan.files_kept.append(r["new_path"])
             plan.left_alone += [f"{r['new_path']} stays where it is: Rekordbox track {c}, which this "
                                 "run did not change, now points at it." for c in others]
+            return
+        why = cannot_go_back(r["new_path"], r["old_path"])
+        if why:  # nothing has moved yet: keep this file, its rows are not relinked
+            plan.files_kept.append(r["new_path"])
+            plan.left_alone.append(why)
             return
         plan.notes += [f"Rekordbox track {c} points at {r['new_path']}, where the file no longer is: "
                        "relocate it in Rekordbox." for c in others]

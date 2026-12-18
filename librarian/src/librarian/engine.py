@@ -451,7 +451,7 @@ def undo_run(run_id: str, runs_dir: Path, *, library_root: Path | None = None,
     if not (run_dir / "journal.json").exists():
         raise EngineError(f"no run found with id {run_id} under {runs_dir}")
 
-    from . import rb_run
+    from . import rb_run, rb_undo
 
     found = rb_run.settle_unfinished(runs_dir, live=rb_live)  # W10, before any undo
     journal = load_journal(run_dir)
@@ -529,9 +529,27 @@ def undo_run(run_id: str, runs_dir: Path, *, library_root: Path | None = None,
         except RbSwapError as exc:
             raise DbSwapError(run_id, journal, exc) from exc
 
+    # A database run that was never swapped: decide from the disk, before anything
+    # moves, which files cannot go back (another file at the old place, or the file at
+    # neither place). They are kept and reported; the rest of the undo completes (W13).
+    kept: set[int] = set()
+    if db_report is None and journal.rekordbox_db is not None:
+        lines = []
+        for i, entry in enumerate(journal.actions):
+            if _applied(entry):
+                why = rb_undo.cannot_go_back(str(entry.action.dest), str(entry.action.src))
+                if why:
+                    kept.add(i)
+                    lines.append(why)
+        if lines:
+            journal.rekordbox_db["files_left_alone"] = lines
+            write_journal(journal)
+
     # Reverse the applied moves in the opposite order they were applied. (A database
     # run that was swapped has moved its files back above, file by file.)
-    for entry in reversed(journal.actions):
+    for i, entry in reversed(list(enumerate(journal.actions))):
+        if i in kept:
+            continue
         if db_report is None and _applied(entry):
             if (journal.rekordbox_db is not None and entry.status == DONE
                     and entry.action.src.exists() and not entry.action.dest.exists()):
