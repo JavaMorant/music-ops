@@ -175,10 +175,13 @@ def lines(j, *, home: Path | None = None) -> list[dict]:
     # Where its Rekordbox entries point now: still at the old place when the run never swapped
     # (its database step did not happen), else they followed the file.
     swapped = section.get("outcome") == "swapped"
-    stayed = [_stayed_line({**f, "rows_at_old": not swapped and bool(section) and norm_key(Path(f["dest"])) in with_rows
-                            and section.get("outcome") == "not swapped",
-                            "rows_followed": swapped and norm_key(Path(f["dest"])) in with_rows},
-                           library=library, home=home, linked=_linked(j)) for f in rep["files"] if not f["back"]]
+    never = section.get("outcome") == "not swapped"
+    stayed = []
+    for f in rep["files"]:
+        if not f["back"]:
+            has_rows = norm_key(Path(f["dest"])) in with_rows
+            stayed.append(_stayed_line({**f, "rows_at_old": never and has_rows, "rows_followed": swapped and has_rows},
+                                       library=library, home=home, linked=_linked(j)))
     back = [_back_line(f, library=library, home=home) for f in rep["files"] if f["back"]]
     return stayed + back
 
