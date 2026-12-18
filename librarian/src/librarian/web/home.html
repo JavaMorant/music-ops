@@ -104,10 +104,13 @@ function newCard(nm, lib) {
   let body;
   if (nm.scanned) {
     const c = nm.counts;
-    const more = [[c.possible, "possible duplicate"], [c.have, "already in your library"],
-      [c.samples, "sample or loop"], [c.not_filed + c.cloud, "left alone"]].filter(([n]) => n);
+    const more = [[c.possible, "possible duplicate", "possible duplicates"],
+      [c.have, "already in your library", "already in your library"],
+      [c.samples, "sample or loop", "samples and loops"],
+      [c.not_filed + c.cloud, "other file left alone", "other files left alone"]].filter(([n]) => n);
+    const parts = more.map(([n, one, many]) => `${n} ${n === 1 ? one : many}`);
     body = `<div class="big">${count(c.new, "new track")}</div><div class="muted">${esc(nm.message)}</div>
-      ${more.length ? `<div class="faint">${more.map(([n, w]) => w === "already in your library" ? `${n} ${w}` : count(n, w)).join(" · ")}. Scanned ${esc(when(nm.finished))}.</div>` : `<div class="faint">Scanned ${esc(when(nm.finished))}.</div>`}`;
+      <div class="faint">${parts.length ? esc(parts.join(" · ")) + ". " : ""}Scanned ${esc(when(nm.finished))}.</div>`;
   } else {
     body = `<div class="muted">${esc(nm.message)}</div>`;
   }

@@ -359,6 +359,9 @@ def test_preview_lines_and_apply_waits(tmp_path, home, lib, live):
     assert by["Rio Lane - Harbour.mp3"]["rekordbox"] == "Already in your Collection: its entry will follow the file."
     assert p["apply"] == {"enabled": False, "message": "Filing arrives with the next update."}
     assert ctx.newmusic_preview["id"] == p["id"] and len(ctx.newmusic_preview["items"]) == 2
+    assert client.get("/api/newmusic").json()["preview"] == p  # a reopened page shows it again
+    client.post(f"/api/newmusic/rows/{rows['untick.mp3']['id']}/tick", json={"ticked": False})
+    assert client.get("/api/newmusic").json()["preview"] is None  # a row changed: build it again
     # nothing was moved, copied or made
     assert (dl / "new.mp3").exists() and not (lib / "House" / "Ana Sol - Brand New.mp3").exists()
     (dl / "new.mp3").unlink()
@@ -394,6 +397,19 @@ def test_library_away_refuses_scan_and_preview_and_makes_nothing(tmp_path, home)
     r = client.post("/api/newmusic/rows/r1/genre", json={"genre": "House"})
     assert r.status_code == 409 and r.json()["detail"] == PLUG_IN
     assert not drive.exists()
+
+
+def test_the_last_scan_is_not_shown_while_the_library_is_away(tmp_path, home, lib, live):
+    mp3(home / "Downloads" / "new.mp3", 200, artist="Ana Sol", title="Brand New", genre="House")
+    client, ctx = _client(tmp_path, library=lib, live=live, home=home)
+    _scan(client)
+    client.post("/api/newmusic/preview")
+    lib.rename(lib.with_name("Library-away"))
+    d = client.get("/api/newmusic").json()
+    assert d["state"] == "away" and d["scan"] is None and d["preview"] is None and d["message"] == PLUG_IN
+    lib.with_name("Library-away").rename(lib)
+    d = client.get("/api/newmusic").json()
+    assert d["scan"] is not None and d["preview"] is not None  # plugged back in: still there
 
 
 def test_no_scan_yet_says_so(tmp_path, home, lib):
@@ -458,7 +474,7 @@ def test_home_card_shows_the_last_scan_and_the_page_is_in_the_navigation(tmp_pat
     _scan(client)
     card = client.get("/api/home").json()["new_music"]
     assert card["scanned"] and card["counts"]["new"] == 3 and card["counts"]["choose"] == 1
-    assert card["message"] == "3 new tracks waiting, 1 needs a genre."
+    assert card["message"] == "1 still needs a genre before filing."
     nav = client.get("/nav.js").text
     assert '["new", "/newmusic.html"' in nav
     page = client.get("/newmusic.html").text

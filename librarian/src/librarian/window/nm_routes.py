@@ -18,6 +18,7 @@ from . import settings as settings_mod
 from .jobs import JobBusy
 from .libindex import build_index, his_genres, stale
 from .newmusic import APPLY_LATER, RowError, preview, scan_new_music, set_genre, set_tick
+from .newmusic import _pretty as pretty_folder
 
 _LOCK = threading.Lock()  # one change to the last scan at a time
 
@@ -67,10 +68,13 @@ def home_card(ctx) -> dict:
         return {"ready": True, "scanned": False,
                 "message": "Press Scan on the New music page to see what is waiting in your Downloads."}
     c = scan.counts()
-    return {"ready": True, "scanned": True, "finished": scan.finished, "counts": c,
-            "message": f"{c['new']} new track{'s' if c['new'] != 1 else ''} waiting"
-                       + (f", {c['choose']} need{'s' if c['choose'] == 1 else ''} a genre" if c["choose"] else "")
-                       + "."}
+    if not c["new"]:
+        msg = "Nothing new is waiting."
+    elif c["choose"]:
+        msg = f"{c['choose']} still need{'s' if c['choose'] == 1 else ''} a genre before filing."
+    else:
+        msg = "Each one has a genre."
+    return {"ready": True, "scanned": True, "finished": scan.finished, "counts": c, "message": msg}
 
 
 class GenreRequest(BaseModel):
@@ -100,14 +104,19 @@ def install_newmusic(app: FastAPI, ctx) -> None:
     def newmusic_state() -> dict:
         state, sentence = ctx.library_state()
         job = ctx.jobs.current()
-        scan = ctx.newmusic if ctx.newmusic is not None and ctx.newmusic.library == ctx.library else None
+        # With the library away the last scan is not shown (G12): nothing on it can be done.
+        scan = ctx.newmusic if state == "ready" and ctx.newmusic is not None \
+            and ctx.newmusic.library == ctx.library else None
+        pv = ctx.newmusic_preview
+        shown = pv["view"] if pv and scan is not None and pv.get("scan_id") == scan.id else None
         try:
             genres = current_genres(ctx).to_dict() if state == "ready" else None
         except Exception:
             genres = None
         return {"state": state, "message": sentence if state != "ready" else "",
-                "sources": [str(p) for p in ctx.settings.sources], "genre_folder": ctx.settings.genre_folder,
-                "genres": genres, "scan": scan.to_dict() if scan else None,
+                "sources": [str(p) for p in ctx.settings.sources],
+                "sources_shown": [pretty_folder(p, ctx.home) for p in ctx.settings.sources], "genre_folder": ctx.settings.genre_folder,
+                "genres": genres, "scan": scan.to_dict() if scan else None, "preview": shown,
                 "job": job.to_dict() if job else None}
 
     @app.post("/api/newmusic/scan")
@@ -169,10 +178,14 @@ def install_newmusic(app: FastAPI, ctx) -> None:
             scan = _scan(ctx)
             items, problems = preview(scan, ctx.facts.current(), ctx.index)
             pid = uuid4().hex[:12]
-            ctx.newmusic_preview = {"id": pid, "scan_id": scan.id, "items": items, "made": time.time()}
-        n = len(items)
-        return {"id": pid, "scan_id": scan.id, "count": n, "items": [i.to_dict() for i in items],
-                "problems": problems,
-                "message": (f"{n} track{'s' if n != 1 else ''} would be filed." if n
-                            else "Nothing is ticked. Tick the tracks to file, then build the preview again."),
-                "apply": {"enabled": False, "message": APPLY_LATER}}
+            n = len(items)
+            view = {"id": pid, "scan_id": scan.id, "count": n, "items": [i.to_dict() for i in items],
+                    "problems": problems,
+                    "message": (f"{n} track{'s' if n != 1 else ''} would be filed." if n
+                                else "Nothing is ticked. Tick the tracks to file, then build the preview again."),
+                    "apply": {"enabled": False, "message": APPLY_LATER}}
+            # Kept until a row changes or the next scan: a reopened page shows it again,
+            # and filing (the next part) starts from its items.
+            ctx.newmusic_preview = {"id": pid, "scan_id": scan.id, "items": items, "made": time.time(),
+                                    "view": view}
+        return view

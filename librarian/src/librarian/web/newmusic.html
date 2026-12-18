@@ -20,8 +20,8 @@
   <div id="job"></div>
   <div class="panel" id="top"><div class="muted">Reading…</div></div>
   <div id="genresNote"></div>
-  <div id="groups"></div>
   <div id="preview"></div>
+  <div id="groups"></div>
   <div class="applybar" id="bar" hidden>
     <span id="barCount" class="muted"></span>
     <span class="spacer"></span>
@@ -63,24 +63,26 @@ function when(ts) {
 function topPanel() {
   const away = page.state !== "ready";
   const scan = page.scan;
-  const looks = page.sources.length ? page.sources.map((s) => `<span class="mono">${esc(s)}</span>`).join(", ")
+  const looks = page.sources_shown.length ? page.sources_shown.map((s) => `<span class="mono">${esc(s)}</span>`).join(", ")
     : "no folders";
   const last = scan ? `Last scan ${esc(when(scan.finished))}.` : "Not scanned yet.";
   $("top").innerHTML = `<div class="row">
       <div style="flex:1;min-width:260px">
         <div>Looks in ${looks} (loose files and one folder down), and at Rekordbox tracks outside your library.</div>
-        <div class="muted">${away ? esc(page.message) : last}</div>
+        ${away ? "" : `<div class="muted">${last}</div>`}
       </div>
       <button id="scanBtn" ${away ? `disabled title="${esc(page.message)}"` : ""}>${scan ? "Scan again" : "Scan"}</button>
     </div>
+    ${away ? `<div class="banner warm" style="margin:12px 0 0">${esc(page.message)}</div>` : ""}
     ${scan ? countsLine(scan) : ""}`;
   $("scanBtn").onclick = startScan;
 }
 
 function countsLine(scan) {
   const c = scan.counts;
-  const bits = [[c.new, "new"], [c.possible, "possible duplicates"], [c.have, "you already have"],
-    [c.samples, "samples and loops"], [c.not_filed, "not filed automatically"], [c.cloud, "in iCloud"]];
+  const bits = [[c.new, "new"], [c.possible, c.possible === 1 ? "possible duplicate" : "possible duplicates"],
+    [c.have, "already in your library"], [c.samples, c.samples === 1 ? "sample or loop" : "samples and loops"],
+    [c.not_filed, "not filed automatically"], [c.cloud, "in iCloud"]];
   return `<div class="counts" style="margin-top:12px">${bits.map(([n, l]) => `<span><b>${n}</b>${esc(l)}</span>`).join("")}</div>`;
 }
 
@@ -101,8 +103,8 @@ function genreControl(r) {
   const opts = (r.genre ? "" : `<option value="" ${cur ? "" : "selected"} disabled>Choose a genre…</option>`)
     + names.map((g) => `<option ${g === cur ? "selected" : ""}>${esc(g)}</option>`).join("");
   const sel = `<select data-genre="${esc(r.id)}" class="${r.genre ? "" : "choose"}">${opts}</select>`;
-  const use = !r.genre && r.guess ? ` <button class="secondary small" data-use="${esc(r.id)}">Use</button>` : "";
-  return `${sel}${use}<div class="genrewhy">${esc(r.genre_why || "")}</div>`;
+  const use = !r.genre && r.guess ? `<button class="secondary small" data-use="${esc(r.id)}" title="Use the best guess">Use</button>` : "";
+  return `<div class="genrepick">${sel}${use}</div><div class="genrewhy">${esc(r.genre_why || "")}</div>`;
 }
 
 function destCell(r) {
@@ -122,7 +124,7 @@ function nameCell(r) {
 function trackTable(rows, withGenre) {
   return `<table><thead><tr>
       <th style="width:34px"></th><th>Track</th><th style="width:62px">Length</th><th style="width:62px">Format</th>
-      <th style="width:150px">Where it is</th>${withGenre ? '<th style="width:190px">Genre</th><th style="width:220px">Goes to</th>' : ""}
+      <th style="width:150px">Where it is</th>${withGenre ? '<th style="width:215px">Genre</th><th style="width:220px">Goes to</th>' : ""}
     </tr></thead><tbody>${rows.map((r) => `<tr>
       <td>${r.tickable ? `<input type="checkbox" data-tick="${esc(r.id)}" ${r.ticked ? "checked" : ""} ${r.genre ? "" : "disabled title=\"Pick a genre first\""}>` : ""}</td>
       <td>${nameCell(r)}</td><td>${mins(r.length_s)}</td><td>${esc(r.format)}</td><td class="muted">${esc(r.where)}</td>
@@ -213,8 +215,11 @@ async function tick(id, on) {
 function clearPreview() { $("preview").innerHTML = ""; }
 
 async function buildPreview() {
-  try {
-    const p = await post("/api/newmusic/preview");
+  try { showPreview(await post("/api/newmusic/preview"), true); } catch (e) { say("bad", e.message); }
+}
+
+function showPreview(p, scroll) {
+  {
     const probs = p.problems.length ? `<div class="banner warm"><div>${p.problems.map(esc).join("<br>")}</div></div>` : "";
     const table = p.items.length ? `<table><thead><tr><th>From</th><th style="width:28px"></th><th>To</th>
         <th style="width:120px">Genre</th><th style="width:270px">Rekordbox</th></tr></thead><tbody>${p.items.map((i) => `<tr>
@@ -225,8 +230,8 @@ async function buildPreview() {
         <span class="note">${esc(p.message)}</span></h2>${probs}${table}
         <div class="row" style="margin-top:14px"><button disabled title="${esc(p.apply.message)}">File ${plural(p.count, "track")}</button>
         <span class="muted">${esc(p.apply.message)}</span></div></section>`;
-    $("previewPanel").scrollIntoView({ behavior: "smooth", block: "start" });
-  } catch (e) { say("bad", e.message); }
+    if (scroll) $("previewPanel").scrollIntoView({ behavior: "smooth", block: "start" });
+  }
 }
 
 // --- the scan job ------------------------------------------------------------------------------
@@ -265,6 +270,8 @@ async function startScan() {
 async function load() {
   try { page = await api("/api/newmusic"); } catch (e) { say("bad", e.message); return; }
   topPanel(); genresNote(); groups();
+  // A preview built before (and still current) is shown again, above the groups.
+  if (page.preview) showPreview(page.preview, false);
 }
 
 $("previewBtn").onclick = buildPreview;

@@ -135,5 +135,7 @@ details.group[open] > summary { margin-bottom:4px; }
   background:rgba(17,19,24,.94); border:1px solid var(--line-2); border-radius:var(--r-md); padding:12px 16px;
   box-shadow:var(--shadow-2); -webkit-backdrop-filter:blur(10px); backdrop-filter:blur(10px); }
 .genrewhy { color:var(--faint); font-size:11.5px; margin-top:3px; }
+.genrepick { display:flex; gap:6px; align-items:center; }
+.genrepick select { min-width:0; flex:0 1 auto; }
 .dest { font-family:var(--mono); font-size:12px; }
 .dest .folder { color:var(--dim); }
