@@ -173,6 +173,17 @@ def settle_unfinished(runs_dir: Path, *, live: Path | None = None) -> list[str]:
     return messages
 
 
+def settle_before(runs_dir: Path, library_root: Path | None, *, live: Path | None = None) -> list[str]:
+    """W10 before any run or undo: settle the runs folder in use and, when that is not
+    it, the library's own database runs folder (W5), where database runs always live."""
+    messages = settle_unfinished(runs_dir, live=live)
+    if library_root is not None:
+        own = db_runs_dir(library_root)
+        if fold(Path(runs_dir).absolute()) != fold(own):
+            messages += settle_unfinished(own, live=live)
+    return messages
+
+
 def _mark_put_back(journal: Journal, files_back) -> None:
     for frm, to in files_back:
         for entry in journal.actions:

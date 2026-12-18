@@ -424,3 +424,22 @@ def test_settling_without_a_library_reports_and_does_not_block(lib, live, runs, 
     msgs = rb_run.settle_unfinished(runs)
     assert msgs and "could not be settled" in msgs[0]
     assert load_journal(journal.run_dir).rekordbox_db["outcome"] is None
+
+
+def test_a_file_only_run_elsewhere_settles_the_librarys_database_runs_first(lib, live, runs, tmp_path):
+    """W10 before ANY run or undo: a file-only run kept in another runs folder still
+    settles an unfinished database run in the library's own folder (W5)."""
+    journal = _apply(_plan(lib, edits=False), runs, live)
+    journal.rekordbox_db["outcome"] = None  # the process died after its swap
+    journal.status = "applying"
+    write_journal(journal)
+    other = tmp_path / "file-only-runs"
+    plan = Plan(library_root=lib, actions=[Action(MOVE, lib / "c.mp3", lib / "m" / "c.mp3", "x")])
+    file_run = apply_plan(plan, other, rb_live=live)
+    settled = load_journal(journal.run_dir)
+    assert settled.rekordbox_db["outcome"] == "swapped" and settled.status == APPLIED
+    # And an undo from the other folder settles it too.
+    settled.rekordbox_db["outcome"] = None
+    write_journal(settled)
+    undo_run(file_run.run_id, other, rb_live=live)
+    assert load_journal(journal.run_dir).rekordbox_db["outcome"] == "swapped"
