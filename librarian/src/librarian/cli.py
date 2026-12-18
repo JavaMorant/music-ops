@@ -594,6 +594,13 @@ def inbox(
     typer.echo(f"Review both, then:  librarian apply {out}")
 
 
+def _post_swap_line(library_root: Path) -> str:
+    """W8's last step, as a named check rather than "check again"."""
+    return ("Rekordbox started while the library was being updated. Quit Rekordbox without changing "
+            f"anything, then run  librarian rekordbox-status --library {library_root}  : it checks "
+            "that the changes are in the library.")
+
+
 @app.command()
 def apply(
     plan_file: Annotated[Path, typer.Argument(exists=True, dir_okay=False, help="Reviewed plan JSON from `librarian plan`")],
@@ -669,8 +676,7 @@ def apply(
         typer.echo(f"Rekordbox library updated ({n} edit{'s' if n != 1 else ''}); "
                    f"its backup: {journal.rekordbox_db.get('backup')}")
         if journal.rekordbox_db.get("post_swap"):
-            typer.secho("Rekordbox started while the library was being updated. Quit Rekordbox "
-                        "without changing anything, then check again.", fg="yellow")
+            typer.secho(_post_swap_line(p.library_root), fg="yellow")
     typer.echo(f"Run id: {journal.run_id}")
     typer.echo(f"Undo with:  {undo_hint.replace('<run-id>', journal.run_id)}")
 
@@ -714,6 +720,8 @@ def undo(
         for line in report.get("notes", []):
             typer.echo(f"  {line}")
         for w in undos[-1].get("warnings") or []:
+            if undos[-1].get("post_swap"):
+                w = _post_swap_line(journal.library_root)
             typer.secho(w, fg="yellow")
 
 

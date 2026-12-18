@@ -73,6 +73,11 @@ COUNT_TABLES = {"tracks": "djmdContent", "cues": "djmdCue", "entries": "djmdSong
                 "mytags": "djmdSongMyTag", "history": "djmdSongHistory"}
 
 
+POST_SWAP_WARNING = ("Rekordbox started while the library was being updated. Quit Rekordbox without "
+                     "changing anything, then run  librarian rekordbox-status --library <your library>  : "
+                     "it checks that the changes are in the library.")
+
+
 class RbRefused(RbError):
     """A guard check refused the write before anything changed (W4)."""
 
@@ -173,10 +178,11 @@ def _is_encrypted(path: Path) -> bool:
 
 
 def _key() -> str:
-    from pyrekordbox.db6.database import BLOB
-    from pyrekordbox.utils import deobfuscate
+    with quiet_pyrekordbox():
+        from pyrekordbox.db6.database import BLOB
+        from pyrekordbox.utils import deobfuscate
 
-    return deobfuscate(BLOB)
+        return deobfuscate(BLOB)
 
 
 def _in_temp(path: Path) -> bool:
@@ -403,34 +409,41 @@ def _is_scratch(path: Path) -> bool:
 
 
 @contextlib.contextmanager
+def quiet_pyrekordbox():
+    """Hold pyrekordbox's logger at ERROR while the tool uses it: its debug log prints
+    the database key, and its warnings (no playlist XML beside a scratch copy, no
+    Pioneer folder) are about the tool's own copies and must not reach him."""
+    log = logging.getLogger("pyrekordbox")
+    old_level = log.level
+    log.setLevel(logging.ERROR)
+    try:
+        yield
+    finally:
+        log.setLevel(old_level)
+
+
+@contextlib.contextmanager
 def _rb_open(path: Path):
     """The only pyrekordbox open in the package: one at a time, scratch or test paths only."""
     if _OPEN_RB:
         raise RbError("internal: a second pyrekordbox database was about to be opened")
     if not _is_scratch(path):
         raise RbError(f"internal: pyrekordbox may only open a scratch copy, not {path}")
-    from pyrekordbox import Rekordbox6Database
+    with quiet_pyrekordbox():
+        from pyrekordbox import Rekordbox6Database
 
-    log = logging.getLogger("pyrekordbox")
-    old_level = log.level
-    log.setLevel(logging.WARNING)  # its debug log prints the database key
-    try:
         db = Rekordbox6Database(path=path, unlock=_is_encrypted(path))
-    except BaseException:
-        log.setLevel(old_level)
-        raise
-    db._librarian_path = Path(path)
-    _OPEN_RB.append(db)
-    try:
-        yield db
-    finally:
+        db._librarian_path = Path(path)
+        _OPEN_RB.append(db)
         try:
-            if db.session is not None:
-                db.close()
+            yield db
         finally:
-            db.engine.dispose()  # side files go only after dispose
-            _OPEN_RB.clear()
-            log.setLevel(old_level)
+            try:
+                if db.session is not None:
+                    db.close()
+            finally:
+                db.engine.dispose()  # side files go only after dispose
+                _OPEN_RB.clear()
 
 
 def _commit(db) -> None:
@@ -564,15 +577,15 @@ def swap(live_db: Path, scratch: Path, section: dict, record: Callable[[dict], N
         section["post_swap"] = [str(r) for r in after]
         with contextlib.suppress(Exception):  # swapped already: the warning must still reach him
             record(section)
-        return ["Rekordbox started while the library was being updated. Quit Rekordbox without "
-                "changing anything, then check again."]
+        return [POST_SWAP_WARNING]
     return []
 
 
 # --- a run -------------------------------------------------------------------------------
 def new_section(kind: str, live_db: Path, probes: Probes) -> dict:
     """The journal's ``rekordbox_db`` section (W12), as plain JSON-safe data."""
-    import pyrekordbox
+    with quiet_pyrekordbox():
+        import pyrekordbox
 
     return {"format": 1, "kind": kind, "live_db": str(live_db),
             "versions": {"librarian": __version__, "pyrekordbox": getattr(pyrekordbox, "__version__", "?"),

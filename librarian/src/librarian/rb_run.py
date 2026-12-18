@@ -304,6 +304,11 @@ def newer_database_runs(runs_dir: Path, journal: Journal) -> list[str]:
             and j.rekordbox_db.get("started_ns", 0) > mine]
 
 
+def _sentence(text: str) -> str:
+    text = text.strip()
+    return text if text.endswith((".", "!", "?")) else text + "."
+
+
 def _free_undo_dir(run_dir: Path) -> Path:
     n = 1
     while (run_dir / f"undo-{n}").exists():
@@ -363,13 +368,20 @@ def undo_db(journal: Journal, runs_dir: Path, *, move_back, live: Path | None = 
         write_journal(journal)
 
     run = DbRun(live_db, undo_dir, record=record, probes=probes, kind="undo")
-    record(run.section)
-    try:
-        run.prepare()
+    try:  # up to the moves nothing has moved and the live library is untouched
+        run.prepare()  # records the undo's section only once it has passed
         with run.read_backup() as q:
             plan = rb_undo.plan_undo(section, q)
         run.section["undo_plan"] = plan.to_dict()
         run.apply(plan.reversals)  # journals the reversal list and the after-hash first
+    except Exception as exc:
+        run.close()
+        del undos[idx:]  # a refusal, never an undo-partial (its backup copy is kept, W5)
+        write_journal(journal)
+        cause = _sentence(str(exc))
+        tail = "" if "nothing was changed" in cause.lower() else " Nothing was changed."
+        raise _engine_error(f"The undo of run {journal.run_id} did not start: {cause}{tail}") from exc
+    try:
         moved = move_back(plan.files_back)  # the files this undo moved away from a place
         run.verify(moved=plan.files_back if moved is None else moved)
         run.section["warnings"] = run.swap()
@@ -382,8 +394,11 @@ def undo_db(journal: Journal, runs_dir: Path, *, move_back, live: Path | None = 
         write_journal(journal)
         from .engine import UndoPartialError
 
-        raise UndoPartialError(f"Undo of run {journal.run_id} stopped partway ({exc}). Your Rekordbox "
-                               "library was not changed; run the same undo again to finish it.") from exc
+        cause = _sentence(exc.problem if isinstance(exc, rb_db.RbNotSwapped) else str(exc))
+        raise UndoPartialError(f"Undo of run {journal.run_id} stopped partway: {cause} Your Rekordbox "
+                               "library was not changed. Make sure Rekordbox is closed, do not use "
+                               "Relocate in Rekordbox meanwhile, then run the same undo again to finish "
+                               "it.") from exc
     finally:
         run.close()
     return {**plan.to_dict(), "warnings": run.section["warnings"]}
@@ -400,13 +415,42 @@ def guard_status(live: Path | None, probes: Probes | None = None, *,
     probes = probes or real_probes()
     backup_dir = db_runs_dir(library) if library is not None else None
     found = [str(r) for r in rb_db.live_refusals(live_db, probes, backup_dir=backup_dir)]
+    checked: list[str] = []
     try:
         with rb_db.snapshot(live_db) as snap:
             fp, rows = rb_db.row_refusals(snap.query)
+            if library is not None:
+                checked = check_last_update(library, snap.query)
         found += [str(r) for r in rows]
     except rb_db.RbError as exc:
         found.append(str(exc))
-    return not found, found or ["Ready: Rekordbox is closed, its library is free, and its format is known."]
+    return not found, (found or ["Ready: Rekordbox is closed, its library is free, and its format is "
+                                 "known."]) + checked
+
+
+def check_last_update(library: Path, q) -> list[str]:
+    """W8's last step, named: when Rekordbox started during the newest database run's
+    (or its undo's) swap, read that update's edits back from the library by row ID."""
+    runs = [j for j in list_runs(db_runs_dir(library)) if j.rekordbox_db]
+    if not runs:
+        return []
+    j = max(runs, key=lambda j: j.rekordbox_db.get("started_ns", 0))
+    last = next((s for s in reversed(_sections(j)) if s.get("outcome") == OUT_SWAPPED), None)
+    if last is None or not last.get("post_swap"):
+        return []
+    undo = last.get("kind") == "undo"
+    records = [r for r in last.get("reversals" if undo else "edits", []) if not rb_db.is_noop(r)]
+    what = f"the undo of run {j.run_id}" if undo else f"run {j.run_id}"
+    if not records or rb_undo.read_back(q, records) == rb_undo.ALL:
+        return [f"Checked {what} (Rekordbox started while it was being written): all of its changes are "
+                "in the library."]
+    if undo:
+        return [f"Not all of the changes of {what} are in the library: Rekordbox started while it was "
+                "being written. Its files are back at their old places; in Rekordbox, use Relocate on any "
+                "track it shows as missing and point it at the file's old place."]
+    return [f"Not all of the changes of {what} are in the library: Rekordbox started while it was being "
+            f"written. Undo it (librarian undo {j.run_id} --library {library}): Undo puts back whatever "
+            "can be put back."]
 
 
 def preview(plan, live: Path | None = None) -> list[dict]:

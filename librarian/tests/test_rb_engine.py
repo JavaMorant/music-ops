@@ -787,3 +787,80 @@ def test_the_lock_is_released_when_a_run_fails(lib, live, runs, monkeypatch):
     with pytest.raises(PartialApplyError):
         _apply(_plan(lib), runs, live)
     assert _lock_is_free(live)
+
+
+# --- gate step 2, should-fix 1: words on failure ---------------------------------------------------
+def test_an_undo_refused_before_anything_changed_says_so_and_records_no_undo_partial(lib, live, runs,
+                                                                                     monkeypatch):
+    journal = _apply(_plan(lib), runs, live)
+    files, after_run = tree_digest(lib), rb_db.sha256_file(live)
+    monkeypatch.setattr(rb_db, "KNOWN_FINGERPRINTS", {"0" * 16: "not this one"})
+    for _ in (1, 2):  # a second try says the same and still records nothing
+        with pytest.raises(EngineError) as exc:
+            _undo(journal, runs, live)
+        msg = str(exc.value)
+        assert not isinstance(exc.value, UndoPartialError)
+        assert msg.startswith(f"The undo of run {journal.run_id} did not start: Rekordbox has changed "
+                              "its database format")
+        assert "Nothing was changed" in msg and "partway" not in msg and "Press Undo" not in msg
+        assert load_journal(journal.run_dir).rekordbox_db.get("undos") == []
+        assert tree_digest(lib) == files and rb_db.sha256_file(live) == after_run
+    monkeypatch.undo()
+    assert _undo(journal, runs, live).status == UNDONE
+
+
+def test_the_partway_sentence_names_the_bare_cause_and_what_to_do(lib, live, runs, monkeypatch):
+    journal = _apply(_plan(lib), runs, live)
+
+    def final_guard_sees_rekordbox(self, moved=()):
+        raise rb_db.RbNotSwapped("Rekordbox is still running (rekordbox). Quit Rekordbox and try again.")
+
+    monkeypatch.setattr(rb_db.DbRun, "verify", final_guard_sees_rekordbox)
+    with pytest.raises(UndoPartialError) as exc:
+        _undo(journal, runs, live)
+    assert str(exc.value) == (
+        f"Undo of run {journal.run_id} stopped partway: Rekordbox is still running (rekordbox). Quit "
+        "Rekordbox and try again. Your Rekordbox library was not changed. Make sure Rekordbox is closed, "
+        "do not use Relocate in Rekordbox meanwhile, then run the same undo again to finish it.")
+    assert "Press Undo to put any moved files back" not in str(exc.value)
+
+
+def test_pyrekordbox_log_lines_do_not_reach_him(lib, live, caplog):
+    import logging
+
+    caplog.set_level(logging.DEBUG)
+    rb_run.preview(_plan(lib), live)
+    assert [r for r in caplog.records if r.name.startswith("pyrekordbox")] == []
+
+
+def _rekordbox_starts_at_the_swap(monkeypatch):
+    """Probes that see Rekordbox only once the rename has happened."""
+    started = {"now": False}
+    real_replace = rb_db.os.replace
+
+    def replace(src, dst):
+        real_replace(src, dst)
+        if str(dst).endswith("master.db"):
+            started["now"] = True
+
+    monkeypatch.setattr(rb_db.os, "replace", replace)
+    p = fake_probes()
+    p.processes = lambda: ["rekordbox"] if started["now"] else []
+    return p, started
+
+
+def test_rekordbox_starting_at_the_swap_names_a_check_that_reads_the_run_back(lib, live, runs, monkeypatch):
+    probes, started = _rekordbox_starts_at_the_swap(monkeypatch)
+    journal = _apply(_plan(lib), runs, live, probes=probes)
+    monkeypatch.undo()
+    assert journal.rekordbox_db["post_swap"]
+    warning = rb_db.POST_SWAP_WARNING
+    assert "check again" not in warning and "librarian rekordbox-status --library" in warning
+    ok, lines = rb_run.guard_status(live, fake_probes(), library=lib)
+    assert ok and lines[-1] == (f"Checked run {journal.run_id} (Rekordbox started while it was being "
+                                "written): all of its changes are in the library.")
+    # Rekordbox wrote its old view of one row back: the check says so and what to do.
+    sql(live, "UPDATE djmdContent SET FolderPath = ? WHERE ID = '1'", (str(lib / "a.mp3"),))
+    ok, lines = rb_run.guard_status(live, fake_probes(), library=lib)
+    assert lines[-1].startswith(f"Not all of the changes of run {journal.run_id} are in the library")
+    assert f"librarian undo {journal.run_id} --library {lib}" in lines[-1]

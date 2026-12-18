@@ -205,3 +205,27 @@ def test_a_second_window_while_a_run_is_working(live, lib, plan_file):
     assert load_journal(db_runs_dir(lib) / run_id).rekordbox_db["outcome"] is None
     r = runner.invoke(app, ["runs", "--library", str(lib)])
     assert "rekordbox: swapped" in r.output and "running now" not in r.output
+
+
+def test_rekordbox_starting_at_the_swap_names_the_check_and_the_check_runs(live, lib, plan_file, monkeypatch):
+    """Gate should-fix 1: 'then check again' named no check. Now the step is a named
+    command, and that command reads the run's changes back from the library."""
+    started = {"now": False}
+    real_replace = rb_db.os.replace
+
+    def replace(src, dst):
+        real_replace(src, dst)
+        if str(dst) == str(live):
+            started["now"] = True
+
+    monkeypatch.setattr(rb_db.os, "replace", replace)
+    p = fake_probes()
+    p.processes = lambda: ["rekordbox"] if started["now"] else []
+    monkeypatch.setattr(rb_run, "real_probes", lambda: p)
+    r = runner.invoke(app, ["apply", str(plan_file)])
+    assert r.exit_code == 0, r.output
+    assert "check again" not in r.output
+    assert f"then run  librarian rekordbox-status --library {lib}  : it checks" in r.output
+    started["now"] = False  # he quit Rekordbox
+    r = runner.invoke(app, ["rekordbox-status", "--library", str(lib)])
+    assert r.exit_code == 0 and "all of its changes are in the library" in r.output
