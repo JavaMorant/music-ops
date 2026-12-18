@@ -2,6 +2,23 @@
 
 Newest first. Times come from the clock.
 
+## Fri 18 Dec 2026 14:30: one app with six pages, merged and pushed; the doors builder running
+
+- `feat/librarian-window` at 6504975, pushed: the merge of `feat/librarian-sets-history` (merge commit 15563f4) plus
+  one fix. The lead's own run of the suite: 1231 passed, 3 skipped, 2 expected failures. One app now: Home, New
+  music, Duplicates, Sets, History, Runs. The Sets write asks the same shared status as the other pages (the latch on
+  the route and again in its job), and a set's Undo question comes from the server. The builder's driven run on
+  made-up data: 34 of 34 checks with the latch on, 7 of 7 with it off. Screenshots:
+  `~/dev/librarian-build/out/window/merged/` (the lead looked at m04, m17, m28, m42); conflicts in `merge-notes.md`.
+- Running now, run `wf_ba10015f-43a` (`ruled-merge.js` with `only: 'doors'`): G15 the old plan table and the old
+  duplicates page closed inside the app, with their routes; G15a `librarian serve` closed; the last two call sites
+  that could replace a file; a stale preview dropped from the page; seven small uneven points from the merge.
+- Then: the lead's suite run and push; the safety gate (`work/gate2.js`, notes drafted in `work/gate2-notes.md`);
+  its fixes and recheck; the first-run runbook rewritten for this code and rehearsed on a copy; `main`.
+- Power: on battery since 12:27; 84% at 14:30.
+
+The table and the ETA below (in the 11:38 block) are unchanged.
+
 ## Fri 18 Dec 2026 14:03: the first-run latch is built; the merge builder running
 
 - `feat/librarian-window` at 8722f93, pushed. The lead's own run of the suite: 1110 passed, 3 skipped, 2 expected
