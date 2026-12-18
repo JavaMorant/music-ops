@@ -214,3 +214,16 @@ def test_the_undo_words_when_no_set_aside_copy_could_go_back():
     assert "points at it again" not in d["message"] and "put back too" not in d["message"], d["message"]
     assert d["message"] == "Undone, but none of the 2 set-aside copies could be put back (see below)."
     assert d["tone"] == "warm" and [x["where"] for x in d["files"]] == ["not found", "not found"]
+
+
+def test_setting_aside_copies_no_file_g16(tmp_path, home, lib, live, monkeypatch):
+    """G16: a set-aside file is renamed, never copied (test_window_no_hidden_copy.py)."""
+    from test_window_no_hidden_copy import _no_backup_of_files, _watch_bytes
+
+    client, ctx, p = _ready(tmp_path, home, lib, live)
+    assert p["count"] == 2
+    seen = _watch_bytes(monkeypatch)
+    r = _apply(client, p["id"])
+    assert r["ok"] and r["set_aside"] == 2
+    assert seen == {"copy_in": [], "shutil": []}
+    _no_backup_of_files(ctx.runs_dir() / r["run_id"])

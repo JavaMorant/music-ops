@@ -260,7 +260,9 @@ def _set_aside(ctx, scan, items, h) -> dict:
         h.progress(0, len(good), "Backing up your Rekordbox library and preparing its changes")
     notices: list[str] = []
     try:
-        j = apply_plan(plan, ctx.runs_dir(), rb_live=ctx.facts.live_db() if rekordbox else None,
+        # G16: no hidden second copy of a file it only moves (a set-aside file is renamed, never
+        # rewritten; the set-aside folder is its safety copy). The Rekordbox library's backup stays.
+        j = apply_plan(plan, ctx.runs_dir(), backup=False, rb_live=ctx.facts.live_db() if rekordbox else None,
                        rb_probes=ctx.probes, notices=notices,
                        progress=lambda d, t, lab: h.progress(d, t, f"Setting aside {lab}"))
     except PartialApplyError as exc:

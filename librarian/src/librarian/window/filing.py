@@ -405,7 +405,9 @@ def _file(ctx, scan, items, h, clears=()) -> dict:
         h.progress(0, len(good) + len(cleared), "Backing up your Rekordbox library and preparing its changes")
     notices: list[str] = []
     try:
-        j = apply_plan(plan, ctx.runs_dir(), rb_live=ctx.facts.live_db() if rekordbox else None,
+        # G16: no hidden second copy of a file it only moves (a cleared copy is renamed, never
+        # rewritten; the holding folder is its safety copy). The Rekordbox library's backup stays.
+        j = apply_plan(plan, ctx.runs_dir(), backup=False, rb_live=ctx.facts.live_db() if rekordbox else None,
                        rb_probes=ctx.probes, notices=notices, run_id=run_id,
                        progress=lambda d, t, lab: h.progress(d, t, f"Filing {lab}"))
     except PartialApplyError as exc:
