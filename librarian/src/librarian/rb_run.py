@@ -132,6 +132,7 @@ def plan_edits(plan) -> list:
     # preflight already: a destination must be free when the plan is applied.)
     srcs = {fold(a.src) for a in plan.actions}
     dests = {fold(a.dest) for a in plan.actions}
+    copied_in = {fold(a.dest): a for a in plan.actions if a.kind == "copy_in"}
     explicit = []
     for i, d in enumerate(plan.rb_edits or [], 1):
         kind = d.get("type") if isinstance(d, dict) else None
@@ -144,11 +145,23 @@ def plan_edits(plan) -> list:
             raise _engine_error(f"Rekordbox edit {i} is malformed: {exc}") from None
         if kind == "track_add":
             p = Path(edit.path)
-            if fold(p) in srcs or fold(p) in dests:
-                raise _engine_error(f"{p} is moved by this run, so its track is added by a second run "
-                                    "after this one (W14.5).")
-            if not p.is_file() and not Path(rb_db.nfc(p)).is_file():
-                raise _engine_error(f"The file to add must already be in its final place: {p}")
+            copy = copied_in.get(fold(p))
+            if copy is not None:
+                # A file this run copies in (window ruling N6): its track is rehearsed on the
+                # source (the copy is not there yet); the committed row holds the final path.
+                if edit.source is None or fold(edit.source) != fold(copy.src):
+                    raise _engine_error(f"The track for {p.name} must name the file this run copies in "
+                                        f"({copy.src}) as its source.")
+                if not Path(edit.source).is_file():
+                    raise _engine_error(f"The file to copy in is not there: {edit.source}")
+            else:
+                if edit.source is not None:
+                    raise _engine_error(f"A track may name a source only for a file this run copies in: {p}")
+                if fold(p) in srcs or fold(p) in dests:
+                    raise _engine_error(f"{p} is moved by this run, so its track is added by a second run "
+                                        "after this one (W14.5).")
+                if not p.is_file() and not Path(rb_db.nfc(p)).is_file():
+                    raise _engine_error(f"The file to add must already be in its final place: {p}")
             if not _within(plan.library_root, p):
                 raise _engine_error(f"The file to add is outside the library {plan.library_root}: {p}")
         explicit.append(edit)
@@ -317,7 +330,7 @@ def _free_undo_dir(run_dir: Path) -> Path:
 
 
 def undo_db(journal: Journal, runs_dir: Path, *, move_back, live: Path | None = None,
-            probes: Probes | None = None) -> dict | None:
+            probes: Probes | None = None, copy_ins: dict | None = None) -> dict | None:
     """The database half of undoing ``journal``. Returns None when the run never
     changed the database ("not swapped": the engine moves its files back as today),
     else the undo report. ``move_back(files_back)`` is the engine's: it moves each
@@ -329,7 +342,9 @@ def undo_db(journal: Journal, runs_dir: Path, *, move_back, live: Path | None = 
     W13's order: guard -> backup and hash -> scratch from the backup -> the reversal,
     read back and journaled with the after-hash -> files moved back -> verify -> guard
     -> swap. A failure before the swap leaves the undo "undo-partial"; undo again
-    finishes it."""
+    finishes it. ``copy_ins`` (window ruling N6) maps each copy-in's library place to
+    its source and the engine's own decision from the disk (``keep``: a sentence when
+    the file stays as it is)."""
     section = journal.rekordbox_db
     if section.get("outcome") == OUT_NOT_SWAPPED:
         return None
@@ -374,7 +389,7 @@ def undo_db(journal: Journal, runs_dir: Path, *, move_back, live: Path | None = 
     try:  # up to the moves nothing has moved and the live library is untouched
         run.prepare()  # records the undo's section only once it has passed
         with run.read_backup() as q:
-            plan = rb_undo.plan_undo(section, q)
+            plan = rb_undo.plan_undo(section, q, copy_ins=copy_ins)
         run.section["undo_plan"] = plan.to_dict()
         run.apply(plan.reversals)  # journals the reversal list and the after-hash first
     except Exception as exc:

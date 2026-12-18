@@ -122,9 +122,12 @@ class CreatePlaylist:
 
 @dataclass(frozen=True)
 class AddTrack:
-    """5. Add a track row for a file already in its final place."""
+    """5. Add a track row for a file already in its final place, or (window ruling N6)
+    for a file the same run copies in: ``source`` is then read for the rehearsal,
+    while ``path``, its final place, is what the row holds."""
     path: str
     title: str | None = None
+    source: str | None = None
     type = "track_add"
 
 
@@ -264,12 +267,25 @@ class _Edits:
             raise RbError(f"A Rekordbox track already exists for {path}.")
         if os.path.exists(nfc(path)):
             path = Path(nfc(path))
-        if not path.is_file():
-            raise RbError(f"The file must be in its final place before its track is added: {path}")
-        title = e.title or _tag_title(path) or path.stem
-        c = self.db.add_content(path, Title=title, **ADD_DEFAULTS)
+        read = path
+        if e.source is not None and not path.is_file():
+            # The copy is not in its place yet (it is made after the rehearsal): read the
+            # source, then write the final place on the row (N6).
+            read = Path(nfc(e.source)) if os.path.exists(nfc(e.source)) else Path(e.source)
+            path = Path(nfc(path))
+            if read.suffix.lower() != path.suffix.lower():
+                raise RbError(f"The source and the final place of {path.name} have different formats.")
+        if not read.is_file():
+            raise RbError(f"The file must be in its final place before its track is added: {read}")
+        title = e.title or _tag_title(read) or path.stem
+        c = self.db.add_content(read, Title=title, **ADD_DEFAULTS)
+        if read != path:
+            c.FolderPath, c.FileNameL = str(path), path.name
         self.index.add(str(c.ID), str(path))
-        return {"type": "track_add", "path": str(path), "track_id": str(c.ID), "title": title}
+        rec = {"type": "track_add", "path": str(path), "track_id": str(c.ID), "title": title}
+        if e.source is not None:
+            rec["source"] = str(e.source)
+        return rec
 
     # -- reversals written by an undo (decided in rb_undo) --------------------------------
     def relink_rows(self, r: dict) -> dict:

@@ -8,12 +8,16 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-# Action kinds. Both are mechanically a *move* (no copy, no re-encode, no
-# delete) — the kind only records intent for the review table and the report.
+# Action kinds. MOVE and QUARANTINE are mechanically a *move* (no copy, no
+# re-encode, no delete); the kind only records intent for the review table and the
+# report. COPY_IN (window ruling N6) is the one action that crosses volumes: a file
+# from outside the library is copied in, flushed, checked by SHA-256, and only then
+# is the original moved into ``<holding>/<run id>/`` (never deleted).
 MOVE = "move"            # rename / relocate a track within the library
 QUARANTINE = "quarantine"  # set a duplicate or reject aside (never deleted)
+COPY_IN = "copy_in"      # file new music: copy in, check, then the original to holding
 
-ACTION_KINDS = (MOVE, QUARANTINE)
+ACTION_KINDS = (MOVE, QUARANTINE, COPY_IN)
 
 
 @dataclass(frozen=True)
@@ -22,26 +26,34 @@ class Action:
 
     Paths are absolute. ``src`` and ``dest`` must differ. The engine guarantees
     this never overwrites an existing file, so an Action never destroys data.
+    ``holding`` (COPY_IN only, and required there) is the holding folder: the
+    original goes into ``<holding>/<run id>/`` once its copy is proved.
     """
 
     kind: str
     src: Path
     dest: Path
     reason: str
+    holding: Path | None = None
 
     def __post_init__(self) -> None:
         if self.kind not in ACTION_KINDS:
             raise ValueError(f"unknown action kind: {self.kind!r}")
         if self.src == self.dest:
             raise ValueError(f"action src and dest are identical: {self.src}")
+        if (self.kind == COPY_IN) != (self.holding is not None):
+            raise ValueError("a copy-in action, and only a copy-in action, names a holding folder")
 
     def to_dict(self) -> dict:
-        return {
+        d = {
             "kind": self.kind,
             "src": str(self.src),
             "dest": str(self.dest),
             "reason": self.reason,
         }
+        if self.holding is not None:
+            d["holding"] = str(self.holding)
+        return d
 
     @classmethod
     def from_dict(cls, data: dict) -> Action:
@@ -50,6 +62,7 @@ class Action:
             src=Path(data["src"]),
             dest=Path(data["dest"]),
             reason=data["reason"],
+            holding=Path(data["holding"]) if data.get("holding") else None,
         )
 
 

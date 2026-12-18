@@ -15,9 +15,15 @@ of it is built around the safety invariants:
 from __future__ import annotations
 
 import contextlib
+import ctypes
+import errno
+import fcntl
+import hashlib
 import os
 import shutil
+import stat
 import unicodedata
+from dataclasses import dataclass
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -36,7 +42,7 @@ from .journal import (
     new_run_id,
     write_journal,
 )
-from .model import WRITABLE_TAGS, Plan
+from .model import COPY_IN, WRITABLE_TAGS, Plan
 from .rb_db import RbSwapError
 
 
@@ -165,6 +171,250 @@ def _within(root: Path, path: Path) -> bool:
     return path_n == root_n or path_n.startswith(root_n + os.sep)
 
 
+LIBRARY_AWAY = "Plug in the drive that holds your library. Nothing was changed."
+SF_DATALESS = 0x40000000  # an iCloud placeholder: never opened (window ruling G13)
+COPY_TMP_PREFIX = ".librarian-copyin-"
+
+
+def _is_cloud_only(st: os.stat_result) -> bool:
+    return bool(getattr(st, "st_flags", 0) & SF_DATALESS)
+
+
+def _preflight_copy_in(action, root: Path) -> None:
+    """A copy-in's own checks (window ruling N6): the source is a real file on this
+    Mac, the destination is free and inside the library, the holding folder's drive
+    is there. Each refusal says what to do next."""
+    src, dest = action.src, action.dest
+    try:
+        st = os.lstat(src)
+    except OSError:
+        raise EngineError(f"{src.name} is no longer at {src.parent}. Scan again; nothing was changed.") from None
+    if _is_cloud_only(st):
+        raise EngineError(f"{src.name} is in iCloud, not on this Mac. Download it in Finder, then scan again; "
+                          "nothing was changed.")
+    if not stat.S_ISREG(st.st_mode):
+        raise EngineError(f"{src} is not a plain file (a folder or a link), so it is not filed. Nothing was changed.")
+    if not _within(root, dest) or _norm(dest) == _norm(root):
+        raise EngineError(f"The place chosen for {src.name} ({dest}) is outside your library {root}. "
+                          "Nothing was changed.")
+    if os.path.lexists(dest):
+        raise EngineError(f"A file is already at {dest}. Scan again to choose another name; nothing was changed.")
+    if not dest.parent.is_dir() and not _within(root, _nearest_existing(dest.parent)):
+        raise EngineError(LIBRARY_AWAY)
+    holding = Path(action.holding)
+    parts = holding.parts
+    away = len(parts) > 2 and parts[1] == "Volumes" and not os.path.isdir(os.path.join(*parts[:3]))
+    if not holding.is_absolute() or away:
+        raise EngineError(f"The holding folder ({holding}) cannot be reached: if it is on a drive, plug that "
+                          "drive in. Nothing was changed.")
+    if _within(root, holding):
+        raise EngineError(f"The holding folder ({holding}) is inside your library; choose one outside it. "
+                          "Nothing was changed.")
+
+
+# --- COPY-IN (window ruling N6) ----------------------------------------------------------
+_RENAME_EXCL = 0x00000004  # renamex_np: fail if the destination exists (never replaces)
+
+
+def _place_excl(tmp: Path, dest: Path) -> None:
+    """Move ``tmp`` to ``dest`` in one rename that never replaces an existing file
+    (macOS ``renamex_np`` with RENAME_EXCL). Where the drive does not support it, the
+    destination is checked free just before a plain rename (the folder is the tool's
+    own place in the library; the gap is microseconds)."""
+    try:
+        libc = ctypes.CDLL(None, use_errno=True)
+        libc.renamex_np.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint]
+    except (OSError, AttributeError):
+        libc = None
+    if libc is not None:
+        if libc.renamex_np(os.fsencode(tmp), os.fsencode(dest), _RENAME_EXCL) == 0:
+            return
+        err = ctypes.get_errno()
+        if err == errno.EEXIST:
+            raise EngineError(f"A file appeared at {dest} while filing; it was not replaced.")
+        if err not in (errno.ENOTSUP, errno.EINVAL, errno.ENOSYS):
+            raise OSError(err, os.strerror(err), str(dest))
+    if os.path.lexists(dest):
+        raise EngineError(f"A file appeared at {dest} while filing; it was not replaced.")
+    os.rename(tmp, dest)
+
+
+def _fullfsync(fd: int) -> None:
+    """F_FULLFSYNC (plain fsync does not flush the drive on macOS), falling back to fsync."""
+    try:
+        fcntl.fcntl(fd, fcntl.F_FULLFSYNC)
+    except (AttributeError, OSError):
+        os.fsync(fd)
+
+
+def _flush_dir(folder: Path) -> None:
+    fd = os.open(folder, os.O_RDONLY)
+    try:
+        _fullfsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _copy_to_temp(src: Path, tmp: Path) -> None:
+    """Copy ``src`` to a NEW file ``tmp`` (O_EXCL: never onto anything), flush it to the
+    drive, then give it the source's times and mode."""
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+    with open(src, "rb") as fi, os.fdopen(fd, "wb") as fo:
+        for chunk in iter(lambda: fi.read(1 << 20), b""):
+            fo.write(chunk)
+        fo.flush()
+        _fullfsync(fo.fileno())
+    shutil.copystat(src, tmp)
+
+
+def _free_in(folder: Path, name: str) -> Path:
+    p = folder / name
+    n = 2
+    while os.path.lexists(p):
+        p = folder / f"{Path(name).stem} ({n}){Path(name).suffix}"
+        n += 1
+    return p
+
+
+def _copy_in(i: int, entry: JournalAction, journal: Journal) -> None:
+    """One copy-in, every step journaled before it happens: copy to a hidden temp name
+    in the destination folder and flush it; move it into place without replacing
+    anything; compare the SHA-256 of the source and of the copy; then move the
+    original into ``<holding>/<run id>/``, keeping its name. When the holding folder is
+    on another drive than the original, the original stays where it is and the
+    journal says so. A failure at any step leaves the original where it was (or in
+    holding) and the run undoable."""
+    a = entry.action
+    root = journal.library_root
+    if not Path(root).is_dir():
+        raise EngineError(LIBRARY_AWAY)
+    c = entry.copy = {"step": "copying", "tmp": str(a.dest.parent / f"{COPY_TMP_PREFIX}{journal.run_id}-{i}.tmp"),
+                      "size": os.stat(a.src).st_size}
+    tmp = Path(c["tmp"])
+    write_journal(journal)
+    a.dest.parent.mkdir(parents=True, exist_ok=True)  # inside the library (preflight), which is there
+    _copy_to_temp(a.src, tmp)
+    c["step"] = "placing"
+    write_journal(journal)
+    _place_excl(tmp, a.dest)
+    _flush_dir(a.dest.parent)
+    c["step"] = "checking"
+    write_journal(journal)
+    c["src_hash"], c["copy_hash"] = _sha256(a.src), _sha256(a.dest)
+    if c["src_hash"] != c["copy_hash"]:
+        write_journal(journal)
+        raise EngineError(f"The copy of {a.src.name} in your library does not match the original, so filing "
+                          "stopped. The original was not touched.")
+    hold_dir = Path(a.holding) / journal.run_id
+    if not _same_device(a.src, hold_dir):
+        c.update(step="done", original="kept",
+                 note=f"{a.src.name} stays where it is: the holding folder is on another drive.")
+    else:
+        held = _free_in(hold_dir, a.src.name)
+        c.update(step="holding", held=str(held))
+        write_journal(journal)
+        hold_dir.mkdir(parents=True, exist_ok=True)
+        _safe_move(a.src, held)
+        c.update(step="done", original="held")
+    entry.status = DONE
+    write_journal(journal)
+
+
+@dataclass
+class _CopyBack:
+    """How the undo puts one copy-in back, decided from the disk before anything moves."""
+
+    src: Path
+    dest: Path
+    held: Path | None          # the original, when it is in the holding folder now
+    temp: Path | None          # the tool's own temp copy, when one was left
+    library_copy: bool         # the run's copy is at ``dest``
+    keep: str | None = None    # why this file is left exactly as it is (nothing moves)
+
+
+def _copy_back(entry: JournalAction) -> _CopyBack:
+    a, c = entry.action, entry.copy or {}
+    step = c.get("step")
+    tmp = Path(c["tmp"]) if c.get("tmp") else None
+    temp = tmp if (tmp is not None and tmp.name.startswith(COPY_TMP_PREFIX)
+                   and _norm(tmp.parent) == _norm(a.dest.parent) and os.path.lexists(tmp)) else None
+    held = Path(c["held"]) if c.get("held") else None
+    at_held = held is not None and os.path.lexists(held)
+    at_src = os.path.lexists(a.src)
+    placed = step in ("checking", "holding", "done") or (step == "placing" and temp is None)
+    try:
+        ours = placed and os.path.lexists(a.dest) and os.stat(a.dest).st_size == c.get("size")
+    except OSError:
+        ours = False
+    back = _CopyBack(a.src, a.dest, held if at_held else None, temp, ours)
+    if at_held and at_src:
+        back.keep = (f"{a.src.name}: another file is now at its old place ({a.src}), so the original stays in the "
+                     f"holding folder ({held}) and its copy stays in your library.")
+    elif not at_held and not at_src and step in ("holding", "done"):
+        back.keep = (f"{a.src.name}: the original is no longer in the holding folder or at its old place, so its "
+                     "copy stays in your library.")
+    elif os.path.lexists(a.dest) and placed and not ours:
+        back.keep = (f"{a.dest.name}: the file in your library is not the one this run copied in (it has "
+                     "changed since), so it stays where it is.")
+    return back
+
+
+def _undone_place(journal: Journal, root: Path, dest: Path) -> Path:
+    """Where an undo puts a library copy: the run's own "undone" folder, keeping its
+    place in the library; inside the library's hidden ".librarian-undone" folder when
+    the runs folder is on another drive."""
+    try:
+        rel = Path(os.path.relpath(dest, root))
+    except ValueError:
+        rel = Path(dest.name)
+    folder = journal.run_dir / "undone"
+    if not _same_device(_nearest_existing(dest), folder):
+        folder = Path(root) / ".librarian-undone" / journal.run_id
+    return _free_in(folder / rel.parent, rel.name)
+
+
+def _undo_copy_in(entry: JournalAction, back: _CopyBack, journal: Journal, root: Path):
+    """Put one copy-in back as decided, deleting nothing: the original to its old place,
+    the library copy into the run's "undone" folder, and an unfinished temp copy the run
+    left beside it there too (as "unfinished copy of <name>.part"). Returns (library
+    copy's place, original's place) when the copy moved, else None."""
+    c = entry.copy if entry.copy is not None else {}
+    if back.temp is not None:  # the tool's own unfinished copy: out of the library, kept
+        target = _undone_place(journal, root, back.dest.with_name(f"unfinished copy of {back.dest.name}.part"))
+        c.update(undo_step="unfinished copy set aside", unfinished=str(target))
+        write_journal(journal)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        _safe_move(back.temp, target)
+    if back.keep:
+        journal.undo_notes.append(back.keep)
+        write_journal(journal)
+        return None
+    if back.held is not None:
+        c["undo_step"] = "original back"
+        write_journal(journal)
+        _safe_move(back.held, back.src)
+    moved = None
+    if back.library_copy:
+        target = _undone_place(journal, root, back.dest)
+        c.update(undo_step="library copy set aside", undone=str(target))
+        write_journal(journal)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        _safe_move(back.dest, target)
+        moved = (str(back.dest), str(back.src))
+    c["undo_step"] = "done"
+    entry.status = REVERTED
+    write_journal(journal)
+    return moved
+
+
 def preflight(plan: Plan) -> None:
     """Validate the whole plan before any change. Raises EngineError on the
     first problem, guaranteeing an all-or-nothing-safe apply.
@@ -190,8 +440,17 @@ def preflight(plan: Plan) -> None:
     # Keys are case-normalised so a case-only collision can't slip through on a
     # case-insensitive volume.
     seen_dests: dict[str, Path] = {}
+    if any(a.kind == COPY_IN for a in plan.actions) and not root.is_dir():
+        raise EngineError(LIBRARY_AWAY)
     for action in plan.actions:
         src, dest = action.src, action.dest
+        if action.kind == COPY_IN:
+            _preflight_copy_in(action, root)
+            key = _norm(dest)
+            if key in seen_dests:
+                raise EngineError(f"two actions target the same destination {dest}: {seen_dests[key]} and {src}")
+            seen_dests[key] = src
+            continue
         if not src.exists():
             raise EngineError(f"planned source does not exist: {src}")
         # Containment: never move into or out of anywhere but the library root.
@@ -248,7 +507,9 @@ def _backup_sources(plan: Plan, run_dir: Path, full: bool) -> dict:
         sources = [p for p in root.rglob("*") if p.is_file()]
     else:
         # Both moved files and tag-repaired files are at risk; back up each once.
-        sources = [a.src for a in plan.actions] + [t.path for t in (plan.tag_edits or [])]
+        # (A copy-in never touches its original until the copy is proved, then keeps it.)
+        sources = ([a.src for a in plan.actions if a.kind != COPY_IN]
+                   + [t.path for t in (plan.tag_edits or [])])
         seen: set[str] = set()
         sources = [s for s in sources if not (_norm(s) in seen or seen.add(_norm(s)))]
     copied = 0
@@ -266,7 +527,8 @@ def _backup_sources(plan: Plan, run_dir: Path, full: bool) -> dict:
 
 
 def apply_plan(plan: Plan, runs_dir: Path, *, backup: bool = True, full_backup: bool = False,
-               rb_live: Path | None = None, rb_probes=None, notices: list | None = None) -> Journal:
+               rb_live: Path | None = None, rb_probes=None, notices: list | None = None,
+               progress=None) -> Journal:
     """Execute a reviewed plan, journaling every step. Returns the Journal.
 
     ``backup`` (default on) copies every file the plan touches into the run's
@@ -279,7 +541,8 @@ def apply_plan(plan: Plan, runs_dir: Path, *, backup: bool = True, full_backup: 
     moves, verify, swap last. ``rb_live``/``rb_probes`` are for tests; by default the
     library is located from Rekordbox's own settings and the real probes are used.
     ``notices``, when given, receives a plain sentence per unfinished run settled first
-    (W10: say plainly what was found).
+    (W10: say plainly what was found). ``progress(done, total, label)``, when given, is
+    called before each file.
     """
     preflight(plan)
     from . import rb_run
@@ -287,13 +550,13 @@ def apply_plan(plan: Plan, runs_dir: Path, *, backup: bool = True, full_backup: 
     if plan.rekordbox_db:  # one database run at a time, between processes, until it returns
         with rb_run.locked(rb_run.locate(rb_live)):
             return _apply_plan(plan, runs_dir, backup=backup, full_backup=full_backup, rb_live=rb_live,
-                               rb_probes=rb_probes, notices=notices)
+                               rb_probes=rb_probes, notices=notices, progress=progress)
     return _apply_plan(plan, runs_dir, backup=backup, full_backup=full_backup, rb_live=rb_live,
-                       rb_probes=rb_probes, notices=notices)
+                       rb_probes=rb_probes, notices=notices, progress=progress)
 
 
 def _apply_plan(plan: Plan, runs_dir: Path, *, backup: bool, full_backup: bool, rb_live, rb_probes,
-                notices) -> Journal:
+                notices, progress=None) -> Journal:
     from . import rb_run
 
     found = rb_run.settle_before(runs_dir, plan.library_root, live=rb_live)  # W10, before any run
@@ -375,7 +638,12 @@ def _apply_plan(plan: Plan, runs_dir: Path, *, backup: bool, full_backup: bool, 
             tedit.status = DONE
             write_journal(journal)
 
-        for entry in journal.actions:
+        for i, entry in enumerate(journal.actions):
+            if progress is not None:
+                progress(i, len(journal.actions), entry.action.src.name)
+            if entry.action.kind == COPY_IN:
+                _copy_in(i, entry, journal)
+                continue
             # A crash in the tiny window between os.rename and this flush can leave
             # a completed move recorded as PENDING. We don't add a pre-move flush
             # (a second write per action, and a new action state to serialize);
@@ -519,6 +787,8 @@ def _undo_run(run_id: str, runs_dir: Path, run_dir: Path, *, library_root, rb_li
         """
         if entry.status == DONE:
             return True
+        if entry.action.kind == COPY_IN:  # any step journaled: something may have happened
+            return entry.status == PENDING and entry.copy is not None
         if entry.status == PENDING:
             try:
                 return entry.action.dest.exists() and not entry.action.src.exists()
@@ -527,7 +797,15 @@ def _undo_run(run_id: str, runs_dir: Path, run_dir: Path, *, library_root, rb_li
         return False
 
     for entry in journal.actions:
-        if _applied(entry):
+        if _applied(entry) and entry.action.kind == COPY_IN:
+            # A copy-in's original lives outside the library: only the library copy must
+            # be inside it, and the original's holding place inside <holding>/<run id>.
+            held = (entry.copy or {}).get("held")
+            hold_dir = Path(entry.action.holding or "/nonexistent") / journal.run_id
+            if not _within(root, entry.action.dest) or (held and _norm(Path(held).parent) != _norm(hold_dir)):
+                raise EngineError(f"refusing undo: a copy-in escapes the library root {root} or its holding "
+                                  f"folder: {entry.action.dest}")
+        elif _applied(entry):
             if not _within(root, entry.action.src) or not _within(root, entry.action.dest):
                 raise EngineError(
                     f"refusing undo: action escapes library root {root}: {entry.action.src}"
@@ -543,14 +821,28 @@ def _undo_run(run_id: str, runs_dir: Path, run_dir: Path, *, library_root, rb_li
         raise EngineError(f"refusing undo: the rekordbox XML restore names a database "
                           f"({journal.rekordbox['original']}); a database is never restored by copy")
 
+    # Copy-ins: how each goes back is decided from the disk now, before anything moves.
+    copy_backs = {i: _copy_back(e) for i, e in enumerate(journal.actions)
+                  if e.action.kind == COPY_IN and _applied(e)}
+    by_dest = {(_norm(journal.actions[i].action.dest), _norm(journal.actions[i].action.src)): i for i in copy_backs}
+
     db_report = None
     if journal.rekordbox_db is not None:
         def move_back(files_back) -> list:
             for frm, to in files_back:
+                if (_norm(Path(frm)), _norm(Path(to))) in by_dest:
+                    continue  # a copy-in: checked above
                 if not _within(root, Path(frm)) or not _within(root, Path(to)):
                     raise EngineError(f"refusing undo: a move escapes library root {root}: {frm}")
             moved = []
             for frm, to in files_back:
+                i = by_dest.get((_norm(Path(frm)), _norm(Path(to))))
+                if i is not None:
+                    if journal.actions[i].status != REVERTED:
+                        done = _undo_copy_in(journal.actions[i], copy_backs[i], journal, root)
+                        if done:
+                            moved.append(done)
+                    continue
                 frm, to = Path(frm), Path(to)
                 if frm.exists():
                     _safe_move(frm, to)
@@ -564,8 +856,10 @@ def _undo_run(run_id: str, runs_dir: Path, run_dir: Path, *, library_root, rb_li
             return moved
 
         try:
+            copy_ins = {_norm(journal.actions[i].action.dest): {"src": str(journal.actions[i].action.src),
+                                                               "keep": b.keep} for i, b in copy_backs.items()}
             db_report = rb_run.undo_db(journal, runs_dir, move_back=move_back, live=rb_live,
-                                       probes=rb_probes)
+                                       probes=rb_probes, copy_ins=copy_ins)
         except RbSwapError as exc:
             raise DbSwapError(run_id, journal, exc) from exc
 
@@ -576,7 +870,7 @@ def _undo_run(run_id: str, runs_dir: Path, run_dir: Path, *, library_root, rb_li
     if db_report is None and journal.rekordbox_db is not None:
         lines = []
         for i, entry in enumerate(journal.actions):
-            if _applied(entry):
+            if _applied(entry) and entry.action.kind != COPY_IN:  # (copy-ins: decided above)
                 why = rb_undo.cannot_go_back(str(entry.action.dest), str(entry.action.src))
                 if why:
                     kept.add(i)
@@ -590,6 +884,10 @@ def _undo_run(run_id: str, runs_dir: Path, run_dir: Path, *, library_root, rb_li
     for i, entry in reversed(list(enumerate(journal.actions))):
         if i in kept:
             continue
+        if db_report is None and i in copy_backs:
+            if entry.status != REVERTED:
+                _undo_copy_in(entry, copy_backs[i], journal, root)
+            continue
         if db_report is None and _applied(entry):
             if (journal.rekordbox_db is not None and entry.status == DONE
                     and entry.action.src.exists() and not entry.action.dest.exists()):
@@ -602,6 +900,12 @@ def _undo_run(run_id: str, runs_dir: Path, run_dir: Path, *, library_root, rb_li
             _safe_move(entry.action.dest, entry.action.src)
             entry.status = REVERTED
             write_journal(journal)
+
+    if db_report:
+        for line in db_report.get("left_alone", []):
+            if line not in journal.undo_notes:
+                journal.undo_notes.append(line)
+        write_journal(journal)
 
     # Files are back at their original paths now, so restore their tags to the
     # pre-run values the journal captured (a recorded None deletes a tag that was

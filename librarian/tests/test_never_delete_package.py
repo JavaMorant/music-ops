@@ -32,8 +32,9 @@ _MODULE_CALLS = {
     "os": {"remove", "unlink", "rmdir", "removedirs", "rename", "renames", "replace", "truncate"},
     "shutil": {"rmtree", "move", "copy", "copy2", "copyfile", "copytree"},
 }
-# Methods (Path and friends) that delete or move/replace a file.
-_METHODS = {"unlink", "rmdir", "rename", "rmtree"}
+# Methods (Path and friends) that delete or move/replace a file. renamex_np is the
+# macOS rename reached through ctypes (copy-in's no-replace rename): it moves a file.
+_METHODS = {"unlink", "rmdir", "rename", "rmtree", "renamex_np"}
 # Path.replace(target) takes one argument; str.replace(old, new) takes two.
 
 
@@ -116,6 +117,17 @@ ALLOWED: dict[tuple[str, str, str], tuple[int, str]] = {
         1,
         "undo puts back the rekordbox XML this run rewrote (only if journal says "
         "rewritten), from its own backup; an XML, never audio",
+    ),
+    # COPY-IN (window ruling N6), read 18 Dec 2026.
+    ("engine.py", "_place_excl", ".renamex_np()"): (
+        1,
+        "moves the copy-in's own hidden temp copy into its place with RENAME_EXCL: the "
+        "kernel refuses when anything is at the destination, so it never replaces a file",
+    ),
+    ("engine.py", "_place_excl", "os.rename"): (
+        1,
+        "only where the drive cannot do RENAME_EXCL: the destination is checked free just "
+        "before renaming the copy-in's own temp copy into the library",
     ),
     ("journal.py", "write_journal", "os.replace"): (
         1,
@@ -259,13 +271,14 @@ def test_the_detector_sees_each_kind_of_call(tmp_path: Path):
         "def f(p, q):\n"
         "    os.remove(p); os.unlink(p); sh.rmtree(p); sh.move(p, q); os.rename(p, q)\n"
         "    Path(p).unlink(); Path(p).rename(q); Path(p).replace(q); os.replace(p, q)\n"
+        "    libc.renamex_np(p, q, 4)\n"
         "    'a-b'.replace('-', ' ')\n",
         encoding="utf-8",
     )
     labels = sorted(label for _, label in _sites(src))
     assert labels == sorted([
         "os.remove", "os.unlink", "shutil.rmtree", "shutil.move", "os.rename",
-        ".unlink()", ".rename()", ".replace()", "os.replace",
+        ".unlink()", ".rename()", ".replace()", "os.replace", ".renamex_np()",
     ])
 
 

@@ -21,7 +21,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from .rb_db import (
-    OUT_NOT_SWAPPED, OUT_SWAPPED, OUT_UNDO_PARTIAL, SWAP_TMP_PREFIX, PathIndex, fold, holds, is_noop,
+    OUT_NOT_SWAPPED, OUT_SWAPPED, OUT_UNDO_PARTIAL, SWAP_TMP_PREFIX, PathIndex, fold, holds, is_noop, nfc,
     sha256_file, snapshot,
 )
 
@@ -175,15 +175,36 @@ def _one(q, sql: str, params: dict):
     return rows[0] if rows else None
 
 
-def plan_undo(section: dict, q) -> UndoPlan:
+def plan_undo(section: dict, q, copy_ins: dict | None = None) -> UndoPlan:
     """Decide, per edit and by its current value, what an undo reverses (newest edit
-    first). Only the compared field counts; timestamps and counters never do."""
+    first). Only the compared field counts; timestamps and counters never do.
+
+    ``copy_ins`` (window ruling N6): folded library place -> {"src", "keep"} for each
+    file the run copied in, as the engine decided from the disk. Such a file goes back
+    unless ``keep`` says why not; a row the run created for it is one of its rows: it
+    is pointed back at the original's restored place (W13), compared on FolderPath like
+    a relink, and it decides with the file's other rows whether the file goes back."""
     plan = UndoPlan()
     index = None
+    copy_ins = copy_ins or {}
+    created: dict[str, list[dict]] = {}
+    for r in section.get("edits", []):
+        if r["type"] == "track_add" and fold(r["path"]) in copy_ins:
+            src = nfc(copy_ins[fold(r["path"])]["src"])
+            created.setdefault(fold(r["path"]), []).append({
+                "id": r["track_id"], "old_folder_path": src, "old_file_name": src.rsplit("/", 1)[-1],
+                "new_folder_path": r["path"], "new_file_name": r["path"].rsplit("/", 1)[-1]})
     for r in reversed(section.get("edits", [])):
         if r["type"] == "relink":  # every row, journaled or not, by path (W13 with W15)
             index = index or PathIndex(q("SELECT ID, FolderPath FROM djmdContent"))
-            _Planner.relink(plan, q, r, index)
+            copy = copy_ins.get(fold(r["new_path"]))
+            if copy is not None:
+                if copy.get("keep"):
+                    plan.files_kept.append(r["new_path"])
+                    plan.left_alone.append(copy["keep"])
+                    continue
+                r = {**r, "rows": list(r["rows"]) + created.get(fold(r["new_path"]), [])}
+            _Planner.relink(plan, q, r, index, copied_in=copy is not None)
         else:
             getattr(_Planner, r["type"], _Planner.unknown)(plan, q, r)
     return plan
@@ -191,7 +212,7 @@ def plan_undo(section: dict, q) -> UndoPlan:
 
 class _Planner:
     @staticmethod
-    def relink(plan: UndoPlan, q, r: dict, index: PathIndex | None = None) -> None:
+    def relink(plan: UndoPlan, q, r: dict, index: PathIndex | None = None, *, copied_in: bool = False) -> None:
         mine = {row["id"] for row in r["rows"]}
         others = [c for c in (index.at(r["new_path"]) if index else []) if c not in mine]
         if others and os.path.exists(r["new_path"]):
@@ -202,7 +223,9 @@ class _Planner:
             plan.left_alone += [f"{r['new_path']} stays where it is: Rekordbox track {c}, which this "
                                 "run did not change, now points at it." for c in others]
             return
-        why = cannot_go_back(r["new_path"], r["old_path"])
+        # (A copy-in's places were judged by the engine: its original may rightly still
+        # sit at the old place, when the holding folder was on another drive.)
+        why = None if copied_in else cannot_go_back(r["new_path"], r["old_path"])
         if why:  # nothing has moved yet: keep this file, its rows are not relinked
             plan.files_kept.append(r["new_path"])
             plan.left_alone.append(why)
@@ -266,10 +289,12 @@ class _Planner:
 
     @staticmethod
     def track_add(plan: UndoPlan, q, r: dict) -> None:
-        # In this step a run never moves a file it adds a row for (W14.5), so the row
-        # already points at the file's place; the undo of the move run relinks it.
+        # A file it moved never gets a row in the same run (W14.5), so the row already
+        # points at the file's place; a copied-in file's row is pointed back at the
+        # original with that file's relink (plan_undo).
         plan.remove_in_rekordbox.append({"track_id": r["track_id"], "path": r["path"]})
-        plan.notes.append(f"The track added for {r['path']} stays; remove it inside Rekordbox if you want.")
+        plan.notes.append(f"The track added for {r['path']} stays in your Collection; remove it inside "
+                          "Rekordbox if you want.")
 
     @staticmethod
     def repoint(plan: UndoPlan, q, r: dict) -> None:

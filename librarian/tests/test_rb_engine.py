@@ -416,8 +416,8 @@ def test_engine_keeps_safe_move_for_db_undo(lib, live, runs, monkeypatch):
     journal = _apply(_plan(lib, edits=False), runs, live)
     real_plan = rb_undo.plan_undo
 
-    def plan_then_a_file_appears(section, q):
-        plan = real_plan(section, q)
+    def plan_then_a_file_appears(section, q, **kw):
+        plan = real_plan(section, q, **kw)
         make_file(lib / "a.mp3", b"someone put a file here")
         return plan
 
