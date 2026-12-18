@@ -72,7 +72,12 @@ class MetaCache:
             "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, path TEXT, size INTEGER, "
             "mtime_ns INTEGER, artist TEXT, title TEXT, genre TEXT, bpm TEXT, key_ TEXT, "
             "bitrate_kbps INTEGER, lossless INTEGER, length_s REAL)")
+        # L7: where the audio starts, its length and its SHA-256 (NULLs: "cannot tell")
+        self._con.execute(
+            "CREATE TABLE IF NOT EXISTS ident (key TEXT PRIMARY KEY, path TEXT, size INTEGER, "
+            "mtime_ns INTEGER, start INTEGER, length INTEGER, sha256 TEXT)")
         self._con.commit()
+        self.identified = 0  # how many files had their audio read (tests use it)
 
     def close(self) -> None:
         with self._lock:
@@ -113,6 +118,35 @@ class MetaCache:
                  vals["bpm"], vals["key"], vals["bitrate_kbps"], int(vals["lossless"]), vals["length_s"]))
             self._con.commit()
         return {**base, **vals, "cloud": False, "cached": False}
+
+    def identity(self, path: Path, *, identify: Callable | None = None):
+        """``audioid.audio_identity`` of ``path`` through the cache (window ruling L7), by
+        (path, size, modified time): a file whose size or time has changed is worked out
+        again. None ("cannot tell") is kept too. A cloud-only file is never opened."""
+        from .audioid import Identity, audio_identity
+
+        path = Path(path)
+        try:
+            st = os.lstat(path)
+        except OSError:
+            return None
+        if is_cloud_only(path, st):
+            return None
+        k = norm_key(path)
+        with self._lock:
+            row = self._con.execute("SELECT size, mtime_ns, start, length, sha256 FROM ident WHERE key = ?",
+                                    (k,)).fetchone()
+        if row is not None and row[0] == st.st_size and row[1] == st.st_mtime_ns:
+            return Identity(row[0], row[1], row[2], row[3], row[4]) if row[4] else None
+        self.identified += 1
+        got = (identify or audio_identity)(path)
+        size, mtime = (got.size, got.mtime_ns) if got is not None else (st.st_size, st.st_mtime_ns)
+        with self._lock:
+            self._con.execute("INSERT OR REPLACE INTO ident VALUES (?,?,?,?,?,?,?)",
+                              (k, str(path), size, mtime, got.audio_start if got else None,
+                               got.audio_length if got else None, got.sha256 if got else None))
+            self._con.commit()
+        return got
 
     def count(self) -> int:
         with self._lock:
