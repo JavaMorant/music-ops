@@ -797,23 +797,40 @@ def _changed(was: str, d, keep: Path, at: str) -> str:
     return f"Rekordbox or the files changed since the preview, so {done}. Build the preview again."
 
 
-def clear_items(pairs, facts, identity=None, *, expect: dict | None = None, at: str = "preview",
-                progress=lambda *a: None) -> tuple[list[ClearItem], list[tuple[Path, str]]]:
+def _more_behind(n: int) -> str:
+    """Why a copy is left out at apply because more of its cues would now stay behind than
+    the preview showed (L4, L7)."""
+    cues = f"{n} cue" if n == 1 else f"{n} cues"
+    return (f"Since the preview, its Rekordbox entry has {cues} that the copy that stays does not have. Cues do "
+            f"not move: {'it' if n == 1 else 'they'} would stay with this entry in the holding folder, so this copy "
+            "was not cleared. Build the preview again to see it.")
+
+
+def clear_items(pairs, facts, identity=None, *, expect: dict | None = None, lacking: dict | None = None,
+                at: str = "preview", progress=lambda *a: None) -> tuple[list[ClearItem], list[tuple[Path, str]]]:
     """``(row id, copy, library copy)`` ticked to be cleared -> what clearing does with each
     (``clearing.decide`` on the ticked set: L2 to L4), and ``(copy, why)`` for the ones left
     out: the Collection rule, and a copy whose decision is not the one ``expect`` (row id ->
     kind) says. At the preview only a copy that was to take its library copy is held to
-    it (L7: a pair that no longer matches is left out); at apply every change is. The rest
-    are decided again without the ones left out, so nothing else changes."""
-    expect, pairs, left = dict(expect or {}), list(pairs), []
+    it (L7: a pair that no longer matches is left out); at apply every change is, and so
+    is a copy that would now leave more cues behind than ``lacking`` (row id -> the
+    preview's count) says (L4: what he was shown is what he ticked). The rest are decided
+    again without the ones left out, so nothing else changes."""
+    expect, lacking, pairs, left = dict(expect or {}), dict(lacking or {}), list(pairs), []
     while True:
         decided = decide(pairs, facts, identity, progress=progress)
-        off = [p for p in pairs if p[0] in expect and decided[p[0]].kind != expect[p[0]]
-               and (at == "apply" or expect[p[0]] == TAKE)]
+        off = []
+        for rid, src, keep in pairs:
+            d = decided[rid]
+            if rid in expect and d.kind != expect[rid] and (at == "apply" or expect[rid] == TAKE):
+                off.append((rid, src, _changed(expect[rid], d, keep, at)))
+            elif at == "apply" and rid in lacking and d.lacking > lacking[rid]:
+                off.append((rid, src, _more_behind(d.lacking)))
         if not off:
             break
-        left += [(src, _changed(expect[rid], decided[rid], keep, at)) for rid, src, keep in off]
-        pairs = [p for p in pairs if p not in off]
+        left += [(src, why) for _rid, src, why in off]
+        gone = {rid for rid, _src, _why in off}
+        pairs = [p for p in pairs if p[0] not in gone]
     items = []
     for rid, src, keep in pairs:
         d = decided[rid]

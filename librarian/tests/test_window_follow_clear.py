@@ -290,6 +290,70 @@ def test_a_pair_that_no_longer_matches_is_left_out_and_nothing_else_changes(tmp_
     assert row["clear_kind"] == C.PLAIN and not row["clear_all"] and "do not hold the same audio" in row["clear_warn"]
 
 
+def test_a_cue_added_after_the_preview_leaves_the_copy_out_at_apply(tmp_path, home, pair):
+    """L4 and L7: the preview showed nothing left behind (both entries carry hot cue A, so
+    the whole-group tick ticked it); he then adds a hot cue in Rekordbox to the Downloads
+    entry. Clearing it now would leave that cue on the spare entry (his library copy is not
+    the same size, so its entry cannot take it), so at apply the copy is left out with a
+    sentence, and nothing changes."""
+    lib, live, a, b = pair
+    mp3(b, 240.1, artist="Ana Sol", title="Song", genre="House")  # a few frames longer: not the same size
+    assert a.stat().st_size != b.stat().st_size
+    c = sqlite3.connect(live)
+    _seed(c, "djmdCue", ID="cue-10", ContentID="10", InMsec=1000, OutMsec=-1, Kind=1, Comment="1.1Bars", UUID="u-q10")
+    c.commit()
+    c.close()
+    client, ctx = _client(tmp_path, library=lib, live=live, home=home)
+    row = _rows(_scan(client))[SONG]
+    assert row["clear_kind"] == C.PLAIN and row["clear_all"] and not row["clear_warn"]
+    client.post("/api/newmusic/clear-all", json={"ticked": True})
+    p = client.post("/api/newmusic/preview").json()
+    assert [(x["kind"], x["warn"]) for x in p["clears"]] == [(C.PLAIN, None)]
+    c = sqlite3.connect(live)  # a Rekordbox session: hot cue C at 90 s on the Downloads entry only
+    _seed(c, "djmdCue", ID="cue-20-new", ContentID="20", InMsec=90000, OutMsec=-1, Kind=3, Comment="",
+          UUID="u-q20n")
+    c.commit()
+    c.close()
+    before = _state(live)
+    r = _file(client, p["id"])
+    assert not r["ok"] and r.get("cleared", 0) == 0
+    assert {"name": SONG, "why": (
+        "Since the preview, its Rekordbox entry has 1 cue that the copy that stays does not have. Cues do not "
+        "move: it would stay with this entry in the holding folder, so this copy was not cleared. Build the "
+        "preview again to see it.")} in r["left_alone"]
+    assert a.exists() and _state(live) == before
+    assert not list(ctx.settings.holding.glob("*/*"))
+
+
+def test_apply_leaves_out_a_copy_whose_cues_left_behind_rose_since_the_preview(files):
+    """The same at unit level: a copy the preview showed leaving 1 cue behind (he ticked
+    it himself) is left out when 2 would now stay behind; one that still leaves 1 (or
+    fewer) goes ahead."""
+    a, b = files("dl.mp3"), files("lib.mp3", 900)
+    mine = tf("20", a, cues=[HOT_A, (2, 60000, 0, "")], playlists=2)
+    theirs = tf("10", b, cues=[(1, 1000, 0, "1.1Bars")])
+    facts = Facts({a: [mine], b: [theirs]})
+    from librarian.window.newmusic import clear_items
+
+    items, left = clear_items([("r1", a, b)], facts, lambda p: None, expect={"r1": C.PLAIN},
+                              lacking={"r1": 1}, at="apply")
+    assert [(i.kind, i.lacking) for i in items] == [(C.PLAIN, 1)] and left == []
+    items, left = clear_items([("r1", a, b)], facts, lambda p: None, expect={"r1": C.PLAIN},
+                              lacking={"r1": 0}, at="apply")
+    assert items == [] and left == [(a, "Since the preview, its Rekordbox entry has 1 cue that the copy that stays "
+                                        "does not have. Cues do not move: it would stay with this entry in the "
+                                        "holding folder, so this copy was not cleared. Build the preview again to "
+                                        "see it.")]
+    facts.entries[str(a)] = [tf("20", a, cues=[HOT_A, (2, 60000, 0, ""), (3, 90000, 0, "")], playlists=2)]
+    items, left = clear_items([("r1", a, b)], facts, lambda p: None, expect={"r1": C.PLAIN},
+                              lacking={"r1": 1}, at="apply")
+    assert items == [] and left[0][1].startswith("Since the preview, its Rekordbox entry has 2 cues that")
+    # at the preview the scan's view is not held (his own ticks decide which copy stays)
+    items, left = clear_items([("r1", a, b)], facts, lambda p: None, expect={"r1": C.PLAIN},
+                              lacking={"r1": 0}, at="preview")
+    assert [(i.kind, i.lacking) for i in items] == [(C.PLAIN, 2)] and left == []
+
+
 def test_the_preview_leaves_out_a_take_that_no_longer_matches(tmp_path, home, pair):
     lib, live, a, b = pair
     client, ctx = _client(tmp_path, library=lib, live=live, home=home)

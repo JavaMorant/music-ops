@@ -136,8 +136,9 @@ def revalidate_clears(ctx, clears) -> tuple[list, list[dict]]:
     """Under the apply lock: which ticked copies can still be cleared (N8), decided again
     from what Rekordbox knows now and from the audio as it is now (L2 to L4, L7: a file
     whose size or modified time has changed is read again). A copy whose decision is not
-    the preview's is left out with a sentence, and the rest are decided again without it,
-    so nothing else changes. Returns ``[(preview item, item now)]`` and the left out."""
+    the preview's, or that would now leave more cues behind than the preview showed, is
+    left out with a sentence, and the rest are decided again without it, so nothing else
+    changes. Returns ``[(preview item, item now)]`` and the left out."""
     facts = ctx.facts.current() if ctx.facts.live_db() is not None else None
     good, left_out = [], []
     for c in clears:
@@ -155,7 +156,8 @@ def revalidate_clears(ctx, clears) -> tuple[list, list[dict]]:
             continue
         good.append(c)
     now, left = clear_items([(c.row_id, c.src, c.keep) for c in good], facts, ctx.cache().identity,
-                            expect={c.row_id: c.kind for c in good}, at="apply")
+                            expect={c.row_id: c.kind for c in good}, lacking={c.row_id: c.lacking for c in good},
+                            at="apply")
     by = {i.row_id: i for i in now}
     left_out += [{"name": src.name, "why": why} for src, why in left]
     return [(c, by[c.row_id]) for c in good if c.row_id in by], left_out
