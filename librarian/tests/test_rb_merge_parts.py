@@ -152,7 +152,7 @@ def test_a_rekordbox_session_since_rating_changed_and_plays_lowered_are_left_alo
     u = _undo(j, lib, live)
     assert _stats(live) == (3, 4)
     notes = " ".join(u.undo_notes)
-    assert "Play count of track 10 left alone" in notes and "Rating of track 10 left alone" in notes
+    assert "The play count of" in notes and "The rating of" in notes and "track 10" not in notes
 
 
 def test_a_going_row_deleted_in_rekordbox_since_leaves_its_plays_with_the_row_that_stays(lib, live):
@@ -165,7 +165,8 @@ def test_a_going_row_deleted_in_rekordbox_since_leaves_its_plays_with_the_row_th
     u = _undo(j, lib, live)
     assert u.status == UNDONE and _stats(live) == (3, 5)
     assert all((lib / COPIES[k][0]).exists() for k in "ABC")
-    assert any("Track 30 was deleted in Rekordbox since the run, so its plays stay with track 10" in n
+    assert any("was deleted in Rekordbox since the run, so its plays stay with the copy that stays" in n
+               and n.startswith('The entry of "') and "track" not in n.lower()
                for n in u.undo_notes), u.undo_notes
 
 

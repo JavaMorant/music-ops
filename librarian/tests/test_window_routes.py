@@ -273,6 +273,9 @@ def test_runs_lists_newest_first_with_unfinished_and_broken_runs_shown_plainly(t
     assert old["what"] == "Moved or renamed 2 files." and old["status_words"] == "Done." and not old["undoable"]
     assert old["when"] == "01 Dec 2026, 10:00"
     assert broken["broken"] and "cannot be read" in broken["what"] and not broken["undoable"]
+    # what he can do, never "ask for help" (polish list); the folder by its name, not its whole path
+    assert "move its folder (20261204-100000-dddddd) out of the runs folder" in broken["status_words"]
+    assert "ask for help" not in broken["status_words"].lower() and str(runs) not in broken["status_words"]
     home = client.get("/api/home").json()
     assert [r["run_id"] for r in home["runs"]] == ids[:3]
 

@@ -194,7 +194,7 @@ def test_undo_after_a_rekordbox_session_reverses_only_what_is_untouched(lib, liv
     assert "A My Tag that the run moved was removed in Rekordbox since the run." in notes  # (no tag row named here)
     assert "A history entry that the run moved was changed in Rekordbox since the run." in notes
     assert "m3" not in notes and "h2" not in notes  # never a database ID (G10)
-    assert "has that My Tag again" in notes
+    assert 'The entry of "COPY.mp3" has a My Tag again since the run' in notes
 
 
 def test_a_going_row_deleted_since_leaves_its_tags_and_history_with_the_copy_that_stays(lib, live, runs):
@@ -205,7 +205,7 @@ def test_a_going_row_deleted_since_leaves_its_tags_and_history_with_the_copy_tha
     assert tags["m3"] == ("20", "901", 1)  # 20 still exists: back
     assert tags["m5"] == ("10", "902", 1) and hist["h3"] == ("10", "800", 2)  # 21 was deleted: they stay
     assert hist["h1"][0] == hist["h2"][0] == "20"
-    assert "Track 21 was deleted in Rekordbox since the run" in " ".join(u.undo_notes)
+    assert 'The entry of "COPY.mp3" was deleted in Rekordbox since the run' in " ".join(u.undo_notes)
 
 
 def test_tags_only_and_history_only(lib, live, runs):

@@ -128,6 +128,12 @@ _DB_WORDS = {
 }
 
 
+BROKEN_WORDS = ("Its record cannot be read, so it cannot be undone, and neither can the runs before it while it is "
+                "in the runs folder. Nothing was changed by looking. If you are sure it did not change Rekordbox, "
+                "move its folder ({rid}) out of the runs folder, \".librarian-runs\" next to your library folder "
+                "(in Finder, Cmd-Shift-. shows hidden folders), for example to the Desktop, then reload this page.")
+
+
 def _status_words(j) -> str:
     """The run's state. After an undo, what the undo did, from its record (U2): never
     "the rest was put back" when nothing was."""
@@ -219,8 +225,7 @@ def list_window_runs(ctx: WindowContext, *, settle: bool = True) -> dict:
     for b in broken:
         rid = Path(b.path).parent.name
         rows.append({"run_id": rid, "status": "broken", "when": _when(rid),
-                     "status_words": "Its record cannot be read, so it and the runs before it cannot be undone "
-                                     "from here. Ask for help before undoing anything.",
+                     "status_words": BROKEN_WORDS.format(rid=rid),
                      "what": "This run's record cannot be read.",
                      "rekordbox": None, "unfinished": False, "broken": True, "undoable": False,
                      "undo_refusal": None, "undo_question": None, "undo_lines": [], "undo_notes": []})
@@ -447,8 +452,8 @@ def install(app: FastAPI, ctx: WindowContext) -> None:
             if not runs:
                 raise HTTPException(409, "There are no runs to undo.")
             if runs[0]["broken"]:
-                raise HTTPException(409, "The newest run's record cannot be read, so nothing can be undone from "
-                                         "here. Ask for help before undoing anything.")
+                raise HTTPException(409, "The newest run's record cannot be read, so nothing can be undone. "
+                                         + BROKEN_WORDS.format(rid=runs[0]["run_id"]).split(". ", 1)[1])
             if newest is None:
                 raise HTTPException(409, "Every run here has already been undone. Nothing was changed.")
             raise HTTPException(409, "Only the newest run that is not undone can be undone from here. "

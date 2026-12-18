@@ -10,6 +10,7 @@ to the stand-in live file with plain SQL after the run.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -179,8 +180,9 @@ def test_undo_after_a_rekordbox_session_reverses_only_what_is_untouched(lib, liv
     assert _entries(live, P2) == [("30", 1)]  # he changed it: left alone
     assert _entries(live, P3) == [("21", 1)]  # put back, at the end: the playlist is shorter now
     notes = " ".join(u.undo_notes)
-    assert "Rating of track 10 left alone" in notes and "changed since the run" in notes
-    assert "end of playlist" in notes
+    assert "The rating of" in notes and "stays as it is: it was changed in Rekordbox since the run" in notes
+    assert not re.search(r"track \d|playlist \d|entry \d", notes, re.I)  # named, never by a database ID (G10)
+    assert 'went back at the end of the playlist "Closing" (place 1, not 2)' in notes
 
 
 def test_plays_lower_than_what_was_added_are_left_alone(lib, live, runs):
@@ -188,7 +190,7 @@ def test_plays_lower_than_what_was_added_are_left_alone(lib, live, runs):
     sql(live, "UPDATE djmdContent SET DJPlayCount = 2 WHERE ID = '10'")
     u = _undo(j, runs, live, lib)
     assert _stats(live, "10") == (2, 2)  # rating back (untouched), plays left alone
-    assert any("Play count of track 10 left alone" in n for n in u.undo_notes)
+    assert any(n.startswith("The play count of") and "lower now than what the run added" in n for n in u.undo_notes)
 
 
 def test_a_copy_in_several_playlists_and_one_holding_both_with_a_twin_entry(lib, live, runs):

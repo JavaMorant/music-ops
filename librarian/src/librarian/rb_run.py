@@ -511,14 +511,20 @@ def undo_db(journal: Journal, runs_dir: Path, *, move_back, live: Path | None = 
     try:  # up to the moves nothing has moved and the live library is untouched
         run.prepare()  # records the undo's section only once it has passed
         with run.read_backup() as q:
-            plan = rb_undo.plan_undo(section, q, copy_ins=copy_ins)
+            plan = rb_undo.plan_undo(section, q, copy_ins=copy_ins, where=rb_undo.places_of(journal))
+            named = rb_undo._Named(q, rb_undo._file_names(section))
+            said = {(str(r["playlist_id"]), str(r["row"].get("ContentID"))):
+                    (rb_undo.copy_words(named, r["row"].get("ContentID")), rb_undo.playlist_words(q, r["playlist_id"]))
+                    for r in plan.reversals if r["type"] == "entry_reinsert"}
         run.section["undo_plan"] = plan.to_dict()
         done = run.apply(plan.reversals)  # journals the reversal list and the after-hash first
         for r in done:  # W13: a playlist now shorter than the old number gets it at its end, and says so
             if r["type"] == "entry_reinsert" and r.get("appended"):
-                plan.left_alone.append(f"Track {r['row'].get('ContentID')} went back at the end of playlist "
-                                       f"{r['playlist_id']} (place {r['placed_at']}, not {r['track_no']}): the "
-                                       "playlist is shorter now than when it was taken out.")
+                track, playlist = said.get((str(r["playlist_id"]), str(r["row"].get("ContentID"))),
+                                           ("a track", "its playlist"))
+                plan.left_alone.append(f"{rb_undo._cap(track)} went back at the end of {playlist} (place "
+                                       f"{r['placed_at']}, not {r['track_no']}): the playlist is shorter now than "
+                                       "when it was taken out.")
         run.section["undo_plan"] = plan.to_dict()
     except Exception as exc:
         run.close()

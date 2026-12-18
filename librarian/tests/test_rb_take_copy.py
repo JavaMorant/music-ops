@@ -237,7 +237,7 @@ def test_a_spare_entry_deleted_since_does_not_stop_the_file_going_back(lib, dl, 
     assert _row(st, "2") == ("2", str(dl / NAME), NAME, None, 5, 4)  # back, genre back; row 1's plays stay (W13a)
     assert st["tags"] == [("mt-1", "900", "2", 1)] and ("h-1", "800", "2", 1) in st["history"]  # they stay
     notes = " ".join(u.undo_notes)
-    assert "Track 1 was deleted in Rekordbox since the run" in notes
+    assert 'The entry of "Ana Sol - Glow.mp3" was deleted in Rekordbox since the run' in notes
     assert not _dead(live)
 
 
@@ -289,7 +289,7 @@ def test_a_path_he_changed_since_keeps_the_file_and_all_of_its_edits(lib, dl, ho
     u = _undo(rid, runs, live, lib)
     assert u.status == UNDONE and state(live) == applied and (holding / rid / NAME).exists()
     left = " ".join(u.rekordbox_db["undos"][-1]["undo_plan"]["left_alone"])
-    assert "Rekordbox track 2 now points at" in left and "the Rekordbox entry you use stays" in left
+    assert "now points at another file" in left and "the Rekordbox entry you use stays" in left
 
 
 def test_a_genre_he_changed_since_is_left_alone_and_the_rest_goes_back(lib, dl, holding, runs, live):
@@ -301,7 +301,7 @@ def test_a_genre_he_changed_since_is_left_alone_and_the_rest_goes_back(lib, dl, 
     st = state(live)
     assert _row(st, "2") == ("2", str(dl / NAME), NAME, "77", 3, 4)
     assert st["entries"] == before["entries"] and st["tags"] == before["tags"]
-    assert "Genre of track 2 left alone" in " ".join(u.undo_notes)
+    assert 'The genre of "Ana Sol - Glow.mp3" stays as it is' in " ".join(u.undo_notes)
 
 
 def test_the_library_copy_gone_keeps_the_file_and_never_refuses_for_good(tmp_path, lib, dl, holding, runs, live):

@@ -129,6 +129,17 @@ def test_a_run_that_moved_a_file_then_stopped_keeps_its_backup(lib, live, runs, 
     assert load_journal(runs / rid).actions[0].status == DONE
 
 
+def test_each_refused_undo_attempt_leaves_no_backup(lib, live, runs):
+    """Polish list, last point (already settled by W5a): every refused undo attempt
+    removes the backup it made; three refusals leave no undo-N folder at all."""
+    j = _apply(lib, runs, live)
+    sql(live, "UPDATE djmdContent SET usn = 5 WHERE ID = '1'")
+    for _ in range(3):
+        with pytest.raises(EngineError, match="did not start"):
+            undo_run(j.run_id, runs, library_root=lib, rb_live=live, rb_probes=fake_probes())
+    assert not [p for p in j.run_dir.iterdir() if p.name.startswith("undo-")]
+
+
 def test_a_refused_undo_attempt_leaves_no_undo_folder(lib, live, runs):
     j = _apply(lib, runs, live)
     sql(live, "UPDATE djmdContent SET usn = 5 WHERE ID = '1'")  # the undo is refused on its backup

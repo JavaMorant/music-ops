@@ -112,6 +112,9 @@ def _stayed_line(f: dict, *, library, home, linked: bool = False) -> dict:
                            else ". Put it back where it was if you still want it."))
         else:
             why, todo = "It is no longer where this run put it.", "Find it in Finder if you need it."
+        if f.get("rows_at_old"):  # a run whose Rekordbox step never happened: its entry is at the old place
+            todo += (f" Its Rekordbox entry still points at its old place ({old}), so Rekordbox shows it as missing: "
+                     "put the file back there, or in Rekordbox use Relocate on that track.")
     else:
         where = (f"in {folder}{renamed}" if folder
                  else f"at its new place ({_short(dest.parent, library=library, home=home)})") if f.get("now") \
@@ -119,6 +122,9 @@ def _stayed_line(f: dict, *, library, home, linked: bool = False) -> dict:
         if reason == TAKEN:
             why = f"Another file is now at its old place ({old}), and the librarian never overwrites a file."
             todo = "It is safe where it is. To have it back, move it yourself in Finder."
+            if f.get("rows_at_old"):  # a run whose Rekordbox step never happened
+                todo += (" Its Rekordbox entry now points at that other file: in Rekordbox, use Relocate on that "
+                         "track and point it at this copy.")
         elif reason in (RB_AT_PLACE, RB_MOVED):
             why, todo = _rb_why(reason), "It is safe where it is."
         elif reason == LIBRARY_COPY_GONE:  # W14.10: the entry he uses belongs with his library copy
@@ -157,9 +163,16 @@ def _rb_why(reason: str) -> str:
 
 def lines(j, *, home: Path | None = None) -> list[dict]:
     """One line per file the run moved: the files that stayed first, then the ones back."""
+    from ..paths import norm_key
+
     rep, library = report_of(j), Path(j.library_root)
-    stayed = [_stayed_line(f, library=library, home=home, linked=_linked(j)) for f in rep["files"]
-              if not f["back"]]
+    section = j.rekordbox_db or {}
+    rows_old = set()  # files whose Rekordbox entries still point at their old place: the run never swapped
+    if section and section.get("outcome") == "not swapped":
+        rows_old = {norm_key(Path(r["new_path"])) for r in section.get("edits") or []
+                    if r.get("type") in ("relink", "take_library_copy") and r.get("rows")}
+    stayed = [_stayed_line({**f, "rows_at_old": norm_key(Path(f["dest"])) in rows_old}, library=library, home=home,
+                           linked=_linked(j)) for f in rep["files"] if not f["back"]]
     back = [_back_line(f, library=library, home=home) for f in rep["files"] if f["back"]]
     return stayed + back
 

@@ -120,7 +120,10 @@ class BrokenJournal:
 
     path: str
     error: str
-    message: str = "This run's journal cannot be read. Nothing was changed by looking; ask for help before undoing it."
+    message: str = ("This run's journal cannot be read, so it cannot be undone, and neither can the runs before it "
+                    "while it is in the runs folder. Nothing was changed by looking. If you are sure it did not "
+                    "change Rekordbox, move its folder out of the runs folder, for example to the Desktop, then try "
+                    "again.")
 
 
 def load_section(journal_path: Path) -> dict | None | BrokenJournal:
@@ -156,42 +159,125 @@ TAKEN, GONE, RB_AT_PLACE, RB_MOVED = "taken", "gone", "rekordbox", "rekordbox_mo
 LIBRARY_COPY_GONE = "library_copy_gone"  # an edit 10's library copy is no longer there (W14.10)
 
 
+def _one_place(new: Path, old: Path) -> bool:
+    """The very same file under one name: a rename that changed only the case or the
+    Unicode form. A hard link at the old place (another name for the same bytes) is not:
+    it is another file there, and the librarian never moves onto it."""
+    try:
+        return fold(str(new)) == fold(str(old)) and os.path.samefile(new, old)
+    except OSError:
+        return False
+
+
 def kept_reason(new_path: str, old_path: str) -> str | None:
     """``cannot_go_back`` as a reason the window words: TAKEN (another file at its old
     place), GONE (at neither place), or None."""
     new, old = Path(new_path), Path(old_path)
     at_new, at_old = os.path.lexists(new), os.path.lexists(old)
     if at_new and at_old:
-        try:
-            if os.path.samefile(new, old):
-                return None
-        except OSError:
-            pass
-        return TAKEN
+        return None if _one_place(new, old) else TAKEN
     return GONE if not at_new and not at_old else None
 
 
-def cannot_go_back(new_path: str, old_path: str, *, rekordbox: bool = True) -> str | None:
+def _place(where, folder: Path) -> str:
+    """A folder in short form (G10): ``where`` is the caller's (it knows the library, the
+    holding folder and the home folder); without one, the folder's own name."""
+    return where(folder) if where is not None else (folder.name or str(folder))
+
+
+def cannot_go_back(new_path: str, old_path: str, *, rekordbox: bool = True, rows_at_old: bool = False,
+                   where=None) -> str | None:
     """Why a moved file cannot be put back, decided from the disk before anything moves
     (W13, W15), or None. A file at its new place while ANOTHER file sits at its old
     place, or a file at neither place, is kept: moving the rest must not stop at it.
-    ``rekordbox``: the run had a Rekordbox library (the sentence then names its tracks)."""
+    ``rekordbox``: the run had a Rekordbox library (the sentence then names its tracks);
+    ``rows_at_old``: its database was never changed, so its tracks still point at the old
+    place (a run that was not swapped); ``where``: a folder in short form."""
     new, old = Path(new_path), Path(old_path)
     at_new, at_old = os.path.lexists(new), os.path.lexists(old)
+    here, there = _place(where, new.parent), _place(where, old.parent)
     if at_new and at_old:
-        try:
-            if os.path.samefile(new, old):  # a case-only rename: the very same file
-                return None
-        except OSError:
-            pass
-        return (f"{new} stays where it is: another file is now at its old place ({old}), and the "
-                "librarian never overwrites a file.")
+        if _one_place(new, old):  # a case-only rename: the very same file
+            return None
+        said = (f"{new.name} stays where it is, in {here}: another file is now at its old place, in {there}, and "
+                "the librarian never overwrites a file.")
+        if rekordbox and rows_at_old:
+            said += (" Its tracks in Rekordbox now point at that other file: in Rekordbox, use Relocate on them "
+                     f"and point them at {new.name} in {here}.")
+        return said
     if not at_new and not at_old:
-        return (f"{new} could not be put back: it is not there and not at its old place ({old}); it "
-                "was moved or renamed outside the librarian. Find it in Finder"
-                + ("; its tracks in Rekordbox still point at where the librarian last put it." if rekordbox
-                   else "."))
+        said = (f"{new.name} could not be put back: it is not in {here} and not at its old place, in {there}; it "
+                "was moved or renamed outside the librarian. Find it in Finder")
+        if rekordbox and rows_at_old:
+            return said + (f"; its tracks in Rekordbox still point at its old place, in {there}: put it back there, "
+                           "or in Rekordbox use Relocate on them and point them at where it is now.")
+        if rekordbox:
+            return said + (f"; its tracks in Rekordbox still point at where the librarian last put it, in {here}: "
+                           "put it back there, or in Rekordbox use Relocate on them.")
+        return said + "."
     return None  # at the new place only (moves back), or at the old place only (already back)
+
+
+def places_of(journal):
+    """A run's folders in short form for the undo's sentences: its library, its holding
+    folder and the home folder (``paths.short_folder``)."""
+    from .paths import short_folder
+
+    holding = next((a.action.holding for a in journal.actions if getattr(a.action, "holding", None)), None)
+    return lambda folder: short_folder(folder, library=journal.library_root, holding=holding)
+
+
+# --- naming things in his terms (G10): tracks by artist and title, playlists by name ---------------
+class _Named:
+    """The undo's query on its backup, carrying the file name of every row the run
+    moved, so a sentence can name a track that was deleted in Rekordbox since."""
+
+    def __init__(self, q, names: dict[str, str], where=None) -> None:
+        self.q, self.names, self.where = q, names, where
+
+    def __call__(self, *args, **kwargs):
+        return self.q(*args, **kwargs)
+
+
+def _file_names(section: dict) -> dict[str, str]:
+    """Row ID -> the name of its file before the run, from the run's own journal."""
+    out: dict[str, str] = {}
+    for r in section.get("edits", []):
+        for row in r.get("rows") or []:
+            out.setdefault(str(row["id"]), row.get("old_file_name") or str(row.get("old_folder_path", "")).rsplit("/", 1)[-1])
+        if r.get("type") == "track_add":
+            out.setdefault(str(r["track_id"]), Path(r["path"]).name)
+    return out
+
+
+def track_words(q, track_id) -> str:
+    """A track as Rekordbox shows it: '"Artist - Title"' (or its title, or its file name);
+    a track deleted since: 'the entry of "file.mp3"', from the run's journal."""
+    row = _one(q, "SELECT c.Title, a.Name, c.FileNameL FROM djmdContent c LEFT JOIN djmdArtist a "
+                  "ON a.ID = c.ArtistID WHERE c.ID = :i", {"i": track_id})
+    if row is not None:
+        title, artist, name = (str(x).strip() if x else "" for x in row)
+        shown = f"{artist} - {title}" if artist and title else title or name
+        if shown:
+            return f'"{shown}"'
+    name = getattr(q, "names", {}).get(str(track_id))
+    return f'the entry of "{name}"' if name else "a track"
+
+
+def copy_words(q, track_id) -> str:
+    """A going copy's entry by the name of its file (two copies of one song share their
+    artist and title): 'the entry of "Sunday (2).mp3"'."""
+    name = getattr(q, "names", {}).get(str(track_id))
+    return f'the entry of "{name}"' if name else track_words(q, track_id)
+
+
+def playlist_words(q, playlist_id) -> str:
+    row = _one(q, "SELECT Name FROM djmdPlaylist WHERE ID = :i", {"i": playlist_id})
+    return f'the playlist "{row[0]}"' if row and row[0] else "a playlist"
+
+
+def _cap(text: str) -> str:
+    return text[:1].upper() + text[1:]
 
 
 def _one(q, sql: str, params: dict):
@@ -199,7 +285,7 @@ def _one(q, sql: str, params: dict):
     return rows[0] if rows else None
 
 
-def plan_undo(section: dict, q, copy_ins: dict | None = None) -> UndoPlan:
+def plan_undo(section: dict, q, copy_ins: dict | None = None, *, where=None) -> UndoPlan:
     """Decide, per edit and by its current value, what an undo reverses (newest edit
     first). Only the compared field counts; timestamps and counters never do.
 
@@ -216,7 +302,11 @@ def plan_undo(section: dict, q, copy_ins: dict | None = None) -> UndoPlan:
     never onto a copy that is not coming back), and a kept filed copy keeps its genre and
     genre-playlist place. An edit 10 is its cleared file's relink (W14.10): when that
     file is not going back, the entry he uses stays on the library copy and none of the
-    file's edits 6 to 10 is reversed."""
+    file's edits 6 to 10 is reversed.
+
+    ``where`` gives a folder in short form for the sentences (G10); tracks and playlists
+    are named by their artist and title and their names, never by a database ID."""
+    q = _Named(q, _file_names(section), where)
     plan = UndoPlan()
     index = None
     copy_ins = copy_ins or {}
@@ -319,27 +409,29 @@ class _Planner:
             # another row relocated onto it). Moving the file back would leave that row
             # dead (W15), so the file and all of its rows stay, as for a blocked row.
             plan.files_kept.append(r["new_path"])
-            plan.left_alone += [f"{r['new_path']} stays where it is: Rekordbox track {c}, which this "
+            here, name = _place(getattr(q, "where", None), Path(r["new_path"]).parent), Path(r["new_path"]).name
+            plan.left_alone += [f"{name} stays where it is, in {here}: in Rekordbox, {track_words(q, c)}, which this "
                                 "run did not change, now points at it." for c in others]
             plan.about_files += plan.left_alone[-len(others):]
             plan.kept_why.append([r["new_path"], RB_AT_PLACE])
             return
         # (A copy-in's places were judged by the engine: its original may rightly still
         # sit at the old place, when the holding folder was on another drive.)
-        why = None if copied_in else cannot_go_back(r["new_path"], r["old_path"])
+        why = None if copied_in else cannot_go_back(r["new_path"], r["old_path"], where=getattr(q, "where", None))
         if why:  # nothing has moved yet: keep this file, its rows are not relinked
             plan.files_kept.append(r["new_path"])
             plan.left_alone.append(why)
             plan.about_files.append(why)
             plan.kept_why.append([r["new_path"], kept_reason(r["new_path"], r["old_path"]) or ""])
             return
-        plan.notes += [f"Rekordbox track {c} points at {r['new_path']}, where the file no longer is: "
-                       "relocate it in Rekordbox." for c in others]
+        here = _place(getattr(q, "where", None), Path(r["new_path"]).parent)
+        plan.notes += [f"In Rekordbox, {track_words(q, c)} points at {Path(r['new_path']).name} in {here}, where that "
+                       "file will no longer be: use Relocate on it in Rekordbox." for c in others]
         reverse, blocked = [], []
         for row in r["rows"]:
             cur = _one(q, "SELECT FolderPath FROM djmdContent WHERE ID = :i", {"i": row["id"]})
             if cur is None:
-                plan.notes.append(f"Track {row['id']} was deleted in Rekordbox since the run.")
+                plan.notes.append(f"{_cap(track_words(q, row['id']))} was deleted in Rekordbox since the run.")
             elif cur[0] == row["new_folder_path"] or (
                     fold(cur[0]) == fold(row["new_folder_path"]) != fold(row["old_folder_path"])):
                 reverse.append(row)
@@ -347,9 +439,11 @@ class _Planner:
                 blocked.append((row, cur[0]))
         if blocked:  # the file and all of its rows are left alone
             plan.files_kept.append(r["new_path"])
+            here = _place(getattr(q, "where", None), Path(r["new_path"]).parent)
             for row, cur in blocked:
-                plan.left_alone.append(f"{r['new_path']} stays where it is: Rekordbox track {row['id']} "
-                                       f"now points at {cur}.")
+                plan.left_alone.append(f"{Path(r['new_path']).name} stays where it is, in {here}: in Rekordbox, "
+                                       f"{track_words(q, row['id'])} now points at another file "
+                                       f"({Path(cur).name}, in {_place(getattr(q, 'where', None), Path(cur).parent)}).")
                 plan.about_files.append(plan.left_alone[-1])
             plan.kept_why.append([r["new_path"], RB_MOVED])
             return
@@ -376,8 +470,10 @@ class _Planner:
         if not trial.files_kept and any(  # (the same check verify makes of every path a reversal writes)
                 not same_place(row["new_folder_path"], r["old_path"]) and not os.path.exists(row["new_folder_path"])
                 for rev in trial.reversals for row in rev["rows"]):
-            why = (f"{r['new_path']} stays where it is: your library copy ({r['library_copy']}) is no longer "
-                   "there, so its Rekordbox entry cannot go back to it.")
+            w = getattr(q, "where", None)
+            why = (f"{Path(r['new_path']).name} stays where it is, in {_place(w, Path(r['new_path']).parent)}: your "
+                   f"library copy ({Path(r['library_copy']).name}, in {_place(w, Path(r['library_copy']).parent)}) is "
+                   "no longer there, so its Rekordbox entry cannot go back to it.")
             trial = UndoPlan(files_kept=[r["new_path"]], left_alone=[why], about_files=[why],
                              kept_why=[[r["new_path"], LIBRARY_COPY_GONE]])
         if trial.files_kept:  # where the entry he uses is now, for the words (U2): deleted or pointed elsewhere
@@ -393,8 +489,8 @@ class _Planner:
             plan.reversals.append({"type": "genre_back", "track_id": r["moved_id"], "genre": None,
                                    "old_genre_id": r["new_genre_id"], "new_genre_id": r["old_genre_id"]})
         elif cur is not None:
-            plan.left_alone.append(f"Genre of track {r['moved_id']} left alone: it has had its genre changed "
-                                   "since the run.")
+            plan.left_alone.append(f"The genre of {track_words(q, r['moved_id'])} stays as it is: it was changed in "
+                                   "Rekordbox since the run.")
 
     @staticmethod
     def _link_back(plan: UndoPlan, q, r: dict, table: str, back: str, what: str) -> None:
@@ -403,8 +499,8 @@ class _Planner:
         still exists; otherwise it stays with the row that stays and is reported."""
         cur = _one(q, f"SELECT ContentID FROM {table} WHERE ID = :i", {"i": r["row_id"]})
         if _one(q, "SELECT ID FROM djmdContent WHERE ID = :i", {"i": r["dropped_id"]}) is None:
-            plan.left_alone.append(f"Track {r['dropped_id']} was deleted in Rekordbox since the run, so its {what} "
-                                   f"stays with track {r['keeper_id']}.")
+            plan.left_alone.append(f"{_cap(copy_words(q, r['dropped_id']))} was deleted in Rekordbox since the run, "
+                                   f"so its {what} stays with the copy that stays, {track_words(q, r['keeper_id'])}.")
         elif cur is None:
             plan.left_alone.append(f"{_Planner._link_name(q, table, r)} that the run moved was removed in Rekordbox "
                                    "since the run.")
@@ -413,8 +509,9 @@ class _Planner:
                                    "since the run.")
         elif table == "djmdSongMyTag" and _one(q, "SELECT ID FROM djmdSongMyTag WHERE ContentID = :c AND MyTagID = :t",
                                                {"c": r["dropped_id"], "t": r["tag_id"]}) is not None:
-            plan.left_alone.append(f"Track {r['dropped_id']} has that My Tag again since the run, so the one the "
-                                   f"run moved stays with track {r['keeper_id']}.")
+            plan.left_alone.append(f"{_cap(copy_words(q, r['dropped_id']))} has {_Planner._link_name(q, table, r)[:1].lower()}{_Planner._link_name(q, table, r)[1:]} "
+                                   "again since the run, so the one the run moved stays with the copy that stays, "
+                                   f"{track_words(q, r['keeper_id'])}.")
         else:
             plan.reversals.append({"type": back, "row_id": r["row_id"], "from_id": r["keeper_id"],
                                    "to_id": r["dropped_id"]})
@@ -440,7 +537,7 @@ class _Planner:
     @staticmethod
     def genre(plan: UndoPlan, q, r: dict) -> None:
         if r["genre_created"]:
-            plan.notes.append(f"The genre {r['genre']!r} stays in Rekordbox.")
+            plan.notes.append(f"The genre \"{r['genre']}\" stays in Rekordbox.")
         if is_noop(r):
             return
         cur = _one(q, "SELECT GenreID FROM djmdContent WHERE ID = :i", {"i": r["track_id"]})
@@ -448,26 +545,28 @@ class _Planner:
             plan.reversals.append({"type": "genre_back", "track_id": r["track_id"], "genre": r["genre"],
                                    "old_genre_id": r["new_genre_id"], "new_genre_id": r["old_genre_id"]})
         else:
-            why = "was deleted" if cur is None else "has had its genre changed"
-            plan.left_alone.append(f"Genre of track {r['track_id']} left alone: it {why} since the run.")
+            plan.left_alone.append(f"{_cap(track_words(q, r['track_id']))} was deleted in Rekordbox since the run, so "
+                                   "its genre could not be put back." if cur is None else
+                                   f"The genre of {track_words(q, r['track_id'])} stays as it is: it was changed in "
+                                   "Rekordbox since the run.")
 
     @staticmethod
     def playlist_add(plan: UndoPlan, q, r: dict) -> None:
         if r["skipped"]:
             return
         if _one(q, "SELECT ID FROM djmdSongPlaylist WHERE ID = :i", {"i": r["entry_id"]}) is None:
-            plan.left_alone.append(f"Track {r['track_id']} was already taken out of playlist "
-                                   f"{r['playlist_id']} in Rekordbox.")
+            plan.left_alone.append(f"{_cap(track_words(q, r['track_id']))} was already taken out of "
+                                   f"{playlist_words(q, r['playlist_id'])} in Rekordbox.")
             return
         plan.reversals.append({"type": "entry_remove", "entry_id": r["entry_id"],
                                "playlist_id": r["playlist_id"], "track_no": r["track_no"]})
-        plan.notes.append(f"Track {r['track_id']} comes out of playlist {r['playlist_id']}; the tracks "
-                          "after it move up one place.")
+        plan.notes.append(f"{_cap(track_words(q, r['track_id']))} comes out of {playlist_words(q, r['playlist_id'])}; "
+                          "the tracks after it move up one place.")
 
     @staticmethod
     def playlist_create(plan: UndoPlan, q, r: dict) -> None:
         if r["created"]:
-            plan.notes.append(f"The playlist {r['name']!r} stays in Rekordbox (empty unless you added tracks).")
+            plan.notes.append(f"The playlist \"{r['name']}\" stays in Rekordbox (empty unless you added tracks).")
 
     @staticmethod
     def track_add(plan: UndoPlan, q, r: dict) -> None:
@@ -475,7 +574,7 @@ class _Planner:
         # points at the file's place; a copied-in file's row is pointed back at the
         # original with that file's relink (plan_undo).
         plan.remove_in_rekordbox.append({"track_id": r["track_id"], "path": r["path"]})
-        plan.notes.append(f"The track added for {r['path']} stays in your Collection; remove it inside "
+        plan.notes.append(f"The track added for {Path(r['path']).name} stays in your Collection; remove it inside "
                           "Rekordbox if you want.")
 
     @staticmethod
@@ -483,32 +582,37 @@ class _Planner:
         cur = _one(q, "SELECT ContentID FROM djmdSongPlaylist WHERE ID = :i", {"i": r["entry_id"]})
         if r["mode"] == "in_place":
             if _one(q, "SELECT ID FROM djmdContent WHERE ID = :i", {"i": r["dropped_id"]}) is None:
-                plan.left_alone.append(f"Track {r['dropped_id']} was deleted in Rekordbox since the run, so its "
-                                       f"place in playlist {r['playlist_id']} stays with track {r['keeper_id']}.")
+                plan.left_alone.append(f"{_cap(copy_words(q, r['dropped_id']))} was deleted in Rekordbox since the run, "
+                                       f"so its place in {playlist_words(q, r['playlist_id'])} stays with the copy "
+                                       f"that stays, {track_words(q, r['keeper_id'])}.")
             elif cur is not None and cur[0] == r["keeper_id"]:
                 plan.reversals.append({"type": "repoint_back", "entry_id": r["entry_id"],
                                        "from_id": r["keeper_id"], "to_id": r["dropped_id"]})
             else:
-                plan.left_alone.append(f"Playlist entry {r['entry_id']} was changed since the run.")
+                plan.left_alone.append(f"The place in {playlist_words(q, r['playlist_id'])} that the run gave to "
+                                       f"{track_words(q, r['keeper_id'])} was changed in Rekordbox since the run, so "
+                                       "it stays as it is.")
         elif cur is not None:
-            plan.left_alone.append(f"Playlist entry {r['entry_id']} is already back.")
+            plan.left_alone.append(f"The place of {copy_words(q, r['dropped_id'])} in "
+                                   f"{playlist_words(q, r['playlist_id'])} is already back.")
         elif _one(q, "SELECT ID FROM djmdPlaylist WHERE ID = :p", {"p": r["playlist_id"]}) is None:
-            plan.left_alone.append(f"Playlist {r['playlist_id']} was deleted in Rekordbox since the run, so track "
-                                   f"{r['dropped_id']} was not put back in it.")
+            plan.left_alone.append(f"A playlist that held {copy_words(q, r['dropped_id'])} was deleted in Rekordbox "
+                                   "since the run, so that place was not put back.")
         elif _one(q, "SELECT ID FROM djmdContent WHERE ID = :i", {"i": r["dropped_id"]}) is None:
-            plan.left_alone.append(f"Track {r['dropped_id']} was deleted in Rekordbox since the run, so its place "
-                                   f"in playlist {r['playlist_id']} was not put back.")
+            plan.left_alone.append(f"{_cap(copy_words(q, r['dropped_id']))} was deleted in Rekordbox since the run, "
+                                   f"so its place in {playlist_words(q, r['playlist_id'])} was not put back.")
         else:
             plan.reversals.append({"type": "entry_reinsert", "row": r["removed_row"],
                                    "playlist_id": r["playlist_id"], "track_no": r["track_no"]})
-            plan.notes.append(f"Track {r['dropped_id']} goes back into playlist {r['playlist_id']} at place "
-                              f"{r['track_no']}; the tracks after it move down one place.")
+            plan.notes.append(f"{_cap(copy_words(q, r['dropped_id']))} goes back into "
+                              f"{playlist_words(q, r['playlist_id'])} at place {r['track_no']}; the tracks after it "
+                              "move down one place.")
 
     @staticmethod
     def merge_stats(plan: UndoPlan, q, r: dict) -> None:
         cur = _one(q, "SELECT DJPlayCount, Rating FROM djmdContent WHERE ID = :i", {"i": r["keeper_id"]})
         if cur is None:
-            plan.left_alone.append(f"Track {r['keeper_id']} was deleted since the run.")
+            plan.left_alone.append(_keeper_gone(q, r))
             return
         plays = r["plays_added"] if int(cur[0] or 0) >= r["plays_added"] else 0
         rating = r["old_rating"] if cur[1] == r["merged_rating"] else None
@@ -516,10 +620,9 @@ class _Planner:
             plan.reversals.append({"type": "stats_back", "track_id": r["keeper_id"], "plays_subtract": plays,
                                    "rating_from": r["merged_rating"], "rating_to": rating})
         if not plays and r["plays_added"]:
-            plan.left_alone.append(f"Play count of track {r['keeper_id']} left alone: it is lower than "
-                                   "what the run added.")
+            plan.left_alone.append(_plays_kept(q, r))
         if rating is None and r["old_rating"] != r["merged_rating"]:
-            plan.left_alone.append(f"Rating of track {r['keeper_id']} left alone: changed since the run.")
+            plan.left_alone.append(_rating_kept(q, r))
 
     @staticmethod
     def merge_parts(plan: UndoPlan, q, r: dict, staying: dict[str, str]) -> None:
@@ -534,14 +637,14 @@ class _Planner:
             if str(p["id"]) not in staying and _one(q, "SELECT ID FROM djmdContent WHERE ID = :i",
                                                     {"i": p["id"]}) is None:
                 gone.add(str(p["id"]))
-                plan.left_alone.append(f"Track {p['id']} was deleted in Rekordbox since the run, so its plays stay "
-                                       f"with track {r['keeper_id']}.")
+                plan.left_alone.append(f"{_cap(copy_words(q, p['id']))} was deleted in Rekordbox since the run, so "
+                                       f"its plays stay with the copy that stays, {track_words(q, r['keeper_id'])}.")
         back = [p for p in r["parts"] if str(p["id"]) not in staying and str(p["id"]) not in gone]
         if not back:
             return
         cur = _one(q, "SELECT DJPlayCount, Rating FROM djmdContent WHERE ID = :i", {"i": r["keeper_id"]})
         if cur is None:
-            plan.left_alone.append(f"Track {r['keeper_id']} was deleted since the run.")
+            plan.left_alone.append(_keeper_gone(q, r))
             return
         stays = [p for p in r["parts"] if str(p["id"]) in staying or str(p["id"]) in gone]
         want = sum(int(p["plays"] or 0) for p in back)
@@ -553,11 +656,24 @@ class _Planner:
             plan.reversals.append({"type": "stats_back", "track_id": r["keeper_id"], "plays_subtract": plays,
                                    "rating_from": r["merged_rating"], "rating_to": rating})
         if not plays and want:
-            plan.left_alone.append(f"Play count of track {r['keeper_id']} left alone: it is lower than "
-                                   "what the run added.")
+            plan.left_alone.append(_plays_kept(q, r))
         if not untouched and target != r["merged_rating"]:
-            plan.left_alone.append(f"Rating of track {r['keeper_id']} left alone: changed since the run.")
+            plan.left_alone.append(_rating_kept(q, r))
 
     @staticmethod
     def unknown(plan: UndoPlan, q, r: dict) -> None:
         plan.left_alone.append(f"An edit of type {r.get('type')!r} cannot be undone by this version.")
+
+
+def _keeper_gone(q, r: dict) -> str:
+    return ("The entry of the copy that stays was deleted in Rekordbox since the run, so the plays and rating the "
+            "run gave it could not be taken back.")
+
+
+def _plays_kept(q, r: dict) -> str:
+    return (f"The play count of {track_words(q, r['keeper_id'])} stays as it is: it is lower now than what the run "
+            "added to it.")
+
+
+def _rating_kept(q, r: dict) -> str:
+    return f"The rating of {track_words(q, r['keeper_id'])} stays as it is: it was changed in Rekordbox since the run."

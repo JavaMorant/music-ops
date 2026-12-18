@@ -150,9 +150,12 @@ def _safe_move(src: Path, dest: Path) -> None:
         )
 
     if dest.exists():
-        if _same_existing_file(src, dest):
+        if _same_existing_file(src, dest) and _norm(src) == _norm(dest):
             # Same file, different spelling — rename via a temp name in the
-            # destination directory so we never have to delete anything.
+            # destination directory so we never have to delete anything. (A hard
+            # link at dest is another name for the same bytes, not the same place:
+            # renaming onto it would leave the temp name behind, so it is refused
+            # below like any other file there.)
             tmp = dest.with_name(dest.name + ".librarian-rename-tmp")
             if tmp.exists():
                 raise EngineError(f"rename temp already exists: {tmp}")
@@ -467,7 +470,8 @@ class _CopyBack:
     code: str | None = None    # the same as a reason the window words (U2)
 
 
-def _copy_back(entry: JournalAction) -> _CopyBack:
+def _copy_back(entry: JournalAction, where=None) -> _CopyBack:
+    """``where``: a folder in short form for the sentence (G10), else its own name."""
     a, c = entry.action, entry.copy or {}
     step = c.get("step")
     tmp = Path(c["tmp"]) if c.get("tmp") else None
@@ -483,8 +487,9 @@ def _copy_back(entry: JournalAction) -> _CopyBack:
         ours = False
     back = _CopyBack(a.src, a.dest, held if at_held else None, temp, ours)
     if at_held and at_src:
-        back.keep = (f"{a.src.name}: another file is now at its old place ({a.src}), so the original stays in the "
-                     f"holding folder ({held}) and its copy stays in your library.")
+        place = where(a.src.parent) if where is not None else a.src.parent.name
+        back.keep = (f"{a.src.name}: another file is now at its old place, in {place}, so the original stays in the "
+                     "holding folder and its copy stays in your library.")
         back.code = ORIGINAL_TAKEN
     elif not at_held and not at_src and step in ("holding", "done"):
         back.keep = (f"{a.src.name}: the original is no longer in the holding folder or at its old place, so its "
@@ -606,7 +611,7 @@ def preflight(plan: Plan) -> None:
         seen_dests[key] = src
         # The destination must be free, unless it's the very file we're moving
         # (a case-only rename of the same file).
-        if dest.exists() and not _same_existing_file(src, dest):
+        if dest.exists() and not (_same_existing_file(src, dest) and _norm(src) == _norm(dest)):
             raise EngineError(f"destination already exists, refusing to overwrite: {dest}")
         # Cross-volume moves can't be atomic renames — refuse up front.
         if not _same_device(src, dest):
@@ -997,7 +1002,7 @@ def _undo_run(run_id: str, runs_dir: Path, run_dir: Path, *, library_root, rb_li
                           f"({journal.rekordbox['original']}); a database is never restored by copy")
 
     # Copy-ins: how each goes back is decided from the disk now, before anything moves.
-    copy_backs = {i: (_copy_back(e) if e.status != REVERTED
+    copy_backs = {i: (_copy_back(e, rb_undo.places_of(journal)) if e.status != REVERTED
                       else _CopyBack(e.action.src, e.action.dest, None, None, False))
                   for i, e in enumerate(journal.actions) if _copy_in_seen(e)}
     by_dest = {(_norm(journal.actions[i].action.dest), _norm(journal.actions[i].action.src)): i for i in copy_backs}
@@ -1054,13 +1059,17 @@ def _undo_run(run_id: str, runs_dir: Path, run_dir: Path, *, library_root, rb_li
                 reasons.setdefault(i, by_place[_norm(entry.action.dest)])
     if db_report is None:
         lines = []
+        with_rows = {_norm(Path(r["new_path"])) for r in (journal.rekordbox_db or {}).get("edits") or []
+                     if r.get("type") in ("relink", "take_library_copy") and r.get("rows")}
         for i, entry in enumerate(journal.actions):
             if not _applied(entry) or entry.action.kind == COPY_IN:  # (copy-ins: decided above)
                 continue
             if journal.rekordbox_db is None and entry.action.kind not in (HOLD, QUARANTINE):
                 continue
             why = rb_undo.cannot_go_back(str(entry.action.dest), str(entry.action.src),
-                                         rekordbox=journal.rekordbox_db is not None)
+                                         rekordbox=_norm(entry.action.dest) in with_rows,
+                                         rows_at_old=True,  # the database was never swapped: rows at the old place
+                                         where=rb_undo.places_of(journal))
             if why:
                 kept.add(i)
                 lines.append(why)

@@ -661,7 +661,7 @@ def apply(
             look = (f"librarian runs --library {p.library_root}" if p.rekordbox_db
                     else f"librarian runs --runs-dir {rd}")
             typer.secho(_plain_failure(exc.__cause__, look), fg="red", err=True)
-        if exc.journal.rekordbox_db is not None:
+        if exc.journal.rekordbox_db is not None and "Rekordbox library was not changed" not in str(exc):
             typer.secho("Your Rekordbox library was not changed. Press Undo to put the moved files "
                         "back, and do not use Relocate in Rekordbox meanwhile.", fg="yellow", err=True)
         typer.secho(f"Run {exc.run_id} is recorded and undoable:\n"
@@ -742,13 +742,15 @@ def undo(
     if retags:
         bits.append(f"{retags} tag repair{'s' if retags != 1 else ''}")
     typer.secho(f"Undid run {run_id}: reversed {', '.join(bits)}.", fg="green")
-    for line in (journal.rekordbox_db or {}).get("files_left_alone") or []:
-        typer.secho(f"  left alone: {line}", fg="yellow")
     undos = (journal.rekordbox_db or {}).get("undos") or []
+    report = (undos[-1].get("undo_plan") or {}) if undos else {}
+    kept = list(dict.fromkeys(list((journal.rekordbox_db or {}).get("files_left_alone") or [])
+                              + list(journal.undo_notes) + list(report.get("left_alone") or [])))
+    if kept:  # each sentence says itself what was left as it is, once (never "left alone: ... left alone")
+        typer.secho("Left as it is:", fg="yellow")
+        for line in kept:
+            typer.secho(f"  - {line}", fg="yellow")
     if undos:
-        report = undos[-1].get("undo_plan") or {}
-        for line in report.get("left_alone", []):
-            typer.secho(f"  left alone: {line}", fg="yellow")
         for line in report.get("notes", []):
             typer.echo(f"  {line}")
         for w in undos[-1].get("warnings") or []:
@@ -793,7 +795,8 @@ def _list_runs(rd: Path, library: Optional[Path]) -> None:
     for b in broken:
         typer.secho(f"✗ broken run  {b.path}: {b.message}", fg="red")
     if not journals:
-        typer.echo(f"No runs recorded under {rd}.")
+        if not broken:  # (a broken run is a run: never "no runs" beside it)
+            typer.echo(f"No runs recorded under {rd}.")
         return
     busy = None
     for j in journals:

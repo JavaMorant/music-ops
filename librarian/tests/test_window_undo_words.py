@@ -151,3 +151,29 @@ def test_the_pages_build_the_banner_from_the_undo_record():
             assert words in text, (page, words)
         assert "Undo this filing? The originals go back" not in text and "Every file it moved goes back" not in text
     assert "undo_lines" in (web / "runs.html").read_text()
+
+
+def test_a_run_whose_rekordbox_step_never_happened_says_where_its_entry_points():
+    """Polish list: a run that was never swapped leaves its entries at the OLD place. A copy
+    kept because another file is at its old place, or gone from the set-aside folder, says
+    what Rekordbox now shows and what to do (Relocate), in short places only."""
+    from types import SimpleNamespace as NS
+
+    from librarian.window.undowords import lines
+
+    lib = Path("/Volumes/SSD/Music/Library")
+    taken = {"name": "a.mp3", "kind": "quarantine", "back": False, "reason": "taken", "now": "x",
+             "src": str(lib / "House" / "a.mp3"), "dest": str(lib / "_quarantine" / "a.mp3")}
+    gone = {**taken, "name": "b.mp3", "reason": "gone", "now": None, "src": str(lib / "House" / "b.mp3"),
+            "dest": str(lib / "_quarantine" / "b.mp3")}
+    edits = [{"type": "relink", "new_path": f["dest"], "rows": [{"id": "1"}]} for f in (taken, gone)]
+    j = NS(library_root=lib, undo_report={"files": [taken, gone], "back": 0, "stayed": 2, "notes": [],
+                                          "rekordbox": {"changed_by_run": False, "reversed": False}},
+           rekordbox_db={"outcome": "not swapped", "edits": edits})
+    a, b = lines(j)
+    assert a["todo"].endswith("Its Rekordbox entry now points at that other file: in Rekordbox, use Relocate on "
+                              "that track and point it at this copy.")
+    assert b["todo"].endswith("Its Rekordbox entry still points at its old place (House), so Rekordbox shows it as "
+                              "missing: put the file back there, or in Rekordbox use Relocate on that track.")
+    j.rekordbox_db["outcome"] = "swapped"  # swapped: the entries followed the files, nothing of the kind to say
+    assert all("Relocate" not in x["todo"] for x in lines(j))

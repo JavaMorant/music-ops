@@ -322,3 +322,35 @@ def test_a_database_error_while_settling_is_a_sentence(live, lib, plan_file, mon
         r = runner.invoke(app, args)
         _no_traceback(r)
         assert "could not be read" in r.output, args
+
+
+def test_runs_with_only_a_broken_journal_says_what_to_do_and_not_no_runs(lib, live):
+    """Polish list: never "ask for help" and then "No runs recorded"."""
+    bad = db_runs_dir(lib) / "20261217-000000-abcdef"
+    bad.mkdir(parents=True)
+    (bad / "journal.json").write_text("{")
+    r = runner.invoke(app, ["runs", "--library", str(lib)])
+    assert "broken run" in r.output and "move its folder out of the runs folder" in r.output
+    assert "No runs recorded" not in r.output and "ask for help" not in r.output
+
+
+def test_a_failed_apply_says_its_rekordbox_sentence_once(live, lib, plan_file, monkeypatch):
+    monkeypatch.setattr(rb_db.DbRun, "verify", lambda self, moved=(): (_ for _ in ()).throw(
+        rb_db.RbNotSwapped("simulated")))
+    r = runner.invoke(app, ["apply", str(plan_file)])
+    assert r.exit_code == 1
+    assert r.output.count("Rekordbox library was not changed") == 1, r.output
+    assert "do not use Relocate in Rekordbox meanwhile" in r.output
+
+
+def test_undo_says_each_thing_left_as_it_is_once(live, lib, plan_file):
+    """Polish list: never "left alone: Genre of track N left alone: ..."; tracks named."""
+    from rb_testdb import sql
+
+    assert runner.invoke(app, ["apply", str(plan_file)]).exit_code == 0
+    run_id = next(p.name for p in db_runs_dir(lib).iterdir())
+    sql(live, "UPDATE djmdContent SET GenreID = '999' WHERE ID = '1'")  # his Rekordbox session
+    r = runner.invoke(app, ["undo", run_id, "--library", str(lib)])
+    assert r.exit_code == 0, r.output
+    assert "Left as it is:" in r.output and 'The genre of "a.mp3" stays as it is' in r.output
+    assert r.output.lower().count("left alone") == 0 and "track 1" not in r.output
