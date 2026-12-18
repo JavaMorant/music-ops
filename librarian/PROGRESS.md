@@ -2,6 +2,36 @@
 
 Newest first. Times come from the clock.
 
+## Fri 18 Dec 2026 05:45: step 2 (Rekordbox writer) MERGED into main; the window's apply paths building
+
+- Step 2 is on `main` (merge c00e8d1, pushed). After the gate review: nine fixes (undo decided from the disk before
+  anything moves; one lock between processes; the old direct writers retired; plainer failures; copy-only locks by
+  identity; stale working copies removed), rechecked with the gate's own scripts and 22 kill points (zero dead rows),
+  then checked by the lead (suite 682 passed, 3 skipped, 2 expected failures; two gate scripts re-run). It has NOT run
+  on his real library: the supervised first run comes first, by the runbook
+  `~/dev/librarian-build/out/step2/first-run-runbook.md`. It needs him, the SSD, Rekordbox closed, sticks unplugged.
+- The window, `feat/librarian-window` at b06a5b8 (pushed; `main` merged in; suite 815 passed): foundation, New music up
+  to the preview and Duplicates up to the preview are built. Run `wf_b7e1b72e-431` (script
+  `~/dev/librarian-build/work/window-apply.js`) is building filing (the COPY-IN action, Rekordbox edits, undo), then
+  setting aside (writer edits 6 and 7, "clear from Downloads"), then one review of both pages, a fix round, a recheck.
+- A dry run of New music on his real Downloads (read-only): 233 audio files: 191 he already has, 15 new (13 untagged),
+  5 possible duplicates, 20 samples; 196 are in his Collection at their Downloads path as well as in the library. It
+  exposed a dozen rule faults, now rulings N1a to N8 in `~/dev/librarian-build/notes/window-rulings.md`. His copy of
+  the preview: `~/Skye/00-Inbox/dj-downloads-preview-2026-12-18.md`.
+- Disk: the builds' working copies had taken the Mac to under 7 GB free. Cleared; test runs now clean up after
+  themselves (`lpy-rb`, `lpy-win`). 11 GB free at 05:45.
+- Small open points: `~/dev/librarian-build/notes/polish-list.md`.
+
+| Target | What | State |
+|---|---|---|
+| Sat 19 Dec | Duplicate rules (versions, non-Latin titles, length) | done, on main (17 Dec) |
+| Tue 22 Dec | Rekordbox writer, proven on copies, then one real run with him watching | on main (18 Dec); the real run waits for him and the SSD |
+| Sun 27 Dec | The window: new music in and duplicates, from a double-click | pages built to the preview; apply paths building |
+| Wed 30 Dec | Sets written into Rekordbox; history reading safe copies | not started |
+| Thu 31 Dec | He runs the whole loop | not started |
+
+ETA to full completion: Thu 31 Dec 2026.
+
 ## Fri 18 Dec 2026 04:56: on mains ("PLUGED IN GO"); gate review back, fix round and Duplicates page running
 
 - Step 2 (Rekordbox writer), `feat/librarian-rb-db` at 7134e02: the Opus recheck closed all eight earlier findings and

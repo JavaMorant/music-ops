@@ -1,33 +1,32 @@
 # Librarian December build: next session
 
 START HERE: read `librarian/PROGRESS.md` (newest first), then the Decision Spec at
-`~/Skye/00-Inbox/grill-dj-librarian-app-2026-12-17.md`. Written Thu 17 Dec 2026 12:39, at the stop for his travel
-(he said "go until 12:50"; the Mac went onto battery at about 12:38 and goes with him).
+`~/Skye/00-Inbox/grill-dj-librarian-app-2026-12-17.md`. Written Fri 18 Dec 2026 05:46. He is travelling: the Mac is
+with him, on mains when he plugs it in; the SSD and the sticks are not connected.
 
-## State at the stop
+## State
 
-- Step 1, duplicate rules: DONE and MERGED into `main` (merge 5dc758e, pushed). Suite on `main`: 500 passed, 3 skipped,
-  2 expected failures. The worktree `~/dev/music-ops-wt-lib` (branch `feat/librarian-dedupe-rules`) is no longer needed.
-- Step 2, Rekordbox writer: branch `feat/librarian-rb-db` in `~/dev/music-ops-wt-lib-rb` (wrapper
-  `~/dev/librarian-build/bin/lpy-rb`), pushed up to 0208ff6. Rules: `~/dev/librarian-build/notes/rb-writer-rulings.md`
-  (version 4, final after two reads). Workflow run `wf_f48b62a2-b04`, script
-  `~/dev/librarian-build/work/step2-workflow-v4.js`, stopped by the lead at the travel stop.
-  - Done and committed: the core (`rb_db.py`, `rb_probes.py`, `rb_run.py`, `rb_undo.py`, tests incl. a copy of his
-    real database) and the engine running and undoing database plans.
-  - UPDATE 12:46, final state at the stop: the lead stopped the run at 12:45 with the worktree CLEAN at 5d92855
-    (11 commits, pushed). The second builder had also committed the "one door" changes, the two commands
-    (`rekordbox-status`, `rekordbox-edits`), the engine tests on a copy of his real database and a first-run rehearsal
-    (`~/dev/librarian-build/out/step2/rehearsal.md`). Lead's own run of the branch's suite at the stop: 385 passed,
-    3 skipped. The second builder never filed its report, so treat its list as unchecked: the next thing is the
-    independent review, not more building.
-  - To resume: first merge `main` into the branch (step 1 landed after it branched; `webapp/app.py` and `organise.py`
-    were touched by both), then relaunch the same script WITHOUT a run id (the builders' brief tells them to read the
-    branch, keep what is right and carry on), or resume run `wf_f48b62a2-b04` if this session is still alive.
-  - Still to come: the rest of the second builder's list, the independent review, the fix round, the lead's own
-    review (the Fable gate), then the supervised first run with him at the Mac (steps in the rules file). Nothing
-    writes to his real Rekordbox before that.
-- Step 3 onward, the window: draft rules in `~/dev/librarian-build/notes/window-rulings-draft.md`. Branch it from
-  `main` once step 2 has merged.
+- Step 1, duplicate rules: DONE, on `main` since 17 Dec (merge 5dc758e).
+- Step 2, Rekordbox writer: DONE, on `main` since 18 Dec (merge c00e8d1). Rules:
+  `~/dev/librarian-build/notes/rb-writer-rulings.md` (version 4). Gate review:
+  `~/dev/librarian-build/notes/rb-gate-fable.json`. It has NOT run on his real library. The supervised first run
+  comes first: `~/dev/librarian-build/out/step2/first-run-runbook.md` (with `first_run_check.py`). It needs him at the
+  Mac for about twenty minutes, the SSD plugged in, Rekordbox closed, the sticks unplugged, mains power.
+- Step 3, the window: rules in `~/dev/librarian-build/notes/window-rulings.md` (with the additions N1a to N8 from a dry
+  run on his real Downloads). Branch `feat/librarian-window` in `~/dev/music-ops-wt-lib-win` (wrapper
+  `~/dev/librarian-build/bin/lpy-win`), pushed at b06a5b8 with `main` merged in.
+  - Built: the foundation (settings, guarded routes, Rekordbox facts from snapshots, jobs, cache, Home, Runs, the
+    `librarian app` command and bundle writer), New music up to the preview, Duplicates up to the preview.
+  - Running when this was written: run `wf_b7e1b72e-431`, script `~/dev/librarian-build/work/window-apply.js`:
+    filing (the COPY-IN action, Rekordbox edits, undo), then setting aside (writer edits 6 and 7, "clear from
+    Downloads"), then one review of both pages, a fix round and a recheck. If it was cut off, run the script again
+    with that run id: finished stages come back from the journal.
+  - After it: a second, narrower gate review by the lead of what the apply paths added to the engine and the writer
+    (COPY-IN, the track-add rehearsal, edits 6 and 7, their undo); the small points in
+    `~/dev/librarian-build/notes/polish-list.md`; merge into `main`; then the install with him (a stable checkout on
+    `main` with its own venv, the Dock app) and the first real batches.
+- Not started: sets written into Rekordbox; the History page reading safe copies (target Wed 30 Dec).
+- The worktrees `~/dev/music-ops-wt-lib` and `~/dev/music-ops-wt-lib-rb` are no longer needed (their branches are on `main`).
 
 ## Learned today with Rekordbox closed (11:58 to 12:00)
 
@@ -45,6 +44,11 @@ START HERE: read `librarian/PROGRESS.md` (newest first), then the Decision Spec 
   plan in `~/dev/librarian-build/work/recover/copy-plan.tsv`; 5 more (4 track names) show only as cloud-only files in
   iCloud. Not done without his word. Until then a stick sync could remove them: the stick is their only copy.
 - Samples in `~/Downloads`: my default is to list them un-ticked and leave them alone.
+- Database backups in the runs folder on the SSD (88 MB each, each holding his Rekordbox account's sign-in row): keep
+  the newest five (my recommendation), keep them on the Mac, or keep them all. Until he says: keep them all.
+- He asked on 18 Dec "Can you also take whatevers in downloads": the preview is in his vault inbox
+  (`dj-downloads-preview-2026-12-18.md`); the real filing and "clear from Downloads" wait for the SSD, the apply paths
+  and the first real run.
 
 ## Safety rules that carry over
 
