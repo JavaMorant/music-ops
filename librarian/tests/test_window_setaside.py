@@ -68,7 +68,7 @@ def test_a_whole_set_aside_run_and_its_undo_with_rekordbox(tmp_path, home, lib, 
     r = _apply(client, p["id"])
     run_id = r["run_id"]
     assert r["ok"] and r["undo"] and r["set_aside"] == 2 and r["freed"] == sizes
-    assert r["headline"] == f"Set aside 2 files (never deleted), freeing {setaside.size_words(sizes)}."
+    assert r["headline"] == f"Set aside 2 files (never deleted), {setaside.size_words(sizes)} in all."
     assert r["where"].startswith("They are in your library's set-aside folder, the folder \"_quarantine\" at the "
                                   "top of your library.") and str(lib) not in r["where"]
     assert r["rekordbox"] == ("Rekordbox was updated: its entry followed it into the set-aside folder, so nothing "
@@ -227,3 +227,19 @@ def test_setting_aside_copies_no_file_g16(tmp_path, home, lib, live, monkeypatch
     assert r["ok"] and r["set_aside"] == 2
     assert seen == {"copy_in": [], "shutil": []}
     _no_backup_of_files(ctx.runs_dir() / r["run_id"])
+
+
+def test_setting_aside_says_how_much_is_set_aside_and_that_emptying_the_folder_frees_it(tmp_path, home, lib, live):
+    """The words about space (after the second safety gate): never "freeing"; how much the
+    files are in all, and that the space is freed when he empties the set-aside folder."""
+    client, ctx, p = _ready(tmp_path, home, lib, live)
+    size = setaside.size_words(p["size"])
+    assert p["message"] == (f"2 files would be set aside (never deleted), {size} in all. The space is freed when you "
+                            "empty the set-aside folder.")
+    card = client.get("/api/home").json()["duplicates"]["message"]
+    assert "freeing" not in card and card.endswith("The space is freed when you empty the set-aside folder."), card
+    r = _apply(client, p["id"])
+    assert r["headline"] == f"Set aside 2 files (never deleted), {size} in all."
+    assert r["where"].endswith("Empty it yourself in Finder when you are happy with the copies that stay; the space "
+                               "is freed then.")
+    assert "freeing" not in str(r)

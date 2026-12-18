@@ -96,3 +96,30 @@ def test_the_command_line_default_still_backs_up_the_files_a_plan_moves(tmp_path
                                                           reason="dup")]), tmp_path / "runs")
     assert j.backup and j.backup["files"] == 1
     assert (Path(j.backup["dir"]) / "House" / "song.mp3").read_bytes() == b"ID3" + b"\x01" * 100
+
+
+# --- the words about space (after the second safety gate): no sentence says "freeing" -----------
+def test_clearing_says_how_much_is_in_the_holding_folder_and_that_emptying_it_frees_the_space(
+        tmp_path, home, lib, live):
+    from librarian.window.words import size_words
+
+    client, ctx, rows, (nd, lift, _sunday) = _setup(tmp_path, home, lib, live)
+    client.post("/api/newmusic/clear-all", json={"ticked": True})
+    p = client.post("/api/newmusic/preview").json()
+    size = lift.stat().st_size
+    r = _file(client, p["id"])
+    assert r["ok"] and r["cleared"] == 1 and r["filed"] == 1
+    hold = ctx.settings.holding / r["run_id"]
+    total = sum(f.stat().st_size for f in hold.iterdir())
+    assert total >= size
+    said = [s for s in r["originals"] if "holding folder" in s]
+    assert len(said) == 1 and f"{size_words(total)} in all" in said[0], said
+    assert said[0].endswith("the space is freed then."), said
+    assert "freeing" not in str(r)
+
+
+def test_the_duplicates_page_never_says_freeing():
+    from librarian.window import setaside
+
+    page = (Path(setaside.__file__).parent.parent / "web" / "duplicates.html").read_text()
+    assert "freeing" not in page and "would be freed" not in page and "frees " not in page

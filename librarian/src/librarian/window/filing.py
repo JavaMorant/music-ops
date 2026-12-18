@@ -266,6 +266,25 @@ def as_previewed(cleared) -> bool:
                and now.rekordbox == c.rekordbox for c, now in cleared)
 
 
+def _in_all(folder: Path) -> str:
+    """", 8.2 MB in all": how much the files in this run's holding folder take, read from
+    the disk (the words about space: the space is freed only when he empties it)."""
+    from .words import size_words
+
+    total = 0
+    try:
+        for p in folder.iterdir():
+            try:
+                st = p.lstat()
+            except OSError:
+                continue
+            if stat.S_ISREG(st.st_mode):
+                total += st.st_size
+    except OSError:
+        return ""
+    return f", {size_words(total)} in all" if total else ""
+
+
 def describe_filing(j, *, rekordbox: bool, known: dict, left: list[dict], notices: list[str],
                     holding: Path, home: Path | None = None, left_cues: int = 0, as_previewed: bool = True) -> dict:
     """The result of a filing run, in plain words (N7), with the copies cleared (N8) and,
@@ -292,11 +311,13 @@ def describe_filing(j, *, rekordbox: bool, known: dict, left: list[dict], notice
         if cleared:
             what = (f"{'The original' if len(held) == 1 else 'The originals'} and the cleared "
                     f"{'copy are' if len(cleared) == 1 else 'copies are'}")
-        originals.append(f"{what} in the holding folder ({_shown(holding / j.run_id, home)}). Empty it yourself "
-                         "in Finder when you are happy with the library copies.")
+        originals.append(f"{what} in the holding folder ({_shown(holding / j.run_id, home)}){_in_all(holding / j.run_id)}. "
+                         "Empty it yourself in Finder when you are happy with the library copies; the space is freed "
+                         "then.")
     elif cleared:
         originals.append(f"The cleared {'copy is' if len(cleared) == 1 else 'copies are'} in the holding folder "
-                         f"({_shown(holding / j.run_id, home)}). Empty it yourself in Finder when you are happy.")
+                         f"({_shown(holding / j.run_id, home)}){_in_all(holding / j.run_id)}. Empty it yourself in "
+                         "Finder when you are happy; the space is freed then.")
     if kept:
         originals.append(f"{_plural(len(kept), 'original')} stayed where {'it was' if len(kept) == 1 else 'they were'}: "
                          "the holding folder is on another drive.")

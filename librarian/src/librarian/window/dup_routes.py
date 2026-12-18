@@ -52,7 +52,7 @@ def home_card(ctx) -> dict:
         msg = "No duplicates found."
     elif c["ticked"]:
         msg = (f"{c['ticked']} cop{'y' if c['ticked'] == 1 else 'ies'} ticked to set aside (never deleted), "
-               f"freeing {size_words(c['freed'])}.")
+               f"{size_words(c['freed'])} in all. The space is freed when you empty the set-aside folder.")
     else:
         msg = "Nothing is ticked to set aside."
     return {"ready": True, "scanned": True, "finished": scan.finished, "counts": c, "message": msg}
@@ -144,8 +144,9 @@ def install_duplicates(app: FastAPI, ctx) -> None:
             total = sum(i.size for i in items)
             view = {"id": pid, "scan_id": scan.id, "count": n, "size": total,
                     "items": [i.to_dict(scan) for i in items], "problems": problems,
-                    "message": (f"{n} file{'s' if n != 1 else ''} would be set aside (never deleted), freeing "
-                                f"{size_words(total)}." if n
+                    "message": (f"{n} file{'s' if n != 1 else ''} would be set aside (never deleted), "
+                                f"{size_words(total)} in all. The space is freed when you empty the set-aside "
+                                "folder." if n
                                 else "Nothing is ticked. Tick the copies to set aside, then build the preview again."),
                     "apply": filing.apply_view(n, filing.guard_now(ctx), doing="setting aside")}
             # Kept until a tick changes or the next scan: a reopened page shows it again,

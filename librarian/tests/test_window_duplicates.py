@@ -21,6 +21,7 @@ from librarian.dedup_v2 import DIFFERENT, FileInfo, pair_verdict
 from librarian.window import duplicates as D
 from librarian.window.libindex import LibraryIndex, LibTrack, file_info
 from librarian.window.routes import PLUG_IN
+from librarian.window.words import size_words
 
 ND = "Kaya Bloom - Night Drive"
 
@@ -222,7 +223,8 @@ def test_preview_lines_total_and_apply_waits(tmp_path, home, lib, live):
     }
     sizes = {f["id"]: f["size"] for f in scan["files"].values()}
     assert v["size"] == sum(i["size"] for i in v["items"]) == sum(sizes[i["file"]["id"]] for i in v["items"])
-    assert v["message"].startswith("3 files would be set aside (never deleted), freeing ")
+    assert v["message"] == (f"3 files would be set aside (never deleted), {size_words(v['size'])} in all. The space "
+                            "is freed when you empty the set-aside folder.")
     assert v["apply"]["enabled"] and v["apply"]["guard"]["ok"] and v["apply"]["message"].startswith("Rekordbox is closed")
     assert client.get("/api/duplicates").json()["preview"]["id"] == v["id"]
     items = ctx.duplicates_preview["items"]

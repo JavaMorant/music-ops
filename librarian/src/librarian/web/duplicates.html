@@ -110,7 +110,7 @@ function countsLine(scan) {
   const c = scan.counts;
   const bits = [[c.groups, c.groups === 1 ? "group of true copies" : "groups of true copies"],
     [c.ticked, c.ticked === 1 ? "copy to set aside" : "copies to set aside"],
-    [size(c.freed), "would be freed"],
+    [size(c.freed), "in those copies, freed when you empty the set-aside folder"],
     [c.pairs, c.pairs === 1 ? "pair to check" : "pairs to check"],
     [c.twins, c.twins === 1 ? "file with two Rekordbox entries" : "files with two Rekordbox entries"]];
   const cloud = c.cloud ? `<div class="faint" style="margin-top:8px">${plural(c.cloud, "file")} in iCloud, not on this Mac, ${c.cloud === 1 ? "was" : "were"} not compared.</div>` : "";
@@ -138,7 +138,7 @@ function groupLine(g) {
   const n = g.files.length - 1;
   const t = g.ticked.length;
   return `<summary><span class="caret"></span><span class="gname">${esc(keep.name)}</span>
-      <span class="gfacts">${esc(keep.folder)} · ${plural(n, "other copy", "other copies")} · ${t ? `${t} ticked, frees ${size(g.freed)}` : "nothing ticked"}</span></summary>`;
+      <span class="gfacts">${esc(keep.folder)} · ${plural(n, "other copy", "other copies")} · ${t ? `${t} ticked, ${size(g.freed)}` : "nothing ticked"}</span></summary>`;
 }
 
 function groupBody(g) {
@@ -221,7 +221,7 @@ function groups() {
   $("groups").innerHTML = parts.join("");
   wire($("groups"));
   $("bar").hidden = !(scan.groups.length || scan.pairs.length);
-  $("barCount").textContent = `${plural(c.ticked, "copy", "copies")} ticked to set aside · frees ${size(c.freed)}`;
+  $("barCount").textContent = `${plural(c.ticked, "copy", "copies")} ticked to set aside · ${size(c.freed)} in all`;
 }
 
 function wire(root) {
@@ -268,7 +268,7 @@ async function change(path, body, id) {
 function summary() {
   topPanel();
   const c = page.scan.counts;
-  $("barCount").textContent = `${plural(c.ticked, "copy", "copies")} ticked to set aside · frees ${size(c.freed)}`;
+  $("barCount").textContent = `${plural(c.ticked, "copy", "copies")} ticked to set aside · ${size(c.freed)} in all`;
 }
 
 // --- the preview -------------------------------------------------------------------------------------

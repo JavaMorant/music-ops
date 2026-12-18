@@ -227,7 +227,8 @@ def test_one_sentence_for_the_holding_folder_when_filing_and_clearing(tmp_path):
     j = NS(run_id="20261218-080000-abcdef", rekordbox_db=None, actions=[e(COPY_IN, "held"), e(HOLD), e(HOLD)])
     r = describe_filing(j, rekordbox=False, known={}, left=[], notices=[], holding=hold)
     assert r["originals"] == [f"The original and the cleared copies are in the holding folder ({hold / j.run_id}). "
-                              "Empty it yourself in Finder when you are happy with the library copies."]
+                              "Empty it yourself in Finder when you are happy with the library copies; the space is "
+                              "freed then."]
 
 
 def test_the_words_that_set_two_names_apart_are_quoted_one_by_one(monkeypatch):

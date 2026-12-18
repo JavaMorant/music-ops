@@ -147,11 +147,11 @@ def describe_setaside(j, *, rekordbox: bool, both: set, left: list[dict], notice
                       sizes: dict, left_cues: int = 0) -> dict:
     done = [e for e in j.actions if e.action.kind == QUARANTINE and e.status == DONE]
     freed = sum(sizes.get(str(e.action.src), 0) for e in done)
-    headline = (f"Set aside {_plural(len(done), 'file')} (never deleted), freeing {size_words(freed)}."
+    headline = (f"Set aside {_plural(len(done), 'file')} (never deleted), {size_words(freed)} in all."
                 if done else "Nothing was set aside.")
     where = (f"{'It is' if len(done) == 1 else 'They are'} in your library's set-aside folder, the folder "
              f'"{QUARANTINE_DIRNAME}" at the top of your library. Empty it yourself in Finder when you are happy '
-             "with the copies that stay.") if done else ""
+             "with the copies that stay; the space is freed then.") if done else ""
     outside = [e for e in done if str(e.action.src) not in both]
     notes = list(notices)
     if rekordbox and outside:
