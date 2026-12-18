@@ -113,6 +113,8 @@ def fsync_dir(folder: Path) -> None:
 def write_json_durable(path: Path, data) -> None:
     """Temp file, F_FULLFSYNC, rename, then flush the folder: for journals (W8, W12)."""
     path = Path(path)
+    if path.suffix != ".json":  # a journal, never anything else (never-delete, R12)
+        raise RbError(f"internal: write_json_durable writes only .json files, not {path.name}")
     tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
     with open(tmp, "w", encoding="utf-8") as f:
         f.write(json.dumps(data, indent=2))
