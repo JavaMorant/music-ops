@@ -96,7 +96,8 @@ def _setup(live: Path, tmp_path: Path) -> dict:
         a_id, b_id = _pick(snap.query)
     lib, dl = tmp_path / "SSD" / "Library", tmp_path / "home" / "Downloads"
     holding = tmp_path / "home" / "Music" / "Librarian holding"
-    audio = os.urandom(4096)
+    # stand-in audio the engine's own audio check reads as MPEG frames (72 bytes each)
+    audio = b"".join(bytes([0xFF, 0xE3, 0x18, 0xC4]) + os.urandom(68) for _ in range(57))
     a, b = make_file(dl / "stand-in.mp3", audio), make_file(lib / "House" / "stand-in.mp3", audio)
     _write(live, [("UPDATE djmdContent SET FolderPath = ?, FileNameL = ? WHERE ID = ?", (str(a), a.name, a_id)),
                   ("UPDATE djmdContent SET FolderPath = ?, FileNameL = ? WHERE ID = ?", (str(b), b.name, b_id))])

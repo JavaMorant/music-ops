@@ -30,7 +30,16 @@ from librarian.paths import db_runs_dir
 from librarian.rb_db import MergeStats, MoveHistory, MoveMyTags, MovePlaces, RbError, TakeLibraryCopy, edit_to_dict
 
 NAME = "Ana Sol - Glow.mp3"
-AUDIO = b"the same recording" * 60
+
+
+def frames(n: int, fill: int = 0) -> bytes:
+    """Bare MPEG audio (MPEG-2.5 Layer III, 8 kbps, 8 kHz: 72-byte frames), so the engine's own
+    audio check finds the audio is the whole file."""
+    return (bytes([0xFF, 0xE3, 0x18, 0xC4]) + bytes([fill]) * 68) * n
+
+
+AUDIO = frames(15)  # 1080 bytes
+OTHER_SAME_SIZE = frames(15, fill=1)  # other audio, the same size
 FRESH = "610"
 
 
@@ -312,6 +321,76 @@ def test_a_refused_proof_changes_nothing(tmp_path, lib, dl, holding, runs, live,
         _apply(plan, runs, live, rid)
     assert rb_db.sha256_file(live) == before and sorted(p.name for p in dl.iterdir()) == files
     assert list_runs(runs) == [] and not (runs / rid).exists()
+
+
+def test_a_proof_that_lies_about_the_audio_is_refused_and_changes_nothing(lib, dl, holding, runs, live):
+    """W14.10: only the same audio at the same place. A plan made by hand (``librarian apply``
+    takes any plan file) whose proof gives the library copy A's hash, with its true size and
+    time, while the library copy holds other audio of the same size: the engine works the
+    audio out itself and refuses, with nothing changed."""
+    rid = new_run_id()
+    b = make_file(lib / "House" / NAME, OTHER_SAME_SIZE)
+    plan = _plan(dl, lib, holding, rid)
+    plan.actions[0].proof["library_copy"]["sha256"] = plan.actions[0].proof["src"]["sha256"]
+    before, files = rb_db.sha256_file(live), sorted(p.name for p in dl.iterdir())
+    with pytest.raises(EngineError, match=f"The audio of {NAME} in House is not the audio that was compared"):
+        _apply(plan, runs, live, rid)
+    assert rb_db.sha256_file(live) == before and sorted(p.name for p in dl.iterdir()) == files
+    assert b.read_bytes() == OTHER_SAME_SIZE and list_runs(runs) == [] and not (runs / rid).exists()
+
+
+def test_a_file_whose_audio_cannot_be_worked_out_is_refused(lib, dl, holding, runs, live):
+    """A proof for a file the engine cannot read as audio is never trusted ("cannot tell")."""
+    rid = new_run_id()
+    junk = b"not audio at all" * 60
+    make_file(lib / "House" / NAME, junk)
+    make_file(dl / NAME, junk)
+    before = rb_db.sha256_file(live)
+    with pytest.raises(EngineError, match=f"The audio of {NAME} in Downloads cannot be worked out now"):
+        _apply(_plan(dl, lib, holding, rid), runs, live, rid)
+    assert rb_db.sha256_file(live) == before and (dl / NAME).exists() and not (runs / rid).exists()
+
+
+def test_a_library_copy_rewritten_after_the_proof_check_is_refused(monkeypatch, lib, dl, holding, runs, live):
+    """The reviewer's case: another program rewrites the library copy (same size, other
+    audio) just after the plan's proof is checked. The engine's own audio check comes after,
+    under the lock, before anything is made."""
+    from librarian import engine
+
+    rid = new_run_id()
+    b = lib / "House" / NAME
+    real = engine._preflight_hold
+
+    def late(action, root):
+        real(action, root)
+        b.write_bytes(OTHER_SAME_SIZE)
+
+    monkeypatch.setattr(engine, "_preflight_hold", late)
+    before = rb_db.sha256_file(live)
+    with pytest.raises(EngineError, match="is not the audio that was compared"):
+        _apply(_plan(dl, lib, holding, rid), runs, live, rid)
+    assert rb_db.sha256_file(live) == before and (dl / NAME).exists() and not (runs / rid).exists()
+
+
+def test_a_library_copy_rewritten_while_the_files_move_is_never_swapped(lib, dl, holding, runs, live):
+    """A same-size rewrite after the engine's audio check, while the run's files move: the
+    size and time of both files are checked against the proof again just before verify and
+    the swap, so Rekordbox is not changed, and Undo puts the file back (W9)."""
+    rid = new_run_id()
+    b = lib / "House" / NAME
+    plan = _plan(dl, lib, holding, rid)
+    was = plan.actions[0].proof["library_copy"]["mtime_ns"]
+    before = rb_db.sha256_file(live)
+
+    def progress(done, total, label):
+        b.write_bytes(OTHER_SAME_SIZE)
+        os.utime(b, ns=(was, was + 1_000_000_000))
+
+    with pytest.raises(PartialApplyError, match=f"{NAME} in House changed while the run was working"):
+        _apply(plan, runs, live, rid, progress=progress)
+    assert rb_db.sha256_file(live) == before and (holding / rid / NAME).exists()
+    u = _undo(rid, runs, live, lib)
+    assert u.status == UNDONE and (dl / NAME).read_bytes() == AUDIO and rb_db.sha256_file(live) == before
 
 
 def test_the_writer_refuses_two_files_of_different_sizes_at_rehearsal(lib, dl, holding, live):

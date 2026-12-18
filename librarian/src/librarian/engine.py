@@ -289,6 +289,52 @@ def _proof_refusal(action, root: Path) -> str | None:
     return None
 
 
+def _shown_name(path: Path) -> str:
+    return f"{path.name} in {path.parent.name}"
+
+
+def _audio_refusal(action) -> str | None:
+    """W14.10 and window ruling L7, checked by the engine itself: before anything of the
+    run is made, the audio of both files is worked out again (the same ``audio_identity``
+    the window compares with) and must be the proof's, field by field. So a proof written
+    by hand or taken from a stale cache never moves the entry he uses, with its cues, onto
+    other audio. Its sentence, or None."""
+    from .window.audioid import audio_identity
+
+    src = action.src
+    for path, k in ((src, "src"), (Path(action.library_copy), "library_copy")):
+        ident = audio_identity(path)
+        if ident is None:
+            return (f"The audio of {_shown_name(path)} cannot be worked out now, so the Rekordbox entry of {src.name} "
+                    "cannot take your library copy. Scan again; nothing was changed.")
+        if any(getattr(ident, f) != action.proof[k][f] for f in PROOF_FIELDS):
+            return (f"The audio of {_shown_name(path)} is not the audio that was compared with the other copy, so "
+                    f"the Rekordbox entry of {src.name} cannot take your library copy. Scan again; nothing was "
+                    "changed.")
+    return None
+
+
+def _changed_while_working(journal: Journal) -> str | None:
+    """Just before verify and the swap (W8, W14.10): each file of an edit 10 still has the
+    size and modified time its proof gives (the cleared copy at its new place, the library
+    copy where it is), so a file rewritten while the run's files moved is never the one
+    the entry he uses is pointed at. A file that is gone is left to verify, which says so."""
+    for e in journal.actions:
+        a = e.action
+        if a.kind != HOLD or a.library_copy is None or e.status != DONE:
+            continue
+        for path, k in ((a.dest, "src"), (Path(a.library_copy), "library_copy")):
+            try:
+                st = os.lstat(path)
+            except OSError:
+                continue
+            if (st.st_size, st.st_mtime_ns) != (a.proof[k]["size"], a.proof[k]["mtime_ns"]):
+                where = f"{a.src.name} in the holding folder" if k == "src" else _shown_name(path)
+                return (f"{where} changed while the run was working, so the Rekordbox entry of {a.src.name} cannot "
+                        "take your library copy.")
+    return None
+
+
 # --- COPY-IN (window ruling N6) ----------------------------------------------------------
 _RENAME_EXCL = 0x00000004  # renamex_np: fail if the destination exists (never replaces)
 
@@ -659,6 +705,11 @@ def _apply_plan(plan: Plan, runs_dir: Path, *, backup: bool, full_backup: bool, 
     found = rb_run.settle_before(runs_dir, plan.library_root, live=rb_live)  # W10, before any run
     if notices is not None:
         notices.extend(found)
+    for a in plan.actions:  # W14.10: the engine's own audio check, under the lock, before anything is made
+        if a.kind == HOLD and a.library_copy is not None:
+            why = _audio_refusal(a)
+            if why:
+                raise EngineError(why)
     db = None
     if plan.rekordbox_db or plan.rb_edits:  # DbApply refuses edits without the flag
         db = rb_run.DbApply(plan, runs_dir, live=rb_live, probes=rb_probes)
@@ -786,6 +837,9 @@ def _apply_plan(plan: Plan, runs_dir: Path, *, backup: bool, full_backup: bool, 
                     plan.rekordbox_xml, plan.rekordbox_additions, plan.rekordbox_playlist
                 )
 
+        why = _changed_while_working(journal)  # W14.10: no edit 10 onto a file rewritten meanwhile
+        if why:
+            raise EngineError(why)
         if db is not None:  # verify, final guard, swap: the very last step
             db.finish(journal)
     except RbSwapError as exc:
