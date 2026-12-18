@@ -63,11 +63,33 @@ def plain_cause(exc: BaseException, library: Path | None) -> str:
     return text if text.endswith((".", "!", "?")) else text + "."
 
 
+def latch_refusal(ctx) -> str | None:
+    """G14: the first-run latch's sentence while changes are switched off, else None."""
+    from .settings import latch_refusal as refusal
+
+    return refusal(getattr(ctx, "settings", None))
+
+
+def refuse_while_latched(ctx) -> None:
+    """For every route that can change a file or Rekordbox, before it does anything (a
+    route dependency, so it answers before the request's body is even read): refused on
+    the server with the latch's one sentence while the first run has not been done (G14)."""
+    why = latch_refusal(ctx)
+    if why:
+        from fastapi import HTTPException
+
+        raise HTTPException(409, why)
+
+
 def guard_now(ctx) -> dict:
-    """The writer's guard in plain words (G7): ``found`` (is there a Rekordbox library),
-    ``ok`` (may filing start) and the sentences to show."""
+    """The shared status every apply asks before it starts (G7, G14): ``found`` (is there
+    a Rekordbox library), ``ok`` (may the change start), the sentences to show, and
+    ``latched`` while the first-run latch is off (then its one sentence, before the guard)."""
     from .. import rb_run
 
+    latched = latch_refusal(ctx)
+    if latched:
+        return {"found": ctx.facts.live_db() is not None, "ok": False, "latched": True, "reasons": [latched]}
     live = ctx.facts.live_db()
     if live is None:
         return {"found": False, "ok": True, "reasons": [NO_REKORDBOX]}
@@ -83,6 +105,8 @@ def guard_now(ctx) -> dict:
 
 def apply_view(n: int, guard: dict, *, doing: str = "filing") -> dict:
     """What the preview's Apply button shows."""
+    if guard.get("latched"):  # G14: the button is disabled with the latch's sentence
+        return {"enabled": False, "message": guard["reasons"][0], "guard": guard}
     if not n:
         return {"enabled": False, "message": "Nothing is ticked.", "guard": guard}
     if not guard["ok"]:
@@ -347,6 +371,8 @@ def _file(ctx, scan, items, h, clears=()) -> dict:
     if state != "ready":
         return {"ok": False, "message": f"Nothing was filed. {sentence}", "finished": time.time()}
     guard = guard_now(ctx)
+    if guard.get("latched"):
+        return {"ok": False, "message": f"Nothing was filed. {guard['reasons'][0]}", "finished": time.time()}
     if not guard["ok"]:
         return {"ok": False, "message": "Nothing was filed: Rekordbox must be closed first.",
                 "reasons": guard["reasons"], "finished": time.time()}
@@ -419,4 +445,5 @@ def describe_copy_ins(j) -> list[str]:
     return parts
 
 
-__all__ = ["guard_now", "apply_view", "file_job", "describe_copy_ins", "CANNOT_STOP"]
+__all__ = ["guard_now", "apply_view", "file_job", "describe_copy_ins", "latch_refusal", "refuse_while_latched",
+           "CANNOT_STOP"]

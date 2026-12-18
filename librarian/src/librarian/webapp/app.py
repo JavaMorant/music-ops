@@ -191,14 +191,23 @@ def create_app(config: AppConfig, window=None) -> FastAPI:
     if window is None:
         from ..window.settings import defaults
 
+        from ..window.settings import passed_on_disk, settings_path
+
         s = defaults(Path.home(), config.library_root)
         s.port = config.port
+        s.first_run_passed = passed_on_disk(settings_path(Path.home()))  # G14: read from the file, never set here
         window = window_routes.WindowContext.create(Path.home(), settings=s, persist=False)
 
     def _old_door(plan) -> None:
         refusal = window_routes.old_door_refusal(app.state.window, plan)
         if refusal:
             raise HTTPException(status_code=409, detail=refusal)
+
+    def _changes_on() -> None:
+        """G14: every route here that can change a file asks the shared status's latch first."""
+        from ..window.filing import refuse_while_latched
+
+        refuse_while_latched(app.state.window)
 
     def _library_here(cfg) -> None:
         if not Path(cfg.library_root).is_dir():
@@ -349,7 +358,7 @@ def create_app(config: AppConfig, window=None) -> FastAPI:
         "`librarian inbox <root>` (dry-run → review → apply → undo). Preview stays "
         "available above.")
 
-    @app.post("/api/apply", dependencies=[Depends(guard_origin)])
+    @app.post("/api/apply", dependencies=[Depends(guard_origin), Depends(_changes_on)])
     def post_apply(req: ApplyRequest, st: AppState = Depends(state)) -> dict:
         cfg = st.config
         if _has_rb(cfg.library_root):
@@ -413,7 +422,7 @@ def create_app(config: AppConfig, window=None) -> FastAPI:
         reverted = sum(1 for a in journal.actions if a.status == REVERTED)
         return {"run_id": journal.run_id, "status": journal.status, "reverted": reverted}
 
-    @app.post("/api/inbox/upload", dependencies=[Depends(guard_origin)])
+    @app.post("/api/inbox/upload", dependencies=[Depends(guard_origin), Depends(_changes_on)])
     def post_upload(
         files: list[UploadFile] = File(...), st: AppState = Depends(state)
     ) -> dict:
@@ -546,7 +555,7 @@ def create_app(config: AppConfig, window=None) -> FastAPI:
             st.dedupe = dedupe.analyze(st.config.library_root, pl_map=pl)
         return st.dedupe
 
-    @app.post("/api/dedupe/apply", dependencies=[Depends(guard_origin)])
+    @app.post("/api/dedupe/apply", dependencies=[Depends(guard_origin), Depends(_changes_on)])
     def post_dedupe_apply(req: DedupeApplyRequest, st: AppState = Depends(state)) -> dict:
         """Quarantine the chosen duplicates (never deleted; rekordbox repointed at
         each kept copy) through the reversible engine. Undo via /api/undo."""

@@ -365,6 +365,7 @@ def install(app: FastAPI, ctx: WindowContext) -> None:
             "runs_message": (runs["message"] if lib_state == "ready" else RUNS_AWAY if lib_state == "away" else lib_msg),
             "job": job.to_dict() if job else None,
             "settings_problem": ctx.settings.problem,
+            "changes_off": settings_mod.latch_refusal(ctx.settings),  # G14: Home's one line while it is off
         }
 
     install_newmusic(app, ctx)  # New music (N1 to N5, up to the preview)
@@ -386,7 +387,9 @@ def install(app: FastAPI, ctx: WindowContext) -> None:
 
     @app.get("/api/rekordbox/guard")
     def rekordbox_guard() -> dict:
-        """Ruling G7: whether Rekordbox may be changed right now, in plain words."""
+        """Ruling G7: whether Rekordbox may be changed right now, in plain words. (The
+        first-run latch, G14, is not Rekordbox's state: Home says it on its own line, and an
+        Apply bar that shows it offers no "Check again".)"""
         from .. import rb_run
 
         if ctx.facts.live_db() is None:

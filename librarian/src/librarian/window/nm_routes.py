@@ -11,7 +11,7 @@ import threading
 import time
 from uuid import uuid4
 
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException
 from pydantic import BaseModel
 
 from . import filing
@@ -228,10 +228,14 @@ def install_newmusic(app: FastAPI, ctx) -> None:
                                     "made": time.time(), "view": view}
         return view
 
-    @app.post("/api/newmusic/apply")
+    def _changes_on() -> None:  # G14: the shared status's latch, before anything else
+        filing.refuse_while_latched(ctx)
+
+    @app.post("/api/newmusic/apply", dependencies=[Depends(_changes_on)])
     def newmusic_apply(req: ApplyRequest) -> dict:
         """File the preview's tracks (N6): a job, under the apply lock, that checks the
-        preview again first. Refused plainly when the preview is not the current one."""
+        preview again first. Refused plainly when the preview is not the current one, and
+        while the first-run latch is off (G14)."""
         _ready(ctx)
         with _LOCK:
             pv, scan = ctx.newmusic_preview, ctx.newmusic

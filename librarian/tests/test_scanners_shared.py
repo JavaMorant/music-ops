@@ -15,6 +15,12 @@ import pytest
 
 from librarian import paths as P
 
+
+@pytest.fixture(autouse=True)
+def _first_run_latch_on(first_run_home):
+    """The test home's settings switch the first-run latch on (window ruling G14)."""
+
+
 # Relative layout every directory scanner sees. Only the first three are tracks.
 LAYOUT = [
     "Crate/a.opus",

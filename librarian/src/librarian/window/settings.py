@@ -1,11 +1,18 @@
 """The window's one settings file (ruling G2).
 
 ``<home>/Library/Application Support/Librarian/config.json`` holds the library
-folder, the folders new music lands in, the holding folder and the port. On the
+folder, the folders new music lands in, the holding folder and the port, and the
+first-run latch ``first_run_passed`` (ruling G14). On the
 first start it is written with detected defaults: the library folder is the
 folder most Rekordbox tracks live under (from a snapshot); with no Rekordbox
 library it stays unset and the folder picker asks. Nothing here defaults to
 the old personal DJ folder in the home folder.
+
+The latch (G14): ``first_run_passed`` is true only when the file itself says ``true``
+(absent, anything else, or a file that cannot be read: not passed). Nothing in the app
+sets it: the lead writes it by hand at the end of the supervised first run. A save
+writes back whatever the file on disk says at that moment, so saving another setting
+never sets it and never loses it.
 """
 
 from __future__ import annotations
@@ -23,6 +30,8 @@ DEFAULT_PORT = 8791
 DEFAULT_GENRE_FOLDER = "DJ Library"  # the Rekordbox playlist folder that holds his genres (N4)
 FORBIDDEN_PORTS = frozenset({8765})  # the old `serve` port: never the window's
 VERSION = 1
+FIRST_RUN_LATCH = ("Changes are switched off until the first supervised run has been done. Previews work as "
+                   "normal.")
 
 
 def support_dir(home: Path) -> Path:
@@ -47,6 +56,8 @@ class Settings:
     path: Path | None = field(default=None, compare=False)
     # A plain sentence when the file on disk could not be used as it is.
     problem: str | None = field(default=None, compare=False)
+    # G14: read from the file only; never set by the app (see the module's notes).
+    first_run_passed: bool = False
 
     def to_dict(self) -> dict:
         return {
@@ -57,7 +68,22 @@ class Settings:
             "port": self.port,
             "genre_folder": self.genre_folder,
             "aliases": dict(sorted(self.aliases.items(), key=lambda kv: kv[0].casefold())),
+            "first_run_passed": self.first_run_passed is True,
         }
+
+
+def latch_refusal(settings: "Settings | None") -> str | None:
+    """G14: the sentence while the supervised first run has not been done, else None."""
+    return None if settings is not None and settings.first_run_passed is True else FIRST_RUN_LATCH
+
+
+def passed_on_disk(path: Path) -> bool:
+    """What the settings file at ``path`` says of the latch now: true only for ``true``."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(data, dict) and data.get("first_run_passed") is True
 
 
 def defaults(home: Path, library: Path | None = None) -> Settings:
@@ -92,6 +118,7 @@ def _from_dict(home: Path, data: dict) -> Settings:
         aliases={k: v for k, v in aliases.items() if isinstance(k, str) and isinstance(v, str) and k and v}
         if isinstance(aliases, dict) else {},
         problem=problem,
+        first_run_passed=data.get("first_run_passed") is True,  # G14: only the file's own true
     )
 
 
@@ -120,11 +147,14 @@ def load(home: Path) -> Settings | None:
 
 
 def save(settings: Settings, home: Path | None = None) -> Path:
-    """Write the settings atomically (temp file, then rename)."""
+    """Write the settings atomically (temp file, then rename). The latch is written as the
+    file on disk says it now, never from memory (G14: the app neither sets nor loses it)."""
     path = settings.path or settings_path(home)
     path.parent.mkdir(parents=True, exist_ok=True)
+    data = settings.to_dict()
+    data["first_run_passed"] = passed_on_disk(path)
     tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(settings.to_dict(), indent=2) + "\n", encoding="utf-8")
+    tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     os.replace(tmp, path)
     settings.path = path
     settings.problem = None

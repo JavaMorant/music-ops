@@ -91,6 +91,7 @@ def live(tmp_path: Path, lib: Path, home: Path) -> Path:
 
 def _ctx(home: Path, lib: Path, live: Path | None, **kw) -> WindowContext:
     s = st.defaults(home, lib)
+    s.first_run_passed = True  # the test home's latch is on (G14)
     return WindowContext.create(home, settings=s, rb_live=live, probes=fake_probes(), persist=False)
 
 

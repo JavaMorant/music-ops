@@ -235,6 +235,8 @@ def _set_aside(ctx, scan, items, h) -> dict:
     if why:
         return {"ok": False, "message": f"Nothing was set aside: {why}", "finished": time.time()}
     guard = guard_now(ctx)
+    if guard.get("latched"):
+        return {"ok": False, "message": f"Nothing was set aside. {guard['reasons'][0]}", "finished": time.time()}
     if not guard["ok"]:
         return {"ok": False, "message": "Nothing was set aside: Rekordbox must be closed first.",
                 "reasons": guard["reasons"], "finished": time.time()}

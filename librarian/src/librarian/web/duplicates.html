@@ -280,6 +280,11 @@ async function buildPreview() {
 
 function applyBar(p) {
   const g = p.apply.guard || { found: false, ok: true, reasons: [] };
+  if (g.latched) {  // G14: changes are switched off until the first supervised run; the server refuses too
+    return `<div class="row" style="margin-top:14px;align-items:flex-start">
+      <button id="applyBtn" disabled title="${esc(p.apply.message)}">Set aside ${plural(p.count, "file")}</button>
+      <div class="banner warm" style="margin:0;flex:1"><div>${esc(p.apply.message)}</div></div></div>`;
+  }
   const refused = g.found && !g.ok;
   const words = refused
     ? `<div class="banner warm" style="margin:0;flex:1"><div><b>Rekordbox must be closed before setting aside.</b><ul>${

@@ -28,9 +28,13 @@ LOCAL = "http://127.0.0.1"
 
 
 def _client(tmp_path: Path, *, library: Path | None, live: Path | None = None, probes=None,
-            home: Path | None = None, persist: bool = False):
+            home: Path | None = None, persist: bool = False, first_run: bool = True):
+    """A test app. ``first_run``: the test home's settings say the supervised first run has
+    been done (the latch is on, G14), as the lead writes it by hand; pass False to see the
+    app with changes switched off."""
     home = home or tmp_path / "home"
     s = st.defaults(home, library)
+    s.first_run_passed = first_run
     ctx = WindowContext.create(home, settings=s, rb_live=live, probes=probes or fake_probes(), persist=persist)
     lib = library or tmp_path / "unset"
     cfg = AppConfig(library_root=lib, runs_dir=db_runs_dir(lib), allowed_root_bases=[home, tmp_path])

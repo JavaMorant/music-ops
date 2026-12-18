@@ -17,7 +17,7 @@ import threading
 import time
 from uuid import uuid4
 
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException
 from pydantic import BaseModel
 
 from . import filing, setaside
@@ -154,11 +154,14 @@ def install_duplicates(app: FastAPI, ctx) -> None:
                                       "view": view}
         return view
 
-    @app.post("/api/duplicates/apply")
+    def _changes_on() -> None:  # G14: the shared status's latch, before anything else
+        filing.refuse_while_latched(ctx)
+
+    @app.post("/api/duplicates/apply", dependencies=[Depends(_changes_on)])
     def duplicates_apply(req: ApplyRequest) -> dict:
         """Set the preview's copies aside (D4): a job, under the apply lock, that checks
         the ticks and the preview again first. Refused plainly when the preview is not
-        the current one."""
+        the current one, and while the first-run latch is off (G14)."""
         _ready(ctx)
         with _LOCK:
             pv, scan = ctx.duplicates_preview, ctx.duplicates

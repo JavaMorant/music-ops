@@ -15,6 +15,7 @@
 <main>
   <h1>Home</h1>
   <p class="lede">Your library and Rekordbox at a glance. Nothing changes until you check a preview and press its button (File, or Set aside), and every run can be undone.</p>
+  <div id="latch"></div>
   <div id="msg"></div>
   <div id="job"></div>
   <div class="cards">
@@ -211,6 +212,8 @@ async function load() {
   try { home = await api("/api/home"); }
   catch (e) { say("bad", e.message); return; }
   if (home.settings_problem) say("warm", home.settings_problem);
+  // G14: one line while changes are switched off (the first supervised run has not been done)
+  $("latch").innerHTML = home.changes_off ? `<div class="banner warm">${esc(home.changes_off)}</div>` : "";
   rbCard(home.rekordbox);
   libCard(home.library);
   newCard(home.new_music, home.library);

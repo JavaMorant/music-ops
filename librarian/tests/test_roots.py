@@ -4,11 +4,17 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from conftest import make_library
 from librarian.webapp.app import create_app
 from librarian.webapp.state import AppConfig
+
+
+@pytest.fixture(autouse=True)
+def _first_run_latch_on(first_run_home):
+    """The test home's settings switch the first-run latch on (window ruling G14)."""
 
 
 def _client(tmp_path: Path):

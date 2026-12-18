@@ -67,3 +67,16 @@ def library(tmp_path: Path) -> Path:
 def runs_dir(tmp_path: Path) -> Path:
     """Journals live OUTSIDE the library so they never pollute a round-trip."""
     return tmp_path / "runs"
+
+
+@pytest.fixture
+def first_run_home(tmp_path: Path, monkeypatch) -> Path:
+    """A home folder whose settings file says the supervised first run has been done
+    (window ruling G14: the latch is on, as the lead writes it by hand), set as HOME for the
+    test: the old pages (``create_app`` with no window) read the latch from it."""
+    home = tmp_path / "first-run-home"
+    path = home / "Library" / "Application Support" / "Librarian" / "config.json"
+    path.parent.mkdir(parents=True)
+    path.write_text('{"first_run_passed": true}\n', encoding="utf-8")
+    monkeypatch.setenv("HOME", str(home))
+    return home
