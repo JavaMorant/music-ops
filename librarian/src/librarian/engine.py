@@ -490,20 +490,23 @@ def undo_run(run_id: str, runs_dir: Path, *, library_root: Path | None = None,
 
     db_report = None
     if journal.rekordbox_db is not None:
-        def move_back(files_back) -> None:
+        def move_back(files_back) -> list:
             for frm, to in files_back:
                 if not _within(root, Path(frm)) or not _within(root, Path(to)):
                     raise EngineError(f"refusing undo: a move escapes library root {root}: {frm}")
+            moved = []
             for frm, to in files_back:
                 frm, to = Path(frm), Path(to)
                 if frm.exists():
                     _safe_move(frm, to)
+                    moved.append((str(frm), str(to)))
                 elif not to.exists():  # source gone and destination there = already back
                     raise EngineError(f"cannot put {frm} back: it is not there and not at {to}")
                 for entry in journal.actions:
                     if _norm(entry.action.dest) == _norm(frm) and _norm(entry.action.src) == _norm(to):
                         entry.status = REVERTED
                 write_journal(journal)
+            return moved
 
         try:
             db_report = rb_run.undo_db(journal, runs_dir, move_back=move_back, live=rb_live,

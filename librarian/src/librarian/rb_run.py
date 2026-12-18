@@ -218,7 +218,10 @@ def undo_db(journal: Journal, runs_dir: Path, *, move_back, live: Path | None = 
     """The database half of undoing ``journal``. Returns None when the run never
     changed the database ("not swapped": the engine moves its files back as today),
     else the undo report. ``move_back(files_back)`` is the engine's: it moves each
-    (from, to) back, treating "source gone, destination there" as already back.
+    (from, to) back, treating "source gone, destination there" as already back, and
+    returns the pairs it moved (verify checks those: a file an earlier, partial undo
+    already put back is not this undo's to check, so a row Rekordbox put at its old
+    place since cannot make the undo refuse for good).
 
     W13's order: guard -> backup and hash -> scratch from the backup -> the reversal,
     read back and journaled with the after-hash -> files moved back -> verify -> guard
@@ -262,8 +265,8 @@ def undo_db(journal: Journal, runs_dir: Path, *, move_back, live: Path | None = 
             plan = rb_undo.plan_undo(section, q)
         run.section["undo_plan"] = plan.to_dict()
         run.apply(plan.reversals)  # journals the reversal list and the after-hash first
-        move_back(plan.files_back)
-        run.verify(moved=plan.files_back)
+        moved = move_back(plan.files_back)  # the files this undo moved away from a place
+        run.verify(moved=plan.files_back if moved is None else moved)
         run.section["warnings"] = run.swap()
         write_journal(journal)
     except rb_db.RbSwapError:

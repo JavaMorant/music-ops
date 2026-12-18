@@ -463,6 +463,56 @@ def _dead_rows(live: Path, lib: Path) -> list:
                   if fp and fp.startswith(str(lib)) and not os.path.exists(fp))
 
 
+@pytest.mark.parametrize("session", ["reimport", "delete-reimport", "relocate"])
+def test_a_row_rekordbox_put_at_a_moved_files_new_place_keeps_that_file(lib, live, runs, session):
+    """W13 with W15: a row the run did not journal (a re-import, or another row relocated
+    onto the file) points at a moved file's new place. Moving the file back would leave
+    that row dead and the undo could never pass its check, so the file and its rows stay,
+    and the undo finishes."""
+    from rb_testdb import nfd
+
+    journal = _apply(_plan(lib, edits=False), runs, live)
+    new_a = str(lib / "m" / "a.mp3")
+    if session == "reimport":  # a second row, at the NFD spelling of the new place
+        add_track(live, "77", nfd(new_a))
+    elif session == "delete-reimport":  # the run's row deleted and the file imported again
+        sql(live, "DELETE FROM djmdContent WHERE ID = '1'")
+        add_track(live, "77", new_a)
+    else:  # another row relocated onto the moved file
+        sql(live, "UPDATE djmdContent SET FolderPath = ? WHERE ID = '3'", (new_a,))
+    undone = _undo(journal, runs, live)
+    assert undone.status == UNDONE
+    assert (lib / "m" / "a.mp3").exists() and not (lib / "a.mp3").exists()
+    assert (lib / "b.mp3").exists()  # the other file still went back
+    assert _dead_rows(live, lib) == []
+    report = undone.rekordbox_db["undos"][-1]["undo_plan"]
+    assert any("stays where it is" in s and "a.mp3" in s for s in report["left_alone"])
+
+
+def test_undo_partial_whose_file_is_already_back_is_finished_even_with_a_new_row(lib, live, runs,
+                                                                                    monkeypatch):
+    """A row that appears at the new place after an undo-partial already moved the file
+    back is not a reason to refuse for good: the next undo finishes (W13)."""
+    before = tree_digest(lib)
+    journal = _apply(_plan(lib, edits=False), runs, live)
+    real_verify = rb_db.DbRun.verify
+    calls = {"n": 0}
+
+    def verify_fails_once(self, moved=()):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise rb_db.RbNotSwapped("simulated check failure")
+        return real_verify(self, moved)
+
+    monkeypatch.setattr(rb_db.DbRun, "verify", verify_fails_once)
+    with pytest.raises(UndoPartialError):
+        _undo(journal, runs, live)
+    add_track(live, "77", str(lib / "m" / "a.mp3"))  # Rekordbox wrote a row there meanwhile
+    undone = _undo(load_journal(journal.run_dir), runs, live)
+    assert undone.status == UNDONE and tree_digest(lib) == before
+    assert _rows(live)["1"][0] == str(lib / "a.mp3")
+
+
 def test_a_second_undo_of_a_not_swapped_run_counts_files_already_put_back(lib, live, runs, monkeypatch):
     """W13: an action recorded as done whose source exists and whose destination is gone
     counts as already put back, also in the undo of a run whose database was never
