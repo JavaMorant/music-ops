@@ -168,3 +168,31 @@ def test_a_forged_hold_outside_its_holding_folder_is_not_undone(lib, dl, holding
     with pytest.raises(EngineError, match="not in its holding folder"):
         undo_run(rid, runs, library_root=lib)
     assert (holding / rid / src.name).exists()
+
+
+@pytest.mark.parametrize("after", ["holding emptied", "old place taken"])
+def test_places_plays_and_rating_stay_with_the_library_copy_when_the_cleared_copy_is_not_coming_back(
+        lib, dl, holding, runs, live, after):
+    """W13 with W15: edits 6 and 7 are reversed only onto a copy that the undo puts back.
+    A cleared copy he has emptied from the holding folder, or one whose old place is taken,
+    stays where it is, so its playlist places, plays and rating stay with his library copy."""
+    rid = new_run_id()
+    src, keep = dl / "Ana Sol - Glow.mp3", lib / "House" / "Ana Sol - Glow.mp3"
+    a = _hold(src, holding, rid)
+    plan = Plan(library_root=lib, actions=[a], rekordbox_db=True,
+                rb_edits=[edit_to_dict(MovePlaces(str(a.dest), str(keep))),
+                          edit_to_dict(MergeStats([str(a.dest)], str(keep)))])
+    apply_plan(plan, runs, rb_live=live, rb_probes=fake_probes(), run_id=rid)
+    if after == "holding emptied":
+        a.dest.unlink()  # what the result tells him he may do
+    else:
+        make_file(src, b"downloaded again")
+    u = undo_run(rid, runs, library_root=lib, rb_live=live, rb_probes=fake_probes())
+    assert u.status == UNDONE
+    with rb_db.snapshot(live) as snap:
+        q = snap.query
+        assert q(f"SELECT ContentID, TrackNo FROM djmdSongPlaylist WHERE PlaylistID = '{HOUSE_PLAYLIST}'") == [("1", 1)]
+        assert q("SELECT ContentID, TrackNo FROM djmdSongPlaylist WHERE PlaylistID = '610'") == [("1", 1)]
+        assert q("SELECT DJPlayCount, Rating FROM djmdContent WHERE ID = '1'") == [(5, 4)]
+    left = u.rekordbox_db["undos"][-1]["undo_plan"]["left_alone"]
+    assert any("stay with your library copy" in line for line in left), left

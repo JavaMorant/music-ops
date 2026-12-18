@@ -183,31 +183,75 @@ def plan_undo(section: dict, q, copy_ins: dict | None = None) -> UndoPlan:
     file the run copied in, as the engine decided from the disk. Such a file goes back
     unless ``keep`` says why not; a row the run created for it is one of its rows: it
     is pointed back at the original's restored place (W13), compared on FolderPath like
-    a relink, and it decides with the file's other rows whether the file goes back."""
+    a relink, and it decides with the file's other rows whether the file goes back.
+
+    The files are decided first (W13: per file, before anything moves). A file that is
+    not going back keeps its rows where they are, and with them what the run gave or
+    took through those rows: playlist places, plays and rating moved off a set-aside or
+    cleared copy stay with the copy that stays (edits 6 and 7; W15: never onto a copy that
+    is not coming back), and a kept filed copy keeps its genre and genre-playlist place."""
     plan = UndoPlan()
     index = None
     copy_ins = copy_ins or {}
+    edits = section.get("edits", [])
     created: dict[str, list[dict]] = {}
-    for r in section.get("edits", []):
+    for r in edits:
         if r["type"] == "track_add" and fold(r["path"]) in copy_ins:
             src = nfc(copy_ins[fold(r["path"])]["src"])
             created.setdefault(fold(r["path"]), []).append({
                 "id": r["track_id"], "old_folder_path": src, "old_file_name": src.rsplit("/", 1)[-1],
                 "new_folder_path": r["path"], "new_file_name": r["path"].rsplit("/", 1)[-1]})
-    for r in reversed(section.get("edits", [])):
-        if r["type"] == "relink":  # every row, journaled or not, by path (W13 with W15)
-            index = index or PathIndex(q("SELECT ID, FolderPath FROM djmdContent"))
-            copy = copy_ins.get(fold(r["new_path"]))
-            if copy is not None:
-                if copy.get("keep"):
-                    plan.files_kept.append(r["new_path"])
-                    plan.left_alone.append(copy["keep"])
-                    continue
-                r = {**r, "rows": list(r["rows"]) + created.get(fold(r["new_path"]), [])}
-            _Planner.relink(plan, q, r, index, copied_in=copy is not None)
-        else:
-            getattr(_Planner, r["type"], _Planner.unknown)(plan, q, r)
+    parts: dict[int, UndoPlan] = {}
+    staying: dict[str, str] = {}  # row ID -> the name of its file, which is not going back
+    kept_new: dict[str, str] = {}  # the same, for rows the run created for a filed copy that stays
+    for i, r in enumerate(edits):
+        if r["type"] != "relink":  # every row, journaled or not, by path (W13 with W15)
+            continue
+        index = index or PathIndex(q("SELECT ID, FolderPath FROM djmdContent"))
+        part = parts[i] = UndoPlan()
+        copy = copy_ins.get(fold(r["new_path"]))
+        if copy is not None:
+            r = {**r, "rows": list(r["rows"]) + created.get(fold(r["new_path"]), [])}
+            if copy.get("keep"):
+                part.files_kept.append(r["new_path"])
+                part.left_alone.append(copy["keep"])
+        if not part.files_kept:
+            _Planner.relink(part, q, r, index, copied_in=copy is not None)
+        if part.files_kept:
+            staying.update({str(row["id"]): Path(r["new_path"]).name for row in r["rows"]})
+            kept_new.update({str(row["id"]): Path(r["new_path"]).name
+                             for row in created.get(fold(r["new_path"]), []) if copy is not None})
+    told: set[str] = set()
+    for i, r in reversed(list(enumerate(edits))):
+        if i in parts:
+            for name, value in parts[i].to_dict().items():
+                getattr(plan, name).extend(value)
+            continue
+        stays = _stays_with(r, staying, kept_new)
+        if stays is not None:
+            if stays not in told and r["type"] in ("repoint", "merge_stats"):
+                told.add(stays)
+                plan.left_alone.append(f"{stays} is not being put back, so its playlist places, plays and rating "
+                                       "stay with your library copy.")
+            continue
+        getattr(_Planner, r["type"], _Planner.unknown)(plan, q, r)
     return plan
+
+
+def _stays_with(r: dict, staying: dict[str, str], kept_new: dict[str, str]) -> str | None:
+    """The name of the file that is not going back whose rows this edit took from (edits
+    6 and 7), or whose created row it gave a genre or a playlist place; else None."""
+    t = r["type"]
+    if t == "repoint":
+        ids = [r.get("dropped_id")]
+    elif t == "merge_stats":
+        ids = list(r.get("dropped_ids") or [r.get("dropped_id")])
+    elif t in ("genre", "playlist_add", "track_add"):
+        ids, staying = [r.get("track_id")], kept_new
+    else:
+        return None
+    names = [staying[str(i)] for i in ids if str(i) in staying]
+    return names[0] if names else None
 
 
 class _Planner:

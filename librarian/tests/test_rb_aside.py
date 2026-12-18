@@ -302,3 +302,23 @@ def test_a_set_aside_copy_with_no_rows_only_moves(lib, live, runs):
     assert j.rekordbox_db["outcome"] == "swapped" and _all_entries(live) == entries
     _undo(j, runs, live, lib)
     assert (lib / "Old/two copy.mp3").exists()
+
+
+@pytest.mark.parametrize("after", ["set-aside folder emptied", "old place taken"])
+def test_places_plays_and_rating_stay_with_the_copy_that_stays_when_the_set_aside_copy_stays_aside(
+        lib, live, runs, after):
+    """W13 with W15: an undo never gives playlist places back to a copy it is not putting
+    back (he emptied the set-aside folder, or another file now sits at its old place)."""
+    j = _apply(_plan(lib), runs, live)
+    if after == "set-aside folder emptied":
+        (lib / ASIDE).unlink()
+    else:
+        make_file(lib / "Downloads copy/copy.mp3", b"another file now here")
+    u = _undo(j, runs, live, lib)
+    assert u.status == UNDONE
+    assert _entries(live, P1) == [("30", 1), ("10", 2)]
+    assert _entries(live, P2) == [("10", 1)]
+    assert _entries(live, P3) == [("10", 1), ("30", 2)]
+    assert _stats(live, "10") == (8, 5)
+    left = u.rekordbox_db["undos"][-1]["undo_plan"]["left_alone"]
+    assert sum("stay with your library copy" in line for line in left) == 1, left
