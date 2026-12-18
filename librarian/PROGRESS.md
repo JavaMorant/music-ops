@@ -2,6 +2,30 @@
 
 Newest first. Times come from the clock.
 
+## Fri 18 Dec 2026 14:03: the first-run latch is built; the merge builder running
+
+- `feat/librarian-window` at 8722f93, pushed. The lead's own run of the suite: 1110 passed, 3 skipped, 2 expected
+  failures. Run `wf_e2b1622d-652` built seven items in seven commits: the audio identity lives in the core and the
+  engine proves an entry's audio with it (a3c043d); the identity covers how the bytes play, so the same data at
+  another sample rate is not the same audio (72b79e8); at apply a ticked copy is left out when anything its preview
+  line promised has changed, on New music and Duplicates (2e1ed52); the words when the library copy has gone at undo
+  (153af77); the probes never crash and never pass by accident (e81b379); real kills (SIGKILL of a child process) in
+  the suite (0680cec); the first-run latch G14 (8722f93): until the settings file says `first_run_passed` true, set by
+  hand, every route that can change a file or Rekordbox is refused, its button is disabled with one sentence, and
+  Home shows it. Screenshots: `~/dev/librarian-build/out/window/ruled/` (30 to 32 show the latch off).
+- New rulings, `window-rulings.md`, last section "After the latch builder": G15 the old pages (the old plan table and
+  the old duplicates page, with their routes) are closed inside the app, as Pulse and the old set builder already
+  are; G15a the old command `librarian serve` prints one sentence and starts nothing; the last two call sites that
+  could replace a file are changed; a preview an apply found stale is dropped from the page.
+- Running now, run `wf_74ffff53-6cc` (`ruled-merge.js` with `only: 'merge'`): one builder merges
+  `feat/librarian-sets-history` (cb919fd) into `feat/librarian-window`, puts the Sets write behind the shared latch,
+  and drives the whole app on made-up data (screenshots to `out/window/merged/`).
+- Then: the lead's suite run and push; the doors builder (the same script with `only: 'doors'` and `prev` pointing at
+  the merge builder's report); the lead's checks; the safety gate (`work/gate2.js`); fixes; `main`.
+- Power: on battery since 12:27; 89% at 14:03 (about 10% an hour with one builder). A watch wakes the lead at 30%.
+
+The table and the ETA below (in the 11:38 block) are unchanged.
+
 ## Fri 18 Dec 2026 13:06: "nothing left behind" fixed and worded; the latch builder running; the Mac on battery
 
 - `feat/librarian-window` at 8d5dc80, pushed. The lead's own run of the suite: 1069 passed, 3 skipped, 2 expected
