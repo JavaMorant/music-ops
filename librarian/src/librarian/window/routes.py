@@ -426,7 +426,7 @@ def install(app: FastAPI, ctx: WindowContext) -> None:
 
     @app.post("/api/window/undo")
     def window_undo(req: UndoRequest) -> dict:
-        from ..engine import EngineError, undo_run
+        from ..engine import EngineError, UndoPartialError, undo_run
         from ..journal import REVERTED
 
         state, sentence = ctx.library_state()
@@ -453,6 +453,8 @@ def install(app: FastAPI, ctx: WindowContext) -> None:
                 raise HTTPException(409, refusal)
             j = undo_run(req.run_id, ctx.runs_dir(), library_root=ctx.library, rb_live=ctx.rb_live,
                          rb_probes=ctx.probes)
+        except UndoPartialError as exc:  # it ran and stopped partway: its own words say what to do
+            raise HTTPException(409, str(exc))
         except EngineError as exc:
             raise HTTPException(409, f"The undo did not run: {exc}")
         finally:

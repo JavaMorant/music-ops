@@ -232,13 +232,16 @@ def describe_filing(j, *, rekordbox: bool, known: dict, left: list[dict], notice
     held = [e for e in done if (e.copy or {}).get("original") == "held"]
     kept = [e for e in done if (e.copy or {}).get("original") == "kept"]
     originals = []
-    if cleared:
+    if held:
+        what = "The original is" if len(held) == 1 else "The originals are"
+        if cleared:
+            what = (f"{'The original' if len(held) == 1 else 'The originals'} and the cleared "
+                    f"{'copy are' if len(cleared) == 1 else 'copies are'}")
+        originals.append(f"{what} in the holding folder ({_shown(holding / j.run_id, home)}). Empty it yourself "
+                         "in Finder when you are happy with the library copies.")
+    elif cleared:
         originals.append(f"The cleared {'copy is' if len(cleared) == 1 else 'copies are'} in the holding folder "
                          f"({_shown(holding / j.run_id, home)}). Empty it yourself in Finder when you are happy.")
-    if held:
-        originals.append(f"{'The original is' if len(held) == 1 else 'The originals are'} in the holding folder "
-                         f"({_shown(holding / j.run_id, home)}). Empty it yourself in Finder when you are happy with the "
-                         "library copies.")
     if kept:
         originals.append(f"{_plural(len(kept), 'original')} stayed where {'it was' if len(kept) == 1 else 'they were'}: "
                          "the holding folder is on another drive.")

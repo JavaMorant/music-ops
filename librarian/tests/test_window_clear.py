@@ -178,3 +178,31 @@ def test_check_again_counts_the_copies_to_clear(tmp_path, home, lib, live):
     page = client.get("/newmusic.html").text
     body = page[page.index("async function checkAgain()"):page.index("async function applyPreview()")]
     assert "p.apply.enabled = p.count + (p.clear_count || 0) > 0 && g.ok;" in body
+
+
+def test_one_sentence_for_the_holding_folder_when_filing_and_clearing(tmp_path):
+    from types import SimpleNamespace as NS
+
+    from librarian.journal import DONE
+    from librarian.model import COPY_IN, HOLD
+    from librarian.window.filing import describe_filing
+
+    hold = tmp_path / "holding"
+    e = lambda kind, original=None: NS(action=NS(kind=kind, src=tmp_path / "a.mp3", dest=tmp_path / "House" / "a.mp3"),  # noqa: E731
+                                       status=DONE, copy={"original": original} if original else None)
+    j = NS(run_id="20261218-080000-abcdef", rekordbox_db=None, actions=[e(COPY_IN, "held"), e(HOLD), e(HOLD)])
+    r = describe_filing(j, rekordbox=False, known={}, left=[], notices=[], holding=hold)
+    assert r["originals"] == [f"The original and the cleared copies are in the holding folder ({hold / j.run_id}). "
+                              "Empty it yourself in Finder when you are happy with the library copies."]
+
+
+def test_the_words_that_set_two_names_apart_are_quoted_one_by_one(monkeypatch):
+    from types import SimpleNamespace as NS
+
+    from librarian.window import newmusic as NM
+
+    ia, ib = NS(title="Paper Planes", path=Path("A.mp3")), NS(title="Paper Planes", path=Path("B.mp3"))
+    sigs = {id(ia): NS(words=["paper", "planes", "clean"], numbers=[]),
+            id(ib): NS(words=["paper", "planes", "dirty"], numbers=[])}
+    monkeypatch.setattr(NM, "_rule_facts", lambda info: NS(sig=sigs[id(info)]))
+    assert NM._differing_words(ia, ib) == '"clean" and "dirty"'

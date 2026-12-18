@@ -386,7 +386,10 @@ def _differing_words(a: FileInfo, b: FileInfo) -> str:
             toks = {V.norm_text(w) for w in re.findall(r"[^\W_]+", seg)} - {""}
             if toks and toks <= words:
                 return f"({seg.strip()})"
-    return '"' + " ".join(sorted(words)) + '"' if words else "a word"
+    if not words:
+        return "a word"
+    quoted = [f'"{w}"' for w in sorted(words)]
+    return quoted[0] if len(quoted) == 1 else ", ".join(quoted[:-1]) + " and " + quoted[-1]
 
 
 def _length(fi) -> float | None:
