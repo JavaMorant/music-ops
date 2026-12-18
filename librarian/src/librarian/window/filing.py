@@ -258,7 +258,10 @@ def describe_undo(j) -> dict:
     if undone:
         msg += f"; the library {'copy is' if len(back) == 1 else 'copies are'} in the run's undone folder (never deleted)"
     msg += "."
-    plan = (((j.rekordbox_db or {}).get("undos") or [{}])[-1].get("undo_plan") or {})
+    last = ((j.rekordbox_db or {}).get("undos") or [{}])[-1]
+    if last.get("outcome") == "swapped":
+        msg += " Rekordbox was put back too."
+    plan = last.get("undo_plan") or {}
     added = len(plan.get("remove_in_rekordbox") or [])
     if added:
         msg += (f" {'The track' if added == 1 else f'The {added} tracks'} this filing added to your Rekordbox "

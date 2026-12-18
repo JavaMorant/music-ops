@@ -88,9 +88,9 @@ def test_a_whole_filing_run_and_its_undo_with_rekordbox(tmp_path, home, lib, liv
     assert u.status_code == 200, u.text
     u = u.json()
     assert u["message"].startswith("Undone: 2 filed tracks taken back out of your library.")
-    assert "Rekordbox was put back too." in u["message"] and u["notes"] == []
-    assert "The track this filing added to your Rekordbox Collection stays there, pointing at its original" \
-        in u["message"]
+    assert u["notes"] == [] and u["message"].endswith(
+        "Rekordbox was put back too. The track this filing added to your Rekordbox Collection stays there, "
+        "pointing at its original again; remove it inside Rekordbox if you want.")
     assert new_src.exists() and harbour_src.exists() and not new_dest.exists() and not harbour_dest.exists()
     undone = ctx.runs_dir() / run_id / "undone" / "House"
     assert (undone / "Ana Sol - Brand New.mp3").exists() and (undone / "Rio Lane - Harbour.mp3").exists()

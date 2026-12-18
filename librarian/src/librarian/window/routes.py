@@ -456,7 +456,7 @@ def install(app: FastAPI, ctx: WindowContext) -> None:
                 ctx.jobs.start("scan-new-music", "Look for new music", scan_job(ctx, rebuild=True))
             except JobBusy:
                 pass
-        if j.rekordbox_db is not None:
+        elif j.rekordbox_db is not None:
             last = (j.rekordbox_db.get("undos") or [{}])[-1]
             if last.get("outcome") == "swapped":
                 msg += " Rekordbox was put back too."
