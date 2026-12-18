@@ -357,3 +357,70 @@ def test_the_old_direct_writers_refuse_every_write(tmp_path, monkeypatch, call):
         real.engine.dispose()
     assert rb_db.sha256_file(db_path) == before
     assert not (tmp_path / "bk").exists()
+
+
+# --- gate step 2, should-fix 4: the copy-only locks decide by identity too --------------------------
+def _genre_back():
+    return [{"type": "genre_back", "track_id": "1", "genre": "x", "old_genre_id": None, "new_genre_id": "11"}]
+
+
+def _both_refuse(path: Path, live: Path) -> None:
+    before = _unchanged(live)
+    with pytest.raises(rb_db.RbError, match="only reads copies"):
+        with rb_db.reader(path):
+            pass
+    with pytest.raises(rb_db.RbError, match="internal"):
+        rb_db.run_edits(path, _genre_back(), commit=True)
+    assert _unchanged(live) == before
+
+
+def _bare_live(tmp_path: Path) -> Path:
+    live = build_db(tmp_path / "Pioneer" / "rekordbox")  # no playlist XML beside it
+    add_track(live, "1", "/Volumes/SSD/lib/a.mp3", genre=HOUSE_GENRE)
+    return live
+
+
+def test_a_hard_link_to_the_live_file_in_a_tool_named_temp_folder_is_refused(tmp_path):
+    live = _bare_live(tmp_path)
+    folder = Path(tempfile.mkdtemp(prefix=rb_db.SCRATCH_PREFIX))
+    try:
+        os.link(live, folder / "master.db")
+        _both_refuse(folder / "master.db", live)
+    finally:
+        import shutil
+
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def test_a_symlink_to_the_live_file_in_a_folder_named_like_a_backup_is_refused(tmp_path):
+    live = _bare_live(tmp_path)
+    fake = tmp_path / "x" / rb_db.BACKUP_DIR
+    fake.mkdir(parents=True)
+    os.symlink(live, fake / "master.db")
+    _both_refuse(fake / "master.db", live)
+
+
+@pytest.mark.parametrize("where", ["rekordbox-folder", "its-parent"])
+def test_a_temp_folder_set_to_rekordboxs_folder_does_not_open_the_live_file(tmp_path, monkeypatch, where):
+    live = _bare_live(tmp_path)
+    tmp = live.parent if where == "rekordbox-folder" else live.parent.parent
+    monkeypatch.setattr(rb_db.tempfile, "gettempdir", lambda: str(tmp))
+    _both_refuse(live, live)
+    monkeypatch.setattr(rb_db, "locate_db", lambda home: live)  # and once it is located, by identity
+    _both_refuse(live, live)
+
+
+def test_the_located_live_database_is_refused_by_identity(tmp_path, monkeypatch):
+    """Even inside a folder that looks tool-made, the located live database is refused."""
+    folder = Path(tempfile.mkdtemp(prefix=rb_db.SCRATCH_PREFIX))
+    try:
+        live = build_db(folder)
+        add_track(live, "1", "/Volumes/SSD/lib/a.mp3", genre=HOUSE_GENRE)
+        with rb_db.reader(live) as q:  # a tool-made copy: opens
+            assert q("SELECT count(*) FROM djmdContent")[0][0] == 1
+        monkeypatch.setattr(rb_db, "locate_db", lambda home: live)
+        _both_refuse(live, live)
+    finally:
+        import shutil
+
+        shutil.rmtree(folder, ignore_errors=True)

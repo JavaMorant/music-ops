@@ -189,10 +189,41 @@ def _in_temp(path: Path) -> bool:
     return os.path.realpath(path).startswith(os.path.realpath(tempfile.gettempdir()) + os.sep)
 
 
+_LIVE_SEEN: set[str] = set()  # live databases this process was given (snapshot, a run)
+
+
+def _is_live(path: Path) -> bool:
+    """The very file of a live library: the located one or one this process was given."""
+    live = {*_LIVE_SEEN}
+    with contextlib.suppress(Exception):
+        found = locate_db(Path.home())
+        if found is not None:
+            live.add(str(found))
+    for other in live:
+        with contextlib.suppress(OSError):
+            if os.path.samefile(path, other):
+                return True
+    return False
+
+
+def _tool_copy(path: Path, *, prefixes: tuple[str, ...], backup_ok: bool) -> bool:
+    """A copy by identity as well as by location (W1): not the live library's file, a
+    single link to its bytes, and in a folder the tool made (a temp folder named with
+    one of ``prefixes``, or, when ``backup_ok``, a run's ``rekordbox-db`` folder)."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return False
+    parent = Path(os.path.realpath(path)).parent
+    made = (_in_temp(parent / "x") and parent.name.startswith(prefixes)) or (
+        backup_ok and parent.name == BACKUP_DIR)
+    return made and st.st_nlink == 1 and not _is_live(path)
+
+
 def _assert_copy(path: Path) -> None:
-    """Plain SQL opens only copies: a file in the temp folder (snapshot, scratch) or a
-    run's verified backup (``<run>/rekordbox-db/``). Never the live library (W1)."""
-    if not (_in_temp(path) or Path(path).parent.name == BACKUP_DIR):
+    """Plain SQL opens only copies: a snapshot or scratch copy in the tool's own temp
+    folder, or a run's verified backup (``<run>/rekordbox-db/``). Never the live library (W1)."""
+    if not _tool_copy(path, prefixes=(SNAP_PREFIX, SCRATCH_PREFIX), backup_ok=True):
         raise RbError(f"internal: the librarian only reads copies of a Rekordbox library, not {path}")
 
 
@@ -263,6 +294,7 @@ def snapshot(live_db: Path, *, tries: int = 3) -> Snapshot:
     plain reads, retrying while the live files' size or time move; integrity_check on
     the copy. The live file is never opened with SQLite."""
     live_db = Path(live_db)
+    _LIVE_SEEN.add(str(live_db))
     for _ in range(tries):
         folder = Path(tempfile.mkdtemp(prefix=SNAP_PREFIX))
         snap, ok = None, False
@@ -273,7 +305,7 @@ def snapshot(live_db: Path, *, tries: int = 3) -> Snapshot:
                 if src.exists():
                     _copy_plain(src, folder / src.name)
                     os.chmod(folder / src.name, 0o600)
-            if _stat_sig(live_db) == before:
+            if _stat_sig(live_db) == before and (folder / live_db.name).is_file():
                 snap = Snapshot(folder, folder / live_db.name)
                 ok = snap.query("PRAGMA integrity_check")[0][0] == "ok"
                 if ok:
@@ -411,10 +443,11 @@ def make_scratch(backup_db: Path, expect_hash: str) -> Path:
 
 
 def _is_scratch(path: Path) -> bool:
-    """A scratch or test path: under the temp folder, with no playlist XML beside it."""
+    """A scratch copy (or a snapshot, for a rehearsal) the tool made, by identity as well
+    as location, with no playlist XML beside it."""
     real = os.path.realpath(path)
-    tmp = os.path.realpath(tempfile.gettempdir()) + os.sep
-    return real.startswith(tmp) and not os.path.exists(os.path.join(os.path.dirname(real), XML_NAME))
+    return (_tool_copy(path, prefixes=(SCRATCH_PREFIX, SNAP_PREFIX), backup_ok=False)
+            and not os.path.exists(os.path.join(os.path.dirname(real), XML_NAME)))
 
 
 @contextlib.contextmanager
@@ -612,6 +645,7 @@ class DbRun:
                  probes: Probes | None = None, kind: str = "run",
                  known_fingerprints: dict | None = None) -> None:
         self.live_db, self.run_dir, self.record = Path(live_db), Path(run_dir), record
+        _LIVE_SEEN.add(str(self.live_db))
         self.probes = probes or real_probes()
         self.known = known_fingerprints
         self.section = new_section(kind, self.live_db, self.probes)

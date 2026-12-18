@@ -94,8 +94,8 @@ def test_snapshot_copies_wal_and_retries_when_live_moves(live, monkeypatch):
 
 
 def test_fingerprint_of_ddl_database_is_his(live):
-    with rb_db.reader(live) as q:
-        fp, tables, cols = rb_db.fingerprint(q)
+    with rb_db.snapshot(live) as snap:  # the plain SQL opener reads only the tool's own copies
+        fp, tables, cols = rb_db.fingerprint(snap.query)
     assert (fp, tables, cols) == (FP, 47, 752)
     assert fp in rb_db.KNOWN_FINGERPRINTS
 
