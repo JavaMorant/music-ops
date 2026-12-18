@@ -375,12 +375,37 @@ def _better(a: FileInfo, b: FileInfo) -> str | None:
 _BRACKET = re.compile(r"[\(\[\{]([^\)\]\}]*)[\)\]\}]")
 
 
-def _differing_words(a: FileInfo, b: FileInfo) -> str:
-    """The words that set two names apart (N3b), shown as the bracket that holds them
-    when one does ("(UK Garage)"), else the words themselves."""
+_RAW_FORMS: dict[str, list[str]] = {}  # a signature word -> the words in a name it stands for ("dirty": "explicit")
+for _raw, _sig in V._WORD_SYNONYMS.items():
+    _RAW_FORMS.setdefault(_sig, []).append(_raw)
+_VERSION_PHRASES = [frozenset(w for _k, w in V._tokens(t) if _k == "a") for t in V._VERSION_TOKENS]
+
+
+def _difference(a: FileInfo, b: FileInfo) -> set[str]:
+    """The words that set two names apart, as they are written in the names: a word the
+    duplicate rules read as another ("explicit" as "dirty") is given back its own form."""
     sa, sb = _rule_facts(a).sig, _rule_facts(b).sig
     ca, cb = Counter(sa.words + sa.numbers), Counter(sb.words + sb.numbers)
     words = set((ca - cb).elements()) | set((cb - ca).elements())
+    raw = {w for text in (a.title or "", a.path.stem, b.title or "", b.path.stem) for _k, w in V._tokens(text)}
+    out = set()
+    for w in words:
+        forms = [f for f in _RAW_FORMS.get(w, []) if f in raw] if w not in raw else []
+        out |= set(forms) or {w}
+    return out
+
+
+def _version_words_differ(a: FileInfo, b: FileInfo) -> bool:
+    """N3b-1: one of the words that set the names apart is a known version word or phrase
+    (``versions._VERSION_TOKENS``: intro, extended, radio edit, remix, dirty, clean ...)."""
+    words = _difference(a, b)
+    return any(phrase and phrase <= words for phrase in _VERSION_PHRASES)
+
+
+def _differing_words(a: FileInfo, b: FileInfo) -> str:
+    """The words that set two names apart (N3b), shown as the bracket that holds them
+    when one does ("(UK Garage)"), else the words themselves."""
+    words = _difference(a, b)
     for text in (a.title or "", a.path.stem, b.title or "", b.path.stem):
         for seg in _BRACKET.findall(text):
             toks = {V.norm_text(w) for w in re.findall(r"[^\W_]+", seg)} - {""}
@@ -496,8 +521,10 @@ def scan_new_music(*, sources: list[Path], library: Path, holding: Path | None, 
         mine = _length(r.info)
         by_length = sorted(others, key=lambda t: (_length(t.info) is None or mine is None,
                                                   abs((_length(t.info) or 0) - (mine or 0)), str(t.path)))
+        # N3b-1: a name that differs by a version word is another version, whatever the length
         twin = next((t for t in by_length if mine is not None and _length(t.info) is not None
-                     and abs(_length(t.info) - mine) <= SAME_MAX_S), None)
+                     and abs(_length(t.info) - mine) <= SAME_MAX_S and not _version_words_differ(r.info, t.info)),
+                    None)
         if review:
             r.group, r.library_match, r.lib_copy = POSSIBLE, str(review[0].path), review[0]
             r.reason = f"Maybe the same as {review[0].path.name} in your library: {_plain_review(review[1])}."

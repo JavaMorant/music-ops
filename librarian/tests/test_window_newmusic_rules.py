@@ -1,5 +1,5 @@
 """New music: the rule fixes after the dry run on his real Downloads (window rulings N1a,
-N2a, N2b, N2c, N3a, N3b, N3c, N3d, N4a, N4b, N4c, N5a; 18 Dec 2026).
+N2a, N2b, N2c, N3a, N3b, N3b-1, N3c, N3d, N4a, N4b, N4c, N5a; 18 Dec 2026).
 
 Every file here is made up: each case is a stand-in for one the dry run found, never his
 own names. N1a and N4a are also covered in test_window_newmusic.py (the shared fixture
@@ -87,6 +87,38 @@ def test_same_length_name_differing_by_a_word_is_a_possible_duplicate(tmp_path, 
     assert ukg["library_match"].endswith("Kaya Bloom - Night Drive.mp3")
     radio = rows["nd radio.mp3"]
     assert radio["group"] == NEW and "Night Drive (Extended Mix).mp3" in radio["another_version"]
+
+
+# --- N3b-1: version words decide ---------------------------------------------------------------------
+def test_a_name_that_differs_by_version_words_is_another_version_whatever_the_length(tmp_path, home, lib, live):
+    """"(Intro Clean)" beside a library "(Intro Dirty)" of the same length is new, with the
+    N3c sentence: the differing words are version words, so it is another version."""
+    mp3(lib / "Hip-Hop" / "Tolu Reign - Paper Planes (Intro Dirty).mp3", 205, artist="Tolu Reign",
+        title="Paper Planes (Intro Dirty)")
+    mp3(home / "Downloads" / "Tolu Reign - Paper Planes (Intro Clean).mp3", 205, artist="Tolu Reign",
+        title="Paper Planes (Intro Clean)")
+    client, _ = _client(tmp_path, library=lib, live=live, home=home)
+    r = _rows(_scan(client))["Tolu Reign - Paper Planes (Intro Clean).mp3"]
+    assert r["group"] == NEW and r["ticked"], r
+    assert r["another_version"] == ("You have another version of this song: Tolu Reign - Paper Planes "
+                                    "(Intro Dirty).mp3. This one is new and stays new.")
+
+
+def test_a_remix_beside_the_original_of_the_same_length_is_new(tmp_path, home, lib, live):
+    mp3(home / "Downloads" / "nd remix.mp3", 240, artist="Kaya Bloom", title="Night Drive (Sol Remix)")
+    client, _ = _client(tmp_path, library=lib, live=live, home=home)
+    r = _rows(_scan(client))["nd remix.mp3"]
+    assert r["group"] == NEW and "Kaya Bloom - Night Drive.mp3" in r["another_version"], r
+
+
+@pytest.mark.parametrize("title,shown", [("Night Drive (UK Garage)", "(UK Garage)"),
+                                         ("Night Drive (Explicit)", "(Explicit)")])
+def test_words_that_are_not_version_words_still_go_to_possible_duplicates(tmp_path, home, lib, live, title, shown):
+    mp3(home / "Downloads" / "nd.mp3", 240, artist="Kaya Bloom", title=title)
+    client, _ = _client(tmp_path, library=lib, live=live, home=home)
+    r = _rows(_scan(client))["nd.mp3"]
+    assert r["group"] == POSSIBLE and not r["ticked"] and shown in r["reason"], r
+    assert r["library_match"].endswith("Kaya Bloom - Night Drive.mp3")
 
 
 # --- N3d: a better copy is said, not filed ----------------------------------------------------------
