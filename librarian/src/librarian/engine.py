@@ -563,8 +563,10 @@ def _backup_sources(plan: Plan, run_dir: Path, full: bool) -> dict:
         try:
             rel = src.relative_to(root)
         except ValueError:
-            rel = Path(src.name)  # outside root (shouldn't happen post-preflight)
-        dest = backup_dir / rel
+            # Outside the library (a copy cleared from Downloads, N8): kept under its whole
+            # path, so two files with one name never land on each other.
+            rel = Path("outside the library") / src.relative_to(src.anchor)
+        dest = _free_in(backup_dir / rel.parent, rel.name)  # never onto an earlier backup
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src, dest)
         copied += 1

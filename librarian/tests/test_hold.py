@@ -219,3 +219,16 @@ def test_without_rekordbox_an_undo_whose_old_place_is_taken_keeps_that_file_and_
     assert any("another file is now at its old place" in n for n in u.undo_notes), u.undo_notes
     with pytest.raises(EngineError, match="already been undone"):
         undo_run(rid, runs, library_root=lib)
+
+
+def test_two_cleared_copies_with_one_name_are_both_in_the_runs_backup(lib, dl, holding, runs):
+    """Pool downloads often share names: the run's backup keeps each one, never one over the other."""
+    rid = new_run_id()
+    a = dl / "Track.mp3"
+    b = dl / "DJcity" / "Track.mp3"
+    make_file(a, b"first track bytes")
+    make_file(b, b"second track bytes")
+    acts = [_hold(a, holding, rid), Action(HOLD, b, holding / rid / "Track (2).mp3", "x", holding=holding)]
+    j = apply_plan(Plan(library_root=lib, actions=acts), runs, run_id=rid)
+    backed = sorted(p.read_bytes() for p in Path(j.backup["dir"]).rglob("*") if p.is_file())
+    assert backed == [b"first track bytes", b"second track bytes"] and j.backup["files"] == 2
