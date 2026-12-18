@@ -455,3 +455,39 @@ def test_tag_repairs_are_refused_in_a_database_run(lib, live, runs):
         rb_run.DbApply(plan, runs, live=live, probes=fake_probes())  # (preflight would need real audio)
     assert tree_digest(lib) == before and rb_db.sha256_file(live) == live_hash
     assert list_runs(runs) == []
+
+
+# --- review fixes, step 2 -----------------------------------------------------------------------
+
+
+def test_a_second_undo_of_a_not_swapped_run_counts_files_already_put_back(lib, live, runs, monkeypatch):
+    """W13: an action recorded as done whose source exists and whose destination is gone
+    counts as already put back, also in the undo of a run whose database was never
+    swapped (the engine's file-only branch)."""
+    before, live_hash = tree_digest(lib), rb_db.sha256_file(live)
+    monkeypatch.setattr(rb_db.DbRun, "verify", lambda self, moved=(): (_ for _ in ()).throw(
+        rb_db.RbNotSwapped("simulated")))
+    with pytest.raises(PartialApplyError):
+        _apply(_plan(lib, edits=False), runs, live)
+    monkeypatch.undo()
+    journal = list_runs(runs)[0]
+    assert journal.rekordbox_db["outcome"] == "not swapped"
+
+    class Killed(BaseException):
+        pass
+
+    real_move = engine._safe_move
+
+    def move_then_die(src, dest):
+        real_move(src, dest)
+        raise Killed()  # the process died before the journal said so
+
+    monkeypatch.setattr(engine, "_safe_move", move_then_die)
+    with pytest.raises(Killed):
+        _undo(journal, runs, live)
+    monkeypatch.undo()
+    assert all(a.status == DONE for a in load_journal(journal.run_dir).actions)
+    undone = _undo(journal, runs, live)
+    assert undone.status == UNDONE and all(a.status == REVERTED for a in undone.actions)
+    assert tree_digest(lib) == before and rb_db.sha256_file(live) == live_hash
+

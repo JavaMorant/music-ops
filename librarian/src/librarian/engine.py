@@ -515,6 +515,14 @@ def undo_run(run_id: str, runs_dir: Path, *, library_root: Path | None = None,
     # run that was swapped has moved its files back above, file by file.)
     for entry in reversed(journal.actions):
         if db_report is None and _applied(entry):
+            if (journal.rekordbox_db is not None and entry.status == DONE
+                    and entry.action.src.exists() and not entry.action.dest.exists()):
+                # W13: a second undo must be safe to run. Done, source there and
+                # destination gone = already put back by an undo that died before
+                # it could say so (a database run that was never swapped).
+                entry.status = REVERTED
+                write_journal(journal)
+                continue
             _safe_move(entry.action.dest, entry.action.src)
             entry.status = REVERTED
             write_journal(journal)
