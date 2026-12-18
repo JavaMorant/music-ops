@@ -26,7 +26,7 @@ does the artist identity. An MBID may only split: two files whose MBIDs differ
 (or only one of which has one) are at most review. It never stands in for the
 artist, the core title, the signature or the length.
 
-Keep selection within a group: in Rekordbox's Collection → has cues → rating →
+Keep selection within a group: in Rekordbox's Collection → more cues → rating →
 in more playlists → has artist and title tags (the Rekordbox facts are optional
 and count as "no" when unknown) → lossless → audio-only over video → bitrate →
 size → original name over a "(1)"/" copy" name → not in a raw-download folder →
@@ -170,13 +170,13 @@ def _is_copy_name(path: Path) -> bool:
 
 def quality_score(fi: FileInfo) -> tuple:
     """Higher is better. The copy that stays (D2): in Rekordbox's Collection; has
-    cues; higher rating; in more playlists; has artist and title tags; then audio
-    quality (lossless, audio-only over a video container, bitrate, size); then the
-    original filename over a "(1)"/" copy"; then copies outside raw-download
-    folders. ``_rank`` adds the path as the stable last tiebreak. An unknown
-    Rekordbox fact (None) counts as "no", so without them the order is rating, then
-    quality, as before."""
-    return (bool(fi.in_collection), bool(fi.cues), fi.rating, fi.playlists or 0, bool(fi.tagged),
+    more cues (D2a: the count; unknown counts as none); higher rating; in more
+    playlists; has artist and title tags; then audio quality (lossless, audio-only
+    over a video container, bitrate, size); then the original filename over a
+    "(1)"/" copy"; then copies outside raw-download folders. ``_rank`` adds the path
+    as the stable last tiebreak. An unknown Rekordbox fact (None) counts as "no", so
+    without them the order is rating, then quality, as before."""
+    return (bool(fi.in_collection), fi.cues or 0, fi.rating, fi.playlists or 0, bool(fi.tagged),
             fi.lossless, not fi.video, fi.bitrate, fi.size,
             not _is_copy_name(fi.path), 0 if _is_junk(fi.path) else 1)
 

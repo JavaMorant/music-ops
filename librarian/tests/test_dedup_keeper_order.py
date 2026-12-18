@@ -46,14 +46,19 @@ def test_in_the_collection_wins_over_everything_after_it():
     assert keeper(a, b) == "b"
 
 
-def test_has_cues_comes_next():
+def test_more_cues_comes_next():
     a = fi("a", in_collection=True, cues=0, rating=5, playlists=9, tagged=True, path=Path("/lib/a.flac"))
     b = fi("b", in_collection=True, cues=1, rating=0, playlists=0, tagged=False, bitrate=128)
     assert keeper(a, b) == "b"
-    # more cues is not "more": having cues is the rule, then rating decides
+    # D2a: more cues stay (the count), before the rating
     c = fi("c", in_collection=True, cues=8, rating=1)
     d = fi("d", in_collection=True, cues=1, rating=3)
-    assert keeper(c, d) == "d"
+    assert keeper(c, d) == "c"
+    # an unknown count is none
+    e = fi("e", in_collection=True, cues=None, rating=5)
+    g = fi("g", in_collection=True, cues=0, rating=4)
+    assert keeper(e, g) == "e"  # equal on cues, so the rating decides
+    assert quality_score(fi("x", cues=None)) == quality_score(fi("x", cues=0))
 
 
 def test_then_the_higher_rating():

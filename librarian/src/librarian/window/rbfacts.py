@@ -24,6 +24,28 @@ NONE, READY, FAILED = "none", "ready", "failed"
 NO_LIBRARY = "No Rekordbox library was found on this Mac. Everything else still works."
 
 
+@dataclass(frozen=True)
+class Cue:
+    """One cue of an entry (L6): its kind (0 a memory cue, 1 and up a hot cue: 1 is A, 2
+    is B and so on), where it is (ms), its loop length (ms, 0 for none), its comment."""
+    kind: int
+    position: int
+    loop: int
+    comment: str
+
+
+CUE_NEAR_MS = 2000  # L3: "within two seconds"
+
+
+def cues_lacking(mine, other) -> list[Cue]:
+    """The cues of ``mine`` that ``other`` lacks (window ruling L3): a cue with no cue of
+    the same kind (the same hot cue letter, or a memory cue) within two seconds, with the
+    same loop length and the same comment, on the other entry."""
+    return [c for c in mine
+            if not any(o.kind == c.kind and abs(o.position - c.position) <= CUE_NEAR_MS
+                       and o.loop == c.loop and o.comment == c.comment for o in other)]
+
+
 @dataclass
 class TrackFact:
     id: str
@@ -36,6 +58,9 @@ class TrackFact:
     cues: int = 0
     playlists: int = 0
     length: int = 0  # seconds, as Rekordbox measured it (0 when it has not)
+    cue_list: list[Cue] = field(default_factory=list)   # L6: its cues, in place order
+    mytags: list[str] = field(default_factory=list)     # L6: its My Tag ids
+    history: int = 0                                     # L6: its history entries
 
 
 @dataclass
@@ -55,6 +80,7 @@ class Facts:
     entries: dict[str, list[str]] = field(default_factory=dict)  # playlist id -> content ids in order
     read_at: float = 0.0
     signature: tuple = ()
+    at: dict[str, list[TrackFact]] = field(default_factory=dict)  # by norm_key(path): every entry there
     _real: dict[str, TrackFact] | None = field(default=None, repr=False)
 
     def find(self, path) -> TrackFact | None:
@@ -70,6 +96,13 @@ class Facts:
                 self._real.setdefault(key(os.path.realpath(t.path)), t)
         real = os.path.realpath(path)
         return self.tracks.get(key(real)) or self._real.get(key(real))
+
+    def find_all(self, path) -> list[TrackFact]:
+        """Every entry at ``path`` (a file can have two), lowest ID first; [] for none."""
+        t = self.find(path)
+        if t is None:
+            return []
+        return sorted(self.at.get(key(t.path), [t]), key=lambda x: (len(x.id), x.id))
 
 
 def key(path) -> str:
@@ -109,12 +142,27 @@ def load_facts(q) -> Facts:
         t = TrackFact(id=str(cid), path=str(path), title=title, artist=artist, genre=genre,
                       rating=_int(rating), plays=_int(plays), length=_int(length))
         f.tracks[key(path)] = t
+        f.at.setdefault(key(path), []).append(t)
         f.by_id[t.id] = t
-    for cid, n in q("SELECT ContentID, count(*) FROM djmdCue WHERE " + alive.format(t="djmdCue")
+    # L6: each entry's cues (kind, place, loop length, comment), My Tags and history
+    for cid, kind, pos, out, comment in q("SELECT ContentID, Kind, InMsec, OutMsec, Comment FROM djmdCue WHERE "
+                                          + alive.format(t="djmdCue") + " ORDER BY ContentID, InMsec, ID"):
+        t = f.by_id.get(str(cid))
+        if t is not None:
+            pos, out = _int(pos), _int(out)
+            t.cue_list.append(Cue(_int(kind), pos, out - pos if out > pos else 0, comment or ""))
+            t.cues = len(t.cue_list)
+    for cid, tag in q("SELECT ContentID, MyTagID FROM djmdSongMyTag WHERE " + alive.format(t="djmdSongMyTag")):
+        t = f.by_id.get(str(cid))
+        if t is not None and tag is not None:
+            t.mytags.append(str(tag))
+    for t in f.by_id.values():
+        t.mytags.sort(key=lambda x: (len(x), x))
+    for cid, n in q("SELECT ContentID, count(*) FROM djmdSongHistory WHERE " + alive.format(t="djmdSongHistory")
                     + " GROUP BY ContentID"):
         t = f.by_id.get(str(cid))
         if t is not None:
-            t.cues = _int(n)
+            t.history = _int(n)
     for pid, name, parent, attr, seq in q("SELECT ID, Name, ParentID, Attribute, Seq FROM djmdPlaylist "
                                           "WHERE " + alive.format(t="djmdPlaylist")):
         f.playlists[str(pid)] = Playlist(str(pid), name or "", str(parent) if parent else None,
