@@ -512,3 +512,39 @@ def test_verify_dead_path_check_compares_real_places(live, run_dir, tmp_path):
         with pytest.raises(RbNotSwapped, match="still points"):
             run.verify(moved=[(str(spelled), str(link / "m" / "a.mp3"))])
     run.close()
+
+
+def test_a_kill_while_the_temp_file_is_written_leaves_it_journaled(live, run_dir, monkeypatch):
+    """W10 first bullet: the temp file's name is in the journal before a byte of it is
+    written, so settling after a kill in that window removes it (no orphan copy of the
+    library is left beside it)."""
+    from librarian import rb_undo
+
+    run, _ = _applied(live, run_dir, [CreatePlaylist("Librarian test")])
+    run.verify()
+
+    class Killed(BaseException):
+        pass
+
+    seen = {}
+    real_copy = rb_db._copy_plain
+
+    def copy_then_die(src, dst, *, sync=False):
+        if not Path(dst).name.startswith(rb_db.SWAP_TMP_PREFIX):
+            return real_copy(src, dst, sync=sync)
+        seen["journal"] = Journal(run_dir / "journal.json").load()  # as the dead process left it
+        Path(dst).write_bytes(Path(src).read_bytes()[:4096])  # half written
+        seen["tmp"] = Path(dst)
+        raise Killed()
+
+    monkeypatch.setattr(rb_db, "_copy_plain", copy_then_die)
+    with pytest.raises(Killed):
+        run.swap()
+    monkeypatch.undo()
+    seen["tmp"].write_bytes(b"half")  # a real kill runs no clean-up: the file stays
+    section = seen["journal"]
+    assert section["outcome"] is None
+    s = rb_undo.settle_interrupted(section, live)
+    assert s.outcome == "not swapped" and s.removed_temp == str(seen["tmp"])
+    assert listdir(live.parent) == ["master.db", "masterPlaylists6.xml"]
+    run.close()

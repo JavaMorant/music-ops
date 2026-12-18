@@ -514,6 +514,7 @@ def swap(live_db: Path, scratch: Path, section: dict, record: Callable[[dict], N
         if section.get("after_hash") not in (None, after):
             raise RbNotSwapped("The updated copy changed after it was checked.")
         section["after_hash"], section["temp_file"] = after, str(tmp)
+        record(section)  # named before a byte is written, so settling can remove it (W10)
         if _copy_plain(scratch, tmp, sync=True) != after:
             raise RbNotSwapped("The copy written beside the library did not match.")
         os.chmod(tmp, stat.S_IMODE(live_db.stat().st_mode))
