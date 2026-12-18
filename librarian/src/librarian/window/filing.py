@@ -177,6 +177,9 @@ def left_alone_rows(scan, filed: set[str]) -> list[dict]:
                 why = f"Not ticked (a possible duplicate). {r.reason}"
             else:
                 why = "No genre was chosen for it." if not r.genre else "It was not ticked."
+        elif r.group == "have":
+            why = (f"{r.reason} {r.clear_block}" if r.clear_block
+                   else f"{r.reason} Not ticked to clear, so it stays where it is.").strip()
         else:
             why = r.reason or ""
         out.append({"name": r.path.name, "why": why})

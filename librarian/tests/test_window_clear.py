@@ -105,7 +105,7 @@ def test_clearing_and_filing_in_one_run_then_undo_with_rekordbox(tmp_path, home,
                                    "places moved to your library copies: 2; plays and ratings merged: 1.")
     assert not nd.exists() and not lift.exists() and (hold / nd.name).exists() and (hold / lift.name).exists()
     assert sunday.exists()  # not ticked: left alone
-    assert {x["name"] for x in r["left_alone"]} >= {"sunday copy.mp3"}
+    assert any(x["name"] == "sunday copy.mp3" and x["why"].endswith(CLEAR_BLOCK) for x in r["left_alone"])
     # Rekordbox: entry 3 followed its file; its places went to entry 1 (House already held it)
     assert _q(live, "SELECT FolderPath FROM djmdContent WHERE ID = '3'") == [(str(hold / nd.name),)]
     assert _entries(live, PL_HOUSE) == [("1", 1)] and _entries(live, PL_AMA) == [("1", 1)]

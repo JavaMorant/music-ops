@@ -103,7 +103,7 @@ def build_plan(ctx, good, *, rekordbox: bool) -> tuple[Plan, dict]:
     return plan, {"both": both}
 
 
-def rekordbox_words(section: dict | None, *, rekordbox: bool, done: list, both: set) -> str:
+def rekordbox_words(section: dict | None, *, rekordbox: bool) -> str:
     """What moved in Rekordbox, in plain words (D4)."""
     if not rekordbox:
         return NO_REKORDBOX
@@ -111,7 +111,7 @@ def rekordbox_words(section: dict | None, *, rekordbox: bool, done: list, both: 
     followed = sum(1 for r in edits if r["type"] == "relink" and r["rows"])
     places = [r for r in edits if r["type"] == "repoint"]
     removed = sum(1 for r in places if r["mode"] == "removed")
-    merged = sum(1 for e in done if str(e.action.src) in both)
+    merged = sum(len(r.get("dropped_ids") or [r.get("dropped_id")]) for r in edits if r["type"] == "merge_stats")
     if not followed:
         rb = "Rekordbox was not changed: none of these copies is in your Collection."
     else:
@@ -145,11 +145,34 @@ def describe_setaside(j, *, rekordbox: bool, both: set, left: list[dict], notice
                      "your Collection: only the file moved.")
     return {"ok": True, "run_id": j.run_id, "headline": headline, "set_aside": len(done), "freed": freed,
             "freed_words": size_words(freed), "where": where,
-            "rekordbox": rekordbox_words(j.rekordbox_db, rekordbox=rekordbox, done=done, both=both),
-            "files": [{"name": e.action.src.name, "folder": str(e.action.src.parent), "keep": _keep_name(e)}
+            "rekordbox": rekordbox_words(j.rekordbox_db, rekordbox=rekordbox),
+            "files": [{"name": e.action.src.name, "folder": _folder(e.action.src, library), "keep": _keep_name(e)}
                       for e in done],
             "notes": notes, "left_alone": left[:LEFT_ALONE_SHOWN], "left_alone_count": len(left), "undo": True,
             "finished": time.time()}
+
+
+def _folder(path: Path, library: Path) -> str:
+    try:
+        rel = path.parent.relative_to(library)
+    except ValueError:
+        return str(path.parent)
+    return str(rel) if str(rel) != "." else "(top of your library)"
+
+
+def unticked(scan, aside: set[str]) -> list[dict]:
+    """What the scan offered and he did not tick: it stays where it is (D4's "left alone")."""
+    out = []
+    for g in scan.groups:
+        for f in g.files:
+            if f != g.keep and f not in g.ticked and str(scan.files[f].path) not in aside:
+                out.append({"name": scan.files[f].name, "why": f"Not ticked, so it stays in {scan.files[f].folder}."})
+    for p in scan.pairs:
+        if not p.ticked:
+            a, b = scan.files[p.a], scan.files[p.b]
+            out.append({"name": f"{a.name} ({a.folder}) and {b.name} ({b.folder})",
+                        "why": "A pair to check that you did not tick: both stay."})
+    return out
 
 
 def _keep_name(entry) -> str:
@@ -194,6 +217,7 @@ def _set_aside(ctx, scan, items, h) -> dict:
     if rekordbox and (ctx.facts.current() is None or ctx.facts.state != "ready"):
         return {"ok": False, "message": RB_UNREADABLE, "finished": time.time()}
     good, left = revalidate(ctx, items)
+    left += unticked(scan, {str(it.src) for it in items})
     if not good:
         return {"ok": False, "message": "Nothing was set aside: none of the ticked copies can be set aside now.",
                 "left_alone": left[:LEFT_ALONE_SHOWN], "left_alone_count": len(left), "finished": time.time()}
@@ -252,8 +276,7 @@ def describe_rekordbox_edits(section: dict | None) -> str | None:
     merged = sum(len(r.get("dropped_ids") or [r.get("dropped_id")]) for r in edits if r["type"] == "merge_stats")
     if not places and not merged:
         return None
-    return (f"Playlist places moved to the copy that stays: {places}; plays and ratings merged from "
-            f"{_plural(merged, 'Rekordbox entry', 'Rekordbox entries')}.")
+    return f"Playlist places moved to the copy that stays: {places}; plays and ratings merged: {merged}."
 
 
 __all__ = ["setaside_job", "describe_undo", "describe_rekordbox_edits", "CANNOT_STOP", "size_words"]

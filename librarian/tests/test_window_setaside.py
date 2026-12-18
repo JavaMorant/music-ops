@@ -74,6 +74,10 @@ def test_a_whole_set_aside_run_and_its_undo_with_rekordbox(tmp_path, home, lib, 
                               "points at a missing file; playlist places moved to the copy that stays: 1 (1 of them "
                               "was already there, so the extra entry was taken out); plays and ratings merged: 1.")
     assert r["notes"] == ["1 copy was not in your Collection: only the file moved."]
+    # left alone: the doubtful pair he did not tick
+    assert r["left_alone"] == [{"name": "Tumi Vale - Sunday.mp3 (Amapiano) and Tumi Vale - Sunday.mp3 (House)",
+                                "why": "A pair to check that you did not tick: both stay."}]
+    assert {f["folder"] for f in r["files"]} == {"House", "Amapiano"}
     # the files: both in the set-aside folder, nothing deleted
     aside = sorted(os.listdir(lib / "_quarantine"))
     assert aside == [f"{ND} (2).mp3", f"{ND}.mp3"] and not house.exists() and not ama.exists() and keep.exists()
@@ -92,7 +96,7 @@ def test_a_whole_set_aside_run_and_its_undo_with_rekordbox(tmp_path, home, lib, 
     runs = client.get("/api/window/runs").json()["runs"]
     assert runs[0]["run_id"] == run_id and runs[0]["what"] == "Set aside 2 files (never deleted)."
     assert runs[0]["rekordbox"] == ("Rekordbox was updated. Playlist places moved to the copy that stays: 1; plays "
-                                    "and ratings merged from 1 Rekordbox entry.")
+                                    "and ratings merged: 1.")
     assert runs[0]["undoable"]
     # Undo
     u = client.post("/api/window/undo", json={"run_id": run_id})
@@ -139,9 +143,9 @@ def test_the_collection_rule_is_checked_again_at_apply_time(tmp_path, home, lib,
     before_entries = _entries(live, PL_HOUSE)
     r = _apply(client, p["id"])
     assert r["ok"] and r["set_aside"] == 1
-    assert r["left_alone"] == [{"name": f"{ND}.mp3", "why": (
+    assert r["left_alone"][0] == {"name": f"{ND}.mp3", "why": (
         f"It is in your Rekordbox Collection and the copy that stays ({ND} (1).mp3) is not, so it was not set "
-        "aside. Add the copy that stays to Rekordbox first, or keep this one.")}]
+        "aside. Add the copy that stays to Rekordbox first, or keep this one.")}
     assert (lib / "House" / f"{ND}.mp3").exists() and not (lib / "Amapiano" / f"{ND}.mp3").exists()
     assert r["rekordbox"] == "Rekordbox was not changed: none of these copies is in your Collection."
     assert _entries(live, PL_HOUSE) == before_entries

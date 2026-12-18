@@ -330,7 +330,7 @@ function showResult(r) {
       <table><thead><tr><th>File</th><th>Why</th></tr></thead><tbody>${r.left_alone.map((x) =>
         `<tr><td>${esc(x.name)}</td><td class="reason">${esc(x.why)}</td></tr>`).join("")}</tbody></table>${
         r.left_alone_count > r.left_alone.length ? `<div class="faint">and ${r.left_alone_count - r.left_alone.length} more</div>` : ""}</details>` : "";
-  const undo = r.run_id && r.undo ? `<button class="secondary" id="undoFiling">Undo this filing</button>` : "";
+  const undo = r.run_id && r.undo ? `<button class="secondary" id="undoFiling">${r.filed || !r.cleared ? "Undo this filing" : "Undo this"}</button>` : "";
   $("result").innerHTML = `<section class="panel group" id="resultPanel"><h2>${r.ok ? (r.filed || !r.cleared ? "Filed" : "Cleared") : "Not filed"}
       <span class="note">${esc(when(r.finished))}</span></h2>
       <div class="banner ${kind}" style="margin:0 0 10px">${esc(head)}</div>${lines}${files}${cleared}${left}
