@@ -550,6 +550,57 @@ def test_the_undo_words_when_his_library_copy_has_gone_since(tmp_path, home, pai
     assert run["status"] == "undone" and not run["undoable"] and run["undo_lines"][0]["todo"] == line["todo"]
 
 
+def test_a_partial_undo_of_two_copies_sharing_one_library_copy_says_where_their_places_are(tmp_path, home, pair):
+    """The second safety gate's must-fix 2 (L2's last paragraph with W13): two Downloads
+    copies pair with one library copy. The entry he uses (20) takes the library copy; the
+    other copy's entry (21, the same hot cue) is a plain clear whose playlist places, plays,
+    rating, My Tag and history go to 20. Only the second copy is removed from the holding
+    folder, then Undo: 20 goes back to the Downloads copy carrying them, so the words name
+    that entry and where it is, never "your library copy"."""
+    lib, live, a, b = pair
+    a2 = a.with_name("Ana Sol - Song (1).mp3")
+    shutil.copyfile(a, a2)
+    add_track(live, "21", str(a2), plays=3, rating=5)
+    c = sqlite3.connect(live)
+    _seed(c, "djmdSongPlaylist", ID="e-fri-21", PlaylistID=PL_FRIDAY, ContentID="21", TrackNo=2, UUID="u-ef2")
+    _seed(c, "djmdCue", ID="cue-21", ContentID="21", InMsec=1000, OutMsec=-1, Kind=1, Comment="1.1Bars", UUID="u-q2")
+    _seed(c, "djmdSongMyTag", ID="mt-21", MyTagID="902", ContentID="21", UUID="u-m2")
+    _seed(c, "djmdSongHistory", ID="h-21", HistoryID="802", ContentID="21", TrackNo=1, UUID="u-h3")
+    c.commit()
+    c.close()
+    client, ctx = _client(tmp_path, library=lib, live=live, home=home)
+    rows = _rows(_scan(client))
+    assert rows[SONG]["clear_kind"] == C.TAKE and rows[a2.name]["clear_kind"] == C.PLAIN
+    client.post("/api/newmusic/clear-all", json={"ticked": True})
+    r = _file(client, client.post("/api/newmusic/preview").json()["id"])
+    assert r["ok"] and r["cleared"] == 2
+    assert _q(live, "SELECT ContentID FROM djmdSongMyTag WHERE ID = 'mt-21'") == [("20",)]
+    (ctx.settings.holding / r["run_id"] / a2.name).unlink()  # he removes only the second copy (a made-up file)
+    _idle(client)
+    u = client.post("/api/window/undo", json={"run_id": r["run_id"]}).json()
+    assert a.exists() and b.exists()
+    # what is true: the entry he uses is back on the Downloads copy, with the second copy's things
+    assert _q(live, "SELECT FolderPath FROM djmdContent WHERE ID = '20'") == [(str(a),)]
+    assert _q(live, "SELECT ContentID FROM djmdSongMyTag WHERE ID = 'mt-21'") == [("20",)]
+    assert ("h-21", "20") in _q(live, "SELECT ID, ContentID FROM djmdSongHistory")
+    where = ("stay with the Rekordbox entry of Ana Sol - Song.mp3, which went back with that copy to "
+             "~/Downloads.")
+    line = next(f for f in u["files"] if f["name"] == a2.name)
+    assert line["where"] == "not found (it was in ~/Downloads)"
+    assert line["why"].endswith(f"In Rekordbox, its playlist places, plays, rating, My Tags and history {where}"), line
+    assert "your library copy" not in line["why"]
+    run = client.get("/api/window/runs").json()["runs"][0]
+    assert [x["why"] for x in run["undo_lines"] if x["name"] == a2.name] == [line["why"]]
+    # the writer's own sentence (the command line prints it) says the same
+    from librarian.journal import load_journal
+
+    said = [n for n in load_journal(ctx.runs_dir() / r["run_id"]).undo_notes if "stay with" in n]
+    assert len(said) == 1 and said[0].startswith(
+        f"{a2.name} is not being put back, so its playlist places, plays, rating, My Tags and history stay with the "
+        "Rekordbox entry of Ana Sol - Song.mp3, which is going back with that copy to "), said
+    assert said[0].endswith("Downloads.") and "library copy" not in said[0]  # (its short form names his own home)
+
+
 # --- the words after an undo, after a Rekordbox session (U2: true to what the undo did) ----------
 def _cleared_then(tmp_path, home, pair, session):
     """Clear the pair (the entry he uses, 20, takes the library copy; the library copy's own

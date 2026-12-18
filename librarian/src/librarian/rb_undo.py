@@ -353,13 +353,20 @@ def plan_undo(section: dict, q, copy_ins: dict | None = None, *, where=None) -> 
             kept_new.update({str(row["id"]): Path(r["new_path"]).name
                              for row in created.get(fold(r["new_path"]), []) if copy is not None})
     linked = {_stays_with(r, staying, {}) for r in edits if r["type"] in ("mytag_move", "history_move")}
+    # An entry that took a library copy (edit 10) and is going back with its own copy: what
+    # another cleared copy gave it goes back with it (L2's last paragraph), not to the library copy.
+    going_back = {str(r["moved_id"]): r["old_path"] for i, r in enumerate(edits)
+                  if r["type"] == "take_library_copy" and i in parts and not parts[i].files_kept}
 
-    def say_stays(stays: str) -> None:
+    def say_stays(stays: str, keeper=None) -> None:
         if stays not in told:
             told.add(stays)
             what = ("playlist places, plays, rating, My Tags and history" if stays in linked
                     else "playlist places, plays and rating")
-            plan.left_alone.append(f"{stays} is not being put back, so its {what} stay with your library copy.")
+            old = going_back.get(str(keeper))
+            with_ = (f"the Rekordbox entry of {Path(old).name}, which is going back with that copy to "
+                     f"{_place(getattr(q, 'where', None), Path(old).parent)}") if old else "your library copy"
+            plan.left_alone.append(f"{stays} is not being put back, so its {what} stay with {with_}.")
             plan.about_files.append(plan.left_alone[-1])
 
     for i, r in reversed(list(enumerate(edits))):
@@ -369,13 +376,13 @@ def plan_undo(section: dict, q, copy_ins: dict | None = None, *, where=None) -> 
             continue
         if r["type"] == "merge_stats" and r.get("parts") is not None:  # W13a: per copy
             for stays in dict.fromkeys(staying[str(p["id"])] for p in r["parts"] if str(p["id"]) in staying):
-                say_stays(stays)
+                say_stays(stays, r.get("keeper_id"))
             _Planner.merge_parts(plan, q, r, staying)
             continue
         stays = _stays_with(r, staying, kept_new)
         if stays is not None:
             if r["type"] in ("repoint", "merge_stats", "mytag_move", "history_move"):
-                say_stays(stays)
+                say_stays(stays, r.get("keeper_id"))
             continue
         getattr(_Planner, r["type"], _Planner.unknown)(plan, q, r)
     plan.left_alone = list(dict.fromkeys(plan.left_alone))  # one sentence per thing (one per history row repeats)

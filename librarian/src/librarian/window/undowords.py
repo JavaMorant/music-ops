@@ -148,8 +148,39 @@ def _stayed_line(f: dict, *, library, home, linked: bool = False) -> dict:
         why += (f" In Rekordbox, the entry you use stays on your library copy ({lib}) with its cues, playlist "
                 "places, plays, rating, My Tags and history.")
     elif f.get("rb_kept") and not f.get("library_copy"):  # (an edit 10's entry he pointed elsewhere: nothing to add)
+        went = f.get("with_entry_back")  # the entry they went to took a library copy and went back with its own
+        if went:
+            other = (f"the Rekordbox entry of {Path(went).name}, which went back with that copy to "
+                     f"{_short(Path(went).parent, library=library, home=home)}")
         why += f" In Rekordbox, its {_what_follows(linked)} stay with {other}."
     return {"name": f["name"], "back": False, "where": where, "why": why, "todo": todo}
+
+
+def _with_entry_back(j, rep: dict) -> dict[str, str]:
+    """For each file that stayed (by its folded place in the run): the old place of the
+    Rekordbox entry its playlist places, plays, rating, My Tags and history went to (edits 6
+    to 9), when that entry had taken a library copy (edit 10) and the undo sent it back with
+    its own copy (L2's last paragraph): they are with that entry now, not the library copy."""
+    from ..paths import norm_key
+
+    edits = (j.rekordbox_db or {}).get("edits") or []
+    back = {norm_key(Path(f["dest"])) for f in rep["files"] if f["back"]}
+    went_back = {str(r["moved_id"]): r["old_path"] for r in edits
+                 if r["type"] == "take_library_copy" and norm_key(Path(r["new_path"])) in back}
+    keeper_of: dict[str, str] = {}
+    for r in edits:
+        if r["type"] in ("repoint", "mytag_move", "history_move"):
+            keeper_of[str(r.get("dropped_id"))] = str(r.get("keeper_id"))
+        elif r["type"] == "merge_stats":
+            keeper_of.update({str(d): str(r.get("keeper_id")) for d in (r.get("dropped_ids") or [r.get("dropped_id")])})
+    out: dict[str, str] = {}
+    for r in edits:
+        if r["type"] == "relink":
+            for row in r.get("rows") or []:
+                old = went_back.get(keeper_of.get(str(row["id"]), ""))
+                if old:
+                    out[norm_key(Path(r["new_path"]))] = old
+    return out
 
 
 def _what_follows(linked: bool) -> str:
@@ -179,11 +210,13 @@ def lines(j, *, home: Path | None = None) -> list[dict]:
     # (its database step did not happen), else they followed the file.
     swapped = section.get("outcome") == "swapped"
     never = section.get("outcome") == "not swapped"
+    entry_back = _with_entry_back(j, rep)
     stayed = []
     for f in rep["files"]:
         if not f["back"]:
             has_rows = norm_key(Path(f["dest"])) in with_rows
-            stayed.append(_stayed_line({**f, "rows_at_old": never and has_rows, "rows_followed": swapped and has_rows},
+            stayed.append(_stayed_line({**f, "rows_at_old": never and has_rows, "rows_followed": swapped and has_rows,
+                                        "with_entry_back": entry_back.get(norm_key(Path(f["dest"])))},
                                        library=library, home=home, linked=_linked(j)))
     back = [_back_line(f, library=library, home=home) for f in rep["files"] if f["back"]]
     return stayed + back
