@@ -2,6 +2,31 @@
 
 Newest first. Times come from the clock.
 
+## Fri 18 Dec 2026 02:56: resumed ("back to workkk"); two lanes running
+
+- He is travelling: the Mac is on battery (41% at 02:56, discharging) on ordinary Wi-Fi; the SSD and the sticks are not
+  connected. So the writer's first real run and the "copy" of the 30 versions from DIBSSS wait for him and the drives.
+  A battery watch wakes the lead at 25%.
+- Step 2 (Rekordbox writer), `feat/librarian-rb-db` in `~/dev/music-ops-wt-lib-rb`: `main` merged in (d503014). The
+  merge turned one test red, as designed: step 1's package-wide never-delete check listed the writer's new temp-file
+  and swap call sites; the builder read and allow-listed them (044eb99; suite 614 passed, 3 skipped, 2 expected
+  failures). Run `wf_f48b62a2-b04` resumed with script `~/dev/librarian-build/work/step2-workflow-v5.js`: the second
+  builder confirms its list and files its report, then independent review, fix, recheck. Then the lead's own review.
+- Step 3 (the window), slice 1 of 3, the foundation: final rules in `~/dev/librarian-build/notes/window-rulings.md`;
+  branch `feat/librarian-window` in `~/dev/music-ops-wt-lib-win` (wrapper `~/dev/librarian-build/bin/lpy-win`),
+  stacked on the writer's branch; run `wf_1bd70925-8e0` (build, review, fix, recheck). Slices 2 (New music) and
+  3 (Duplicates) follow in that order; both touch the engine and the writer, so they run one after the other.
+
+| Target | What | State |
+|---|---|---|
+| Sat 19 Dec | Duplicate rules (versions, non-Latin titles, length) | done, on main (17 Dec) |
+| Tue 22 Dec | Rekordbox writer, proven on copies, then one real run with him watching | built; in review; real run waits for him and the SSD |
+| Sun 27 Dec | The window: new music in and duplicates, from a double-click | slice 1 of 3 building |
+| Wed 30 Dec | Sets written into Rekordbox; history reading safe copies | not started |
+| Thu 31 Dec | He runs the whole loop | not started |
+
+ETA to full completion: Thu 31 Dec 2026.
+
 ## Thu 17 Dec 2026 12:38: stopping for his travel (he leaves 12:50; the Mac is on battery and goes with him)
 
 - Step 1 (duplicate rules) is MERGED into `main` (merge 5dc758e) and pushed. Suite on `main`: 500 passed, 3 skipped,
