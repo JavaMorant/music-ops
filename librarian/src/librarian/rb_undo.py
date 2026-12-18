@@ -288,6 +288,8 @@ def plan_undo(section: dict, q, copy_ins: dict | None = None) -> UndoPlan:
                 say_stays(stays)
             continue
         getattr(_Planner, r["type"], _Planner.unknown)(plan, q, r)
+    plan.left_alone = list(dict.fromkeys(plan.left_alone))  # one sentence per thing (one per history row repeats)
+    plan.notes = list(dict.fromkeys(plan.notes))
     return plan
 
 
@@ -404,9 +406,11 @@ class _Planner:
             plan.left_alone.append(f"Track {r['dropped_id']} was deleted in Rekordbox since the run, so its {what} "
                                    f"stays with track {r['keeper_id']}.")
         elif cur is None:
-            plan.left_alone.append(f"The {what} {r['row_id']} was removed in Rekordbox since the run.")
+            plan.left_alone.append(f"{_Planner._link_name(q, table, r)} that the run moved was removed in Rekordbox "
+                                   "since the run.")
         elif cur[0] != r["keeper_id"]:
-            plan.left_alone.append(f"The {what} {r['row_id']} was changed in Rekordbox since the run.")
+            plan.left_alone.append(f"{_Planner._link_name(q, table, r)} that the run moved was changed in Rekordbox "
+                                   "since the run.")
         elif table == "djmdSongMyTag" and _one(q, "SELECT ID FROM djmdSongMyTag WHERE ContentID = :c AND MyTagID = :t",
                                                {"c": r["dropped_id"], "t": r["tag_id"]}) is not None:
             plan.left_alone.append(f"Track {r['dropped_id']} has that My Tag again since the run, so the one the "
@@ -414,6 +418,16 @@ class _Planner:
         else:
             plan.reversals.append({"type": back, "row_id": r["row_id"], "from_id": r["keeper_id"],
                                    "to_id": r["dropped_id"]})
+
+    @staticmethod
+    def _link_name(q, table: str, r: dict) -> str:
+        """A moved My Tag or history entry in his terms (G10): by its tag or its history
+        list, never by a database ID."""
+        if table == "djmdSongMyTag":
+            row = _one(q, "SELECT Name FROM djmdMyTag WHERE ID = :i", {"i": r.get("tag_id")})
+            return f'The My Tag "{row[0]}"' if row and row[0] else "A My Tag"
+        row = _one(q, "SELECT Name FROM djmdHistory WHERE ID = :i", {"i": r.get("history_id")})
+        return f'An entry of the history list "{row[0]}"' if row and row[0] else "A history entry"
 
     @staticmethod
     def mytag_move(plan: UndoPlan, q, r: dict) -> None:

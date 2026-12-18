@@ -241,6 +241,36 @@ def test_a_spare_entry_deleted_since_does_not_stop_the_file_going_back(lib, dl, 
     assert not _dead(live)
 
 
+def test_the_undo_notes_name_my_tags_and_history_lists_and_say_each_thing_once(lib, dl, holding, runs, live):
+    """G10: a My Tag or a history entry is named by its tag or its history list, never by a
+    database ID, and a sentence that would repeat (one per history entry) is said once."""
+    import sqlite3
+
+    c = sqlite3.connect(live)
+    ins(c, "djmdMyTag", ID="900", Seq=1, Name="Peak time", Attribute=0, ParentID="root", UUID="u-t900",
+        rb_local_usn=1)
+    ins(c, "djmdHistory", ID="800", Seq=1, Name="Friday set", Attribute=0, ParentID="root", UUID="u-hl800",
+        rb_local_usn=1)
+    ins(c, "djmdSongHistory", ID="h-1c", HistoryID="801", ContentID="1", TrackNo=2, UUID="u-h1c", rb_local_usn=72)
+    c.commit()
+    c.close()
+    rid = new_run_id()
+    _apply(_plan(dl, lib, holding, rid), runs, live, rid)
+    sql(live, "DELETE FROM djmdSongMyTag WHERE ID = 'mt-1'")
+    sql(live, "UPDATE djmdSongHistory SET ContentID = '3' WHERE ID = 'h-1'")
+    notes = _undo(rid, runs, live, lib).undo_notes
+    assert 'The My Tag "Peak time" that the run moved was removed in Rekordbox since the run.' in notes
+    assert ('An entry of the history list "Friday set" that the run moved was changed in Rekordbox since the run.'
+            in notes)
+    assert not any(x in n for n in notes for x in ("mt-1", "h-1"))
+    rid = new_run_id()  # again, and the spare entry (with two history entries) deleted since
+    _apply(_plan(dl, lib, holding, rid), runs, live, rid)
+    sql(live, "DELETE FROM djmdContent WHERE ID = '1'")
+    notes = _undo(rid, runs, live, lib).undo_notes
+    said = [n for n in notes if "its history entry stays" in n or "its history entries stay" in n]
+    assert len(said) == 1 and len(notes) == len(set(notes))
+
+
 def test_the_moved_entry_deleted_since_does_not_stop_the_file_going_back(lib, dl, holding, runs, live):
     rid = new_run_id()
     _apply(_plan(dl, lib, holding, rid), runs, live, rid)

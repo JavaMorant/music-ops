@@ -191,7 +191,9 @@ def test_undo_after_a_rekordbox_session_reverses_only_what_is_untouched(lib, liv
     assert hist["h1"] == ("20", "800", 1) and hist["h3"] == ("21", "800", 2)  # back
     assert hist["h2"] == ("30", "801", 4)  # left alone
     notes = " ".join(u.undo_notes)
-    assert "My Tag m3 was removed" in notes and "history entry h2 was changed" in notes
+    assert "A My Tag that the run moved was removed in Rekordbox since the run." in notes  # (no tag row named here)
+    assert "A history entry that the run moved was changed in Rekordbox since the run." in notes
+    assert "m3" not in notes and "h2" not in notes  # never a database ID (G10)
     assert "has that My Tag again" in notes
 
 
