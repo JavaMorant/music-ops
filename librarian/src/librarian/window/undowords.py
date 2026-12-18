@@ -99,10 +99,11 @@ def _stayed_line(f: dict, *, library, home) -> dict:
         else:
             where, why, todo = (lib_place if f.get("now") else "not found"), "It was not put back.", ""
     elif reason == GONE:
-        where = "not found"
+        where = f"not found (it was in {old})"  # two copies of one name are told apart
         if folder:
             why = f"It is no longer in {folder}: the folder was emptied, or the file was moved."
-            todo = f"Nothing to do if you emptied the folder on purpose: {other} is still in your library."
+            todo = (f"Nothing to do if you emptied the folder on purpose: {other} is still "
+                    f"{'there' if kind == HOLD else 'in your library'}.")
         else:
             why, todo = "It is no longer where this run put it.", "Find it in Finder if you need it."
     else:
@@ -139,8 +140,8 @@ def lines(j, *, home: Path | None = None) -> list[dict]:
 def _back_phrase(kind: str, n: int) -> str:
     were = "it was" if n == 1 else "they were"
     if kind == COPY_IN:
-        return (f"{_n(n, kind)} taken back out of your library, {'its original' if n == 1 else 'their originals'} "
-                f"back where {were}")
+        return (f"{_n(n, kind)} taken back out of your library ({'its original is' if n == 1 else 'their originals are'} "
+                f"back where {were})")
     return f"{_n(n, kind)} back where {were}"
 
 
@@ -207,7 +208,8 @@ def runs_words(j) -> str:
 def rekordbox_after_undo(j) -> str | None:
     rep = report_of(j)
     if rep["rekordbox"]["reversed"]:
-        return "Rekordbox was put back too."
+        return ("Rekordbox was put back for the files that went back." if rep["stayed"] and rep["back"]
+                else "Rekordbox was put back too.")
     if rep["rekordbox"]["changed_by_run"]:
         return "Rekordbox was not changed by the undo."
     return None

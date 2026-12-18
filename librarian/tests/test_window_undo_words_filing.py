@@ -51,10 +51,14 @@ def test_a_run_that_only_cleared_copies_is_not_called_a_filing(tmp_path, home, l
     assert u["headline"] == ("Undone in part: 1 cleared copy back where it was; 1 could not be put back; Rekordbox "
                              "was put back for the files that went back (see each file below).")
     stayed = [x for x in u["files"] if not x["back"]]
-    assert stayed == [{"name": "lift copy.mp3", "back": False, "where": "not found",
+    assert stayed == [{"name": "lift copy.mp3", "back": False, "where": "not found (it was in ~/Downloads)",
                        "why": "It is no longer in the holding folder: the folder was emptied, or the file was moved.",
-                       "todo": "Nothing to do if you emptied the folder on purpose: your library copy is still in "
-                               "your library."}]
+                       "todo": "Nothing to do if you emptied the folder on purpose: your library copy is still "
+                               "there."}]
     assert [x["where"] for x in u["files"] if x["back"]] == ["back in ~/Downloads"]
     assert "filing" not in u["headline"] and "filed" not in u["headline"]
     assert nd.exists() and not lift.exists()
+    run = next(x for x in client.get("/api/window/runs").json()["runs"] if x["run_id"] == r["run_id"])
+    assert run["what"] == "Cleared 2 copies you already have into the holding folder (never deleted)."
+    assert run["rekordbox"] == "Rekordbox was put back for the files that went back."
+    assert run["undo_lines"] == stayed

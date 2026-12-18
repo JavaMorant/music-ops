@@ -87,8 +87,8 @@ def test_a_whole_filing_run_and_its_undo_with_rekordbox(tmp_path, home, lib, liv
     u = client.post("/api/window/undo", json={"run_id": run_id})
     assert u.status_code == 200, u.text
     u = u.json()
-    assert u["message"] == u["headline"] == ("Undone: 2 filed tracks taken back out of your library, their "
-                                             "originals back where they were; Rekordbox was put back too.")
+    assert u["message"] == u["headline"] == ("Undone: 2 filed tracks taken back out of your library (their "
+                                             "originals are back where they were); Rekordbox was put back too.")
     assert u["tone"] == "ok" and u["notes"] == [
         "The track this filing added to your Rekordbox Collection stays there, pointing at its original again; "
         "remove it inside Rekordbox if you want."]
@@ -109,8 +109,8 @@ def test_a_whole_filing_run_and_its_undo_with_rekordbox(tmp_path, home, lib, liv
     runs = client.get("/api/window/runs").json()["runs"]
     assert runs[0]["status"] == "undone" and runs[0]["rekordbox"] == "Rekordbox was put back too."
     assert runs[0]["what"] == "Filed 2 new tracks into the library (the originals went to the holding folder)."
-    assert runs[0]["status_words"] == ("Undone: 2 filed tracks taken back out of your library, their originals "
-                                       "back where they were.")
+    assert runs[0]["status_words"] == ("Undone: 2 filed tracks taken back out of your library (their originals "
+                                       "are back where they were).")
 
 
 def test_filing_is_refused_while_the_guard_refuses_and_nothing_changes(tmp_path, home, lib, live):

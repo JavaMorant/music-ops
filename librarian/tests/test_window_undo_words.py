@@ -104,7 +104,7 @@ def test_none_back_after_the_set_aside_folder_was_emptied(tmp_path, home, lib, l
     u = _undo(client, r["run_id"])
     assert u["tone"] == "warm"
     assert u["headline"] == "Undone, but none of the 2 set-aside copies could be put back (see below)."
-    assert {x["where"] for x in u["files"]} == {"not found"}
+    assert sorted(x["where"] for x in u["files"]) == ["not found (it was in Amapiano)", "not found (it was in House)"]
     assert all(x["why"].startswith("It is no longer in the set-aside folder: the folder was emptied, or the file "
                                    "was moved.") for x in u["files"])
     assert all(x["todo"] == "Nothing to do if you emptied the folder on purpose: the copy that stays is still in "

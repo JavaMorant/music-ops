@@ -256,14 +256,16 @@ def _set_aside(ctx, scan, items, h) -> dict:
 
 
 # --- after the run: the Runs page's words (the undo's own are undowords.py, U2) ---------------------
-def describe_rekordbox_edits(section: dict | None) -> str | None:
-    """Runs page: what a set-aside run did in Rekordbox, in plain words, or None."""
+def describe_rekordbox_edits(section: dict | None, *, keeper: str = "the copy that stays") -> str | None:
+    """Runs page: what a set-aside (or clearing) run did in Rekordbox, in plain words, or
+    None. ``keeper``: what the page calls the copy that stays ("your library copy" when
+    copies were cleared from Downloads)."""
     edits = (section or {}).get("edits", [])
     places = sum(1 for r in edits if r["type"] == "repoint")
     merged = sum(len(r.get("dropped_ids") or [r.get("dropped_id")]) for r in edits if r["type"] == "merge_stats")
     if not places and not merged:
         return None
-    return f"Playlist places moved to the copy that stays: {places}; plays and ratings merged: {merged}."
+    return f"Playlist places moved to {keeper}: {places}; plays and ratings merged: {merged}."
 
 
 __all__ = ["setaside_job", "describe_rekordbox_edits", "CANNOT_STOP", "size_words"]
