@@ -250,13 +250,18 @@ def test_verify_lets_only_the_listed_rows_differ_and_only_in_contentid(lib, live
 
 def test_side_problems_unit():
     cols = ["ID", "MyTagID", "ContentID", "TrackNo", "rb_local_usn", "updated_at"]
-    before = {"djmdSongMyTag": (cols, {"a": ("a", "9", "1", 1, 5, "t"), "b": ("b", "9", "2", 1, 5, "t")})}
-    moved = {"djmdSongMyTag": (cols, {"a": ("a", "9", "3", 1, 6, "u"), "b": ("b", "9", "2", 1, 5, "t")})}
+    before = {"djmdSongMyTag": (cols, [("a", "9", "1", 1, 5, "t"), ("b", "9", "2", 1, 5, "t")])}
+    moved = {"djmdSongMyTag": (cols, [("b", "9", "2", 1, 5, "t"), ("a", "9", "3", 1, 6, "u")])}
     listed = [{"type": "mytag_move", "row_id": "a"}]
     assert rb_db.side_problems(before, moved, listed) == []
     assert rb_db.side_problems(before, moved, []) != []  # not listed: must be identical
-    gone = {"djmdSongMyTag": (cols, {"a": ("a", "9", "3", 1, 6, "u")})}
+    gone = {"djmdSongMyTag": (cols, [("a", "9", "3", 1, 6, "u")])}
     assert rb_db.side_problems(before, gone, listed) != []  # never removed
+    other = {"djmdSongMyTag": (cols, [("a", "8", "3", 1, 6, "u"), ("b", "9", "2", 1, 5, "t")])}
+    assert rb_db.side_problems(before, other, listed) != []  # a listed row's tag never changes
+    dup = {"djmdSongMyTag": (cols, [(None, "9", "1", 1, 5, "t"), (None, "9", "2", 1, 5, "t")])}
+    dup2 = {"djmdSongMyTag": (cols, [(None, "9", "1", 1, 5, "t"), (None, "9", "7", 1, 5, "t")])}
+    assert rb_db.side_problems(dup, dup2, listed) != []  # rows with no ID are compared too
 
 
 # --- what a plan may ask ------------------------------------------------------------------------------

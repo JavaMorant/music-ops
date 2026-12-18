@@ -696,12 +696,11 @@ def holds(q, r: dict) -> bool | None:
 
 
 def side_rows(q, tables) -> dict:
-    """Every row of each table by ID, with the column names: W8's side check."""
+    """Every row of each table, every column, with the column names: W8's side check."""
     out = {}
     for t in tables:
         cols = [c[1] for c in q(f'PRAGMA table_info("{t}")')]
-        i = cols.index("ID")
-        out[t] = (cols, {str(row[i]): tuple(row) for row in q(f'SELECT * FROM "{t}"')})
+        out[t] = (cols, [tuple(row) for row in q(f'SELECT * FROM "{t}"')])
     return out
 
 
@@ -709,17 +708,22 @@ def side_problems(before: dict, now: dict, records: list[dict]) -> list[str]:
     """W8, with edits 8 and 9: no cue row ever changes; no My Tag or history row is added
     or removed; one the records do not list is identical in every column to the backup,
     and one they list differs only in ``LINK_MAY_DIFFER`` (its ContentID is read back
-    by ``holds``)."""
+    by ``holds``). The tables are compared whole, as row multisets, with only those
+    columns of only the listed rows blanked: as strong as comparing every row."""
     listed: dict[str, set] = {}
     for r in records:
         if r["type"] in LINK_TABLES:
             listed.setdefault(LINK_TABLES[r["type"]], set()).add(str(r["row_id"]))
     out = []
     for t, (cols, old) in before.items():
-        new, mine = now[t][1], listed.get(t, set())
-        free = [k for k, c in enumerate(cols) if c not in LINK_MAY_DIFFER]
-        if set(old) != set(new) or any(
-                old[i] != new[i] if i not in mine else any(old[i][k] != new[i][k] for k in free) for i in old):
+        mine, at = listed.get(t, set()), cols.index("ID")
+        blank = {k for k, c in enumerate(cols) if c in LINK_MAY_DIFFER}
+
+        def masked(rows):
+            return sorted((tuple(None if k in blank and str(row[at]) in mine else v for k, v in enumerate(row))
+                           for row in rows), key=repr)
+
+        if masked(old) != masked(now[t][1]):
             out.append(f"rows of {t} changed" + (" beyond what this update lists." if mine else
                                                   ", and they never may."))
     return out
