@@ -118,6 +118,7 @@ function nameCell(r) {
   if (r.reason && (r.group === "possible" || r.group === "have")) extra.push(`<div class="reason warm">${esc(r.reason)}</div>`);
   if (r.another_version) extra.push(`<div class="reason">${esc(r.another_version)}</div>`);
   if (r.rb_known) extra.push('<div class="reason">In your Rekordbox Collection.</div>');
+  if (r.length_note) extra.push(`<div class="reason">${esc(r.length_note)}</div>`);
   return `<div>${esc(r.name)}</div>${tags}${extra.join("")}`;
 }
 
@@ -145,7 +146,7 @@ function haveTable(rows) {
       <th>Your library copy</th></tr></thead><tbody>${rows.map((r) => `<tr>
       <td>${esc(r.name)}${r.artist || r.title ? `<div class="muted">${esc(r.artist || "?")} – ${esc(r.title || "?")}</div>` : ""}</td>
       <td>${mins(r.length_s)}</td><td class="muted">${esc(r.where)}</td>
-      <td class="path">${esc((r.library_match || "").split("/").slice(-2).join("/"))}</td></tr>`).join("")}</tbody></table>`;
+      <td class="path">${esc((r.library_match || "").split("/").slice(-2).join("/"))}${r.better ? `<div class="reason warm">${esc(r.better)}</div>` : ""}</td></tr>`).join("")}</tbody></table>`;
 }
 
 function groups() {
@@ -163,7 +164,11 @@ function groups() {
     ? `<div class="panel muted">Nothing is waiting in ${esc(scan.looked_in.join(", ") || "your folders")}.</div>` : "";
   const arch = scan.archives.line ? `<div class="panel muted">${esc(scan.archives.line)}</div>` : "";
   const notes = scan.notes.length ? `<div class="panel muted">${scan.notes.map(esc).join("<br>")}</div>` : "";
-  $("groups").innerHTML = nothing + html + arch + notes;
+  const away = scan.elsewhere_count ? `<details class="panel group"><summary><h2>Rekordbox tracks elsewhere on this Mac
+      <span class="n">${scan.elsewhere_count}</span><span class="note">left alone</span></h2></summary>
+      <table><thead><tr><th>Folder</th><th style="width:90px">Tracks</th></tr></thead><tbody>${scan.elsewhere.map((e) =>
+        `<tr><td class="path">${esc(e.folder)}</td><td>${e.count}</td></tr>`).join("")}</tbody></table></details>` : "";
+  $("groups").innerHTML = nothing + html + away + arch + notes;
   document.querySelectorAll("[data-tick]").forEach((el) => { el.onchange = () => tick(el.dataset.tick, el.checked); });
   document.querySelectorAll("[data-genre]").forEach((el) => { el.onchange = () => pickGenre(el.dataset.genre, el.value, false); });
   document.querySelectorAll("[data-use]").forEach((el) => {

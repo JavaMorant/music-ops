@@ -14,6 +14,7 @@ from __future__ import annotations
 import os
 import re
 import statistics
+from collections import Counter
 import time
 import unicodedata
 from dataclasses import dataclass, field
@@ -22,7 +23,8 @@ from typing import Callable
 from uuid import uuid4
 
 from .. import versions as V
-from ..dedup_v2 import REVIEW, SAME, FileInfo, pair_verdict, quality_score
+from ..dedup_v2 import DIFFERENT, REVIEW, SAME, SAME_MAX_S, FileInfo, pair_verdict, quality_score
+from ..dedup_v2 import _facts as _rule_facts
 from ..metadata import TrackMeta
 from ..naming import target_stem
 from ..paths import AUDIO_EXTS, collision_free, norm_key
@@ -34,7 +36,8 @@ TRACK_EXTS = frozenset({".mp3", ".m4a", ".wav", ".aif", ".aiff", ".flac"})
 VIDEO_EXTS = frozenset({".mp4", ".m4v", ".mov", ".mkv", ".webm", ".avi"})
 MEDIA_EXTS = AUDIO_EXTS | VIDEO_EXTS | frozenset({".wma", ".alac", ".caf", ".aifc", ".amr", ".mid", ".midi"})
 ARCHIVE_EXTS = frozenset({".zip", ".rar", ".7z"})
-MIN_TRACK_S = 90.0          # a track is at least this long
+MIN_TRACK_S = 90.0          # a track is at least this long ...
+TAGGED_MIN_S = 45.0         # ... or this long with artist and title tags and no loop-like name (N2a)
 SAMPLE_FOLDER_FILES = 5     # a folder of this many audio files or more ...
 SAMPLE_FOLDER_TYPICAL_S = 60.0  # ... whose typical length is under this is a sample folder
 
@@ -53,7 +56,11 @@ APPLY_LATER = "Filing arrives with the next update."
 _LOOP_WORDS = re.compile(r"(?<![^\W_])(loop|loops|kick|kicks|snare|snares|one[\s_-]?shots?)(?![^\W_])", re.I)
 _TEMPO = re.compile(r"(?<!\d)(\d{2,3})\s?(?:bpm)?(?!\d)", re.I)
 _TEMPO_BPM = re.compile(r"(?<!\d)\d{2,3}\s?bpm(?![a-z])", re.I)
-_KEY = re.compile(r"(?<![A-Za-z0-9])[A-G](?:[#♯♭b](?:m|min|minor|maj|major)?|(?:m|min|minor|maj|major))(?![A-Za-z])")
+_KEY = re.compile(r"(?<![A-Za-z0-9])(?:"
+                  r"[A-G](?:[#♯♭b](?:m|min|minor|maj|major)?|(?:m|min|minor|maj|major))"
+                  r"|[A-G][#♯♭b]?\s(?:major|minor|maj|min)"           # "C major", "E minor" (N2b)
+                  r"|(?i:key)\s?[A-G][#♯♭b]?(?:\s?(?:m|min|minor|maj|major))?"  # "Key C", "Key C major"
+                  r")(?![A-Za-z])")
 
 
 def loop_like_name(stem: str) -> bool:
@@ -94,7 +101,10 @@ class Row:
     ticked: bool = False
     dest: Path | None = None
     rb_known: bool = False
+    better: str | None = None        # N3d: this copy beats the library copy
+    length_note: str | None = None   # N2c: the length is Rekordbox's
     info: FileInfo | None = field(default=None, repr=False)
+    lib_copy: object = field(default=None, repr=False)  # the library's copy of the song (LibTrack), N4b
 
     @property
     def format(self) -> str:
@@ -110,7 +120,8 @@ class Row:
                 "genre_why": self.genre_why, "guess": self.guess, "ticked": self.ticked,
                 "tickable": self.group in TICKABLE, "dest": str(self.dest) if self.dest else None,
                 "dest_name": self.dest.name if self.dest else None,
-                "dest_folder": self.dest.parent.name if self.dest else None, "rb_known": self.rb_known}
+                "dest_folder": self.dest.parent.name if self.dest else None, "rb_known": self.rb_known,
+                "better": self.better, "length_note": self.length_note}
 
 
 @dataclass
@@ -123,6 +134,7 @@ class Scan:
     looked_in: list[str]
     notes: list[str] = field(default_factory=list)
     finished: float = field(default_factory=time.time)
+    elsewhere: dict[str, int] = field(default_factory=dict)  # N1a: Rekordbox tracks left alone, by folder
 
     def row(self, row_id: str) -> Row | None:
         return next((r for r in self.rows if r.id == row_id), None)
@@ -148,7 +160,9 @@ class Scan:
                              "line": (f"{n} archive{'s' if n != 1 else ''} (.zip) left alone: open "
                                       f"{'them' if n != 1 else 'it'} in Finder if {'they hold' if n != 1 else 'it holds'} "
                                       "music, then scan again.") if n else ""},
-                "notes": self.notes, "apply": {"enabled": False, "message": APPLY_LATER}}
+                "notes": self.notes, "elsewhere": [{"folder": k, "count": v} for k, v in self.elsewhere.items()],
+                "elsewhere_count": sum(self.elsewhere.values()),
+                "apply": {"enabled": False, "message": APPLY_LATER}}
 
 
 # --- where it looks (N1) ----------------------------------------------------------------------------
@@ -185,11 +199,13 @@ class Found:
 
 
 def find_files(sources: list[Path], library: Path, holding: Path | None, facts, home: Path,
-               check: Callable[[], None] = lambda: None) -> tuple[list[Found], list[str], list[str]]:
-    """(files, folders looked in, notes). Each source to a depth of one folder (its
-    loose files and one level down), plus every Rekordbox track whose file is on this
-    Mac outside the library. Never inside the library, the holding folder or a hidden
-    folder; symbolic links are not followed."""
+               check: Callable[[], None] = lambda: None) -> tuple[list[Found], list[str], list[str], dict]:
+    """(files, folders looked in, notes, left alone by folder). Each source to a depth
+    of one folder (its loose files and one level down), plus every Rekordbox track
+    whose file sits in one of the source folders (N1a). Rekordbox tracks elsewhere on
+    this Mac are only counted by folder, left alone; Rekordbox's own folder
+    (~/Music/rekordbox) is never listed. Never inside the library, the holding folder
+    or a hidden folder; symbolic links are not followed."""
     found: dict[str, Found] = {}
     looked, notes = [], []
     keep_out = [library, holding]
@@ -224,8 +240,10 @@ def find_files(sources: list[Path], library: Path, holding: Path | None, facts, 
                     if not s_.name.startswith(".") and s_.is_file(follow_symlinks=False):
                         q = Path(s_.path)
                         found.setdefault(norm_key(q), Found(q, f"{src.name} › {e.name}", "folder", src))
+    elsewhere: dict[str, int] = {}
     if facts is not None:
         lib_drive = _drive(library)
+        rb_own = Path(home) / "Music" / "rekordbox"
         for t in sorted(facts.tracks.values(), key=lambda t: t.path):
             check()
             p = Path(t.path)
@@ -234,13 +252,18 @@ def find_files(sources: list[Path], library: Path, holding: Path | None, facts, 
             d = _drive(p)
             if d is not None and d != lib_drive:
                 continue  # another drive (a USB stick): not on this Mac, never touched
+            if _under(p, rb_own):
+                continue  # Rekordbox's own folder (its sampler kit): never listed
             try:
-                os.lstat(p)
+                os.lstat(p)  # never opened: it may be in iCloud only
             except OSError:
                 continue
-            found[norm_key(p)] = Found(p, f"Rekordbox, outside your library ({_pretty(p.parent, home)})",
-                                       "rekordbox", None)
-    return list(found.values()), looked, notes
+            if not any(_under(p, Path(src)) for src in sources):
+                where = _pretty(p.parent, home)
+                elsewhere[where] = elsewhere.get(where, 0) + 1
+                continue
+            found[norm_key(p)] = Found(p, f"Rekordbox, in {_pretty(p.parent, home)}", "rekordbox", None)
+    return list(found.values()), looked, notes, dict(sorted(elsewhere.items(), key=lambda kv: kv[0].casefold()))
 
 
 # --- the genre rules (N4) ---------------------------------------------------------------------------
@@ -251,15 +274,31 @@ def alias_for(tag: str | None, aliases: dict[str, str]) -> str | None:
     return next((g for t, g in aliases.items() if V.norm_text(t) == k), None)
 
 
+_FEAT = re.compile(r"[\s(\[]*\b(?:feat|ft|featuring)\b\.?.*$", re.I | re.S)
+
+
+def shown_artist(artist: str) -> str:
+    """The artist the artist rule counted, as written: before any feat/ft (N4c)."""
+    m = _FEAT.search(artist or "")
+    return (artist[:m.start()] if m and m.start() > 0 else artist or "").strip()
+
+
 def propose_genre(tag: str | None, artist: str | None, genres: Genres, aliases: dict[str, str],
-                  index: LibraryIndex | None) -> dict:
-    """The first rule that answers: (1) the genre tag, matched to a genre name
-    ignoring case, or a remembered alias; (2) the genre holding most of the artist's
-    other library tracks (at least two and at least 60 per cent); (3) "you choose",
-    with the best guess."""
+                  index: LibraryIndex | None, library_copy: tuple[str, str] | None = None) -> dict:
+    """The first rule that answers: (0) the genre of the library's copy of the song,
+    any version (N4b); (1) the genre tag, matched to a genre name ignoring case, or
+    to the part after " - " when exactly one genre ends that way (N4c), or a
+    remembered alias; (2) the genre holding most of the artist's other library
+    tracks (at least two and at least 60 per cent); (3) "you choose", with the best
+    guess. A tag that fits several genres goes to "you choose"."""
     tag = (tag or "").strip() or None
+    if library_copy and library_copy[0] in genres.names:
+        g, name = library_copy
+        return {"genre": g, "rule": "library", "why": f"Your copy of this song ({name}) is in {g}.", "guess": g}
     g = genres.match(tag)
-    if g:
+    ends = [] if g else genres.ending(tag)
+    if g or len(ends) == 1:
+        g = g or ends[0]
         return {"genre": g, "rule": "tag", "why": f'Its genre tag says "{tag}".', "guess": g}
     a = alias_for(tag, aliases)
     if a and a in genres.names:
@@ -268,10 +307,15 @@ def propose_genre(tag: str | None, artist: str | None, genres: Genres, aliases: 
     sure = False
     if index is not None and artist:
         best, n, of, sure = index.artist_genre(artist)
-        if sure and best in genres.names:
+        if sure and best in genres.names and not ends:
             return {"genre": best, "rule": "artist",
-                    "why": f"{n} of your {of} tracks by {artist} are in {best}.", "guess": best}
+                    "why": f"{n} of your {of} tracks by {shown_artist(artist)} are in {best}.", "guess": best}
     guess = None
+    if ends:
+        guess = best if best in ends else None
+        said = f'Its genre tag "{tag}" fits several of your genres ({", ".join(ends)}).'
+        return {"genre": None, "rule": "choose", "guess": guess,
+                "why": said + (f" Best guess: {guess}." if guess else " Choose one.")}
     tk = V.norm_text(tag or "")
     if len(tk) >= 3:
         guess = next((x for x in genres.names if len(V.norm_text(x)) >= 3
@@ -289,11 +333,66 @@ def _median_known(lengths: list) -> float | None:
     return statistics.median(xs) if xs else None
 
 
+def _has_letters(text) -> bool:
+    return any(c.isalpha() for c in str(text or ""))
+
+
+def _sample_reason(r: Row, in_sample_folder: bool) -> str | None:
+    """Why a track-format file is a sample or a loop, or None (N2, N2a): a file
+    Rekordbox has in the Collection never is; one with artist and title tags and no
+    loop-like name is a track down to 45 seconds."""
+    if r.rb_known:
+        return None
+    loop = loop_like_name(r.path.stem)
+    tagged = _has_letters(r.meta.get("artist")) and bool(r.meta.get("title"))
+    floor = TAGGED_MIN_S if tagged and not loop else MIN_TRACK_S
+    if (r.meta.get("length_s") or 0) < floor:
+        return f"Shorter than {floor:.0f} seconds: left alone."
+    if in_sample_folder:
+        return "In a folder of short sounds (a sample pack): left alone."
+    if loop:
+        return "Named like a loop or a one-shot: left alone."
+    return None
+
+
+def _better(a: FileInfo, b: FileInfo) -> str | None:
+    """A plain line when ``a`` is plainly of higher quality than ``b`` (N3d), else None.
+    An unknown bitrate (0) tells nothing."""
+    if a.lossless != b.lossless:
+        return "lossless against a compressed copy" if a.lossless and not a.video else None
+    if a.video != b.video:
+        return "audio only against a video file" if not a.video else None
+    if a.bitrate and b.bitrate and a.bitrate > b.bitrate:
+        return f"{a.bitrate} kbps against {b.bitrate} kbps"
+    return None
+
+
+_BRACKET = re.compile(r"[\(\[\{]([^\)\]\}]*)[\)\]\}]")
+
+
+def _differing_words(a: FileInfo, b: FileInfo) -> str:
+    """The words that set two names apart (N3b), shown as the bracket that holds them
+    when one does ("(UK Garage)"), else the words themselves."""
+    sa, sb = _rule_facts(a).sig, _rule_facts(b).sig
+    ca, cb = Counter(sa.words + sa.numbers), Counter(sb.words + sb.numbers)
+    words = set((ca - cb).elements()) | set((cb - ca).elements())
+    for text in (a.title or "", a.path.stem, b.title or "", b.path.stem):
+        for seg in _BRACKET.findall(text):
+            toks = {V.norm_text(w) for w in re.findall(r"[^\W_]+", seg)} - {""}
+            if toks and toks <= words:
+                return f"({seg.strip()})"
+    return '"' + " ".join(sorted(words)) + '"' if words else "a word"
+
+
+def _length(fi) -> float | None:
+    return fi.length_s if isinstance(fi.length_s, (int, float)) and fi.length_s > 0 else None
+
+
 def scan_new_music(*, sources: list[Path], library: Path, holding: Path | None, home: Path, facts, cache,
                    index: LibraryIndex | None, genres: Genres, aliases: dict[str, str],
                    progress: Callable[[int, int, str], None] = lambda *a: None,
                    check: Callable[[], None] = lambda: None) -> Scan:
-    files, looked, notes = find_files(sources, library, holding, facts, home, check)
+    files, looked, notes, elsewhere = find_files(sources, library, holding, facts, home, check)
     rows: list[Row] = []
     archives: list[str] = []
     metas: dict[str, dict] = {}
@@ -322,7 +421,7 @@ def scan_new_music(*, sources: list[Path], library: Path, holding: Path | None, 
             by_folder.setdefault(norm_key(f.path.parent), []).append(metas.get(norm_key(f.path), {}).get("length_s"))
     sample_folders = {k for k, lens in by_folder.items() if len(lens) >= SAMPLE_FOLDER_FILES
                       and (_median_known(lens) or 1e9) < SAMPLE_FOLDER_TYPICAL_S}
-    # 3. what each file is
+    # 3. what each file is: its format, and whether its length can be known
     n = 0
     tracks: list[Row] = []
     for f in sorted(media, key=lambda f: (f.where.casefold(), f.path.name.casefold())):
@@ -330,9 +429,9 @@ def scan_new_music(*, sources: list[Path], library: Path, holding: Path | None, 
         if ext in ARCHIVE_EXTS:
             continue
         n += 1
-        meta = metas.get(norm_key(f.path), {})
-        known = facts.find(f.path) is not None if facts is not None else False
-        r = Row(id=f"r{n}", path=f.path, group=NEW, where=f.where, source=f.source, rb_known=known,
+        meta = dict(metas.get(norm_key(f.path), {}))
+        known = facts.find(f.path) if facts is not None else None
+        r = Row(id=f"r{n}", path=f.path, group=NEW, where=f.where, source=f.source, rb_known=known is not None,
                 meta={k: meta.get(k) for k in ("artist", "title", "genre", "length_s", "bitrate_kbps")})
         rows.append(r)
         if meta.get("cloud"):
@@ -343,44 +442,65 @@ def scan_new_music(*, sources: list[Path], library: Path, holding: Path | None, 
             continue
         length = meta.get("length_s")
         if not isinstance(length, (int, float)) or length <= 0:
-            r.group, r.reason = NOT_FILED, "Its length could not be read (the file may be damaged), so it is not filed."
-            continue
-        if length < MIN_TRACK_S:
-            r.group, r.reason = SAMPLES, f"Shorter than {MIN_TRACK_S:.0f} seconds: left alone."
-            continue
-        if norm_key(f.path.parent) in sample_folders:
-            r.group, r.reason = SAMPLES, "In a folder of short sounds (a sample pack): left alone."
-            continue
-        if loop_like_name(f.path.stem):
-            r.group, r.reason = SAMPLES, "Named like a loop or a one-shot: left alone."
-            continue
+            if known is not None and known.length > 0:  # N2c: Rekordbox could read it
+                meta["length_s"] = r.meta["length_s"] = float(known.length)
+                r.length_note = "This app could not read its length; the length shown is Rekordbox's."
+            else:
+                r.group, r.reason = NOT_FILED, "Its length could not be read (the file may be damaged), so it is not filed."
+                continue
         r.info = file_info(f.path, meta)
         r.tag_genre = meta.get("genre") or None
+        r.lib_copy = norm_key(f.path.parent) in sample_folders  # (only for step 4; replaced there)
         tracks.append(r)
-    # 4. do I have it already (N3): compared with the library files of its bucket
+    # 4. do I have it already (N3), before the sample rules (N2a): compared with the
+    #    library files of its bucket
+    kept: list[Row] = []
     for i, r in enumerate(tracks):
         check()
         progress(i, len(tracks), f"Comparing {r.path.name} with your library")
-        cands = index.candidates(r.info) if index is not None else []
+        in_sample_folder, r.lib_copy = r.lib_copy, None
+        cands = [lt for lt in (index.candidates(r.info) if index is not None else [])
+                 if norm_key(lt.path) != norm_key(r.path)]
         same = review = None
+        others = []
         for lt in sorted(cands, key=lambda t: str(t.path)):
-            if norm_key(lt.path) == norm_key(r.path):
-                continue
             verdict, why = pair_verdict(r.info, lt.info)
             if verdict == SAME and same is None:
                 same = (lt, why)
             elif verdict == REVIEW and review is None:
                 review = (lt, why)
+            elif verdict == DIFFERENT:
+                others.append(lt)
         if same:
             r.group, r.library_match = HAVE, str(same[0].path)
             r.reason = f"You already have this exact version: {same[0].path.name}."
-        elif review:
-            r.group, r.library_match = POSSIBLE, str(review[0].path)
+            better = _better(r.info, same[0].info)
+            if better:
+                r.better = (f"This copy is better than yours ({better}). Swapping in a better copy is not "
+                            "built yet, so it is not filed.")
+            continue
+        why_sample = _sample_reason(r, in_sample_folder)
+        if why_sample:
+            r.group, r.reason = SAMPLES, why_sample
+            continue
+        kept.append(r)
+        mine = _length(r.info)
+        by_length = sorted(others, key=lambda t: (_length(t.info) is None or mine is None,
+                                                  abs((_length(t.info) or 0) - (mine or 0)), str(t.path)))
+        twin = next((t for t in by_length if mine is not None and _length(t.info) is not None
+                     and abs(_length(t.info) - mine) <= SAME_MAX_S), None)
+        if review:
+            r.group, r.library_match, r.lib_copy = POSSIBLE, str(review[0].path), review[0]
             r.reason = f"Maybe the same as {review[0].path.name} in your library: {_plain_review(review[1])}."
-        elif cands:
-            other = sorted(cands, key=lambda t: str(t.path))[0]
-            r.another_version = (f"You have another version of this song: {other.path.name}. "
+        elif twin is not None:  # N3b: the same length, a name that differs by a word: his eye
+            r.group, r.library_match, r.lib_copy = POSSIBLE, str(twin.path), twin
+            r.reason = (f"Maybe the same as {twin.path.name} in your library: the same length, but the names "
+                        f"differ by {_differing_words(r.info, twin.info)}. Tick it only if it is another version.")
+        elif by_length:  # N3c: the version closest in length
+            r.lib_copy = by_length[0]
+            r.another_version = (f"You have another version of this song: {by_length[0].path.name}. "
                                  "This one is new and stays new.")
+    tracks = kept
     # within this scan: the same recording waiting twice keeps the better copy
     buckets: dict[tuple, list[Row]] = {}
     for r in tracks:
@@ -400,11 +520,14 @@ def scan_new_music(*, sources: list[Path], library: Path, holding: Path | None, 
     # 5. a genre for every row that could be filed
     for r in tracks:
         if r.group in TICKABLE:
-            p = propose_genre(r.tag_genre, r.meta.get("artist") or r.info.artist, genres, aliases, index)
+            lib = r.lib_copy
+            copy = (lib.genre, lib.path.name) if lib is not None and lib.genre else None
+            p = propose_genre(r.tag_genre, r.meta.get("artist") or r.info.artist, genres, aliases, index,
+                              library_copy=copy)
             r.genre, r.genre_rule, r.genre_why, r.guess = p["genre"], p["rule"], p["why"], p["guess"]
             r.ticked = r.group == NEW and r.genre is not None
     scan = Scan(id=uuid4().hex[:10], library=Path(library), rows=rows, archives=sorted(archives, key=str.casefold),
-                genres=genres, looked_in=looked, notes=notes)
+                genres=genres, looked_in=looked, notes=notes, elsewhere=elsewhere)
     assign_destinations(scan, index)
     progress(len(tracks), len(tracks), "Done")
     return scan
@@ -415,23 +538,40 @@ def _plain_review(reason: str) -> str:
 
 
 # --- where it goes (N5) -----------------------------------------------------------------------------
+_INNER_EXT = re.compile(r"\.(?:mp3|mp4|m4a|m4v|wav|wma|wmv|aac|aif|aiff|flac|mov|ogg|opus|webm|mkv|avi)$", re.I)
+
+
 def dest_name(path: Path, meta: dict) -> str:
     """The name the inbox gives a file (``naming.target_stem``: "Artist - Title" from
     the tags when both are present, else the file's own cleaned name; version words
-    kept), in NFC, with the extension in lower case."""
-    tm = TrackMeta(path=Path(path), artist=meta.get("artist") or None, title=meta.get("title") or None)
-    return unicodedata.normalize("NFC", target_stem(tm) + Path(path).suffix.lower())
+    kept), in NFC, with the extension in lower case. An artist tag with no letters
+    counts as missing, and a media extension left inside the name ("...wmv.mp3") is
+    dropped (N5a)."""
+    path = Path(path)
+    stem = path.stem
+    while _INNER_EXT.search(stem):
+        stem = _INNER_EXT.sub("", stem)
+    artist = meta.get("artist") or None
+    if artist is not None and not _has_letters(artist):
+        artist = None
+    tm = TrackMeta(path=path.with_name((stem or path.stem) + path.suffix), artist=artist,
+                   title=meta.get("title") or None)
+    name = _INNER_EXT.sub("", target_stem(tm)) or target_stem(tm)
+    return unicodedata.normalize("NFC", name + path.suffix.lower())
 
 
 def assign_destinations(scan: Scan, index: LibraryIndex | None) -> None:
     """``<library>/<Genre>/<name>`` for every row with a genre, in row order, never
-    onto a library file (on disk or in the index) or another row of this scan."""
+    onto a library file (on disk or in the index) or another row of this scan, and
+    only into a genre folder that exists (N4a)."""
     reserved: set[str] = set(index.by_key) if index is not None else set()
     for r in scan.rows:
         r.dest = None
         if r.group not in TICKABLE or not r.genre:
             continue
         folder = genre_folder(scan.library, r.genre)
+        if folder is None:
+            continue
         dest = collision_free(folder / dest_name(r.path, r.meta), reserved)
         reserved.add(norm_key(dest))
         r.dest = dest
@@ -530,6 +670,9 @@ def preview(scan: Scan, facts, index: LibraryIndex | None) -> tuple[list[Preview
             continue
         if is_cloud_only(r.path, st):
             problems.append(f"{r.path.name} is now in iCloud, not on this Mac, so it was left out.")
+            continue
+        if r.dest is None:
+            problems.append(f"{r.path.name}: there is no {r.genre} folder in your library, so it was left out.")
             continue
         t = facts.find(r.path) if facts is not None else None
         pid = scan.genres.playlists.get(r.genre)

@@ -37,6 +37,7 @@ class Genres:
     names: list[str]
     playlists: dict[str, str] = field(default_factory=dict)   # genre name -> Rekordbox playlist id
     message: str | None = None        # a plain sentence when the genres are not Rekordbox's
+    others: list[str] = field(default_factory=list)  # playlists in the genre folder with no library folder
 
     def match(self, text: str | None) -> str | None:
         """The genre whose name is ``text``, ignoring case, spaces and punctuation."""
@@ -45,8 +46,16 @@ class Genres:
             return None
         return next((g for g in self.names if V.norm_text(g) == k), None)
 
+    def ending(self, text: str | None) -> list[str]:
+        """The genres whose name, after its last " - ", is ``text`` (ruling N4c:
+        "Tech House" fits "Dance - Tech House")."""
+        k = V.norm_text(text or "")
+        if not k:
+            return []
+        return [g for g in self.names if " - " in g and V.norm_text(g.rsplit(" - ", 1)[1]) == k]
+
     def to_dict(self) -> dict:
-        return {"source": self.source, "names": self.names, "message": self.message}
+        return {"source": self.source, "names": self.names, "message": self.message, "others": self.others}
 
 
 def top_folders(library: Path | None) -> list[str]:
@@ -79,25 +88,38 @@ def his_genres(facts, folder_name: str, library: Path | None) -> Genres:
                       message=f"{why}, so your genres are your library's own top-level folders. "
                               f'To use your Rekordbox genres, make a playlist folder named "{folder_name}" '
                               "with one playlist per genre, then press Refresh on the Home page.")
+    # N4a: a genre is a playlist whose name matches a top-level library folder; the
+    # other playlists in that folder are never offered (choosing a genre can never
+    # make a new top-level folder).
+    have = {V.norm_text(f) for f in folders}
     names: list[str] = []
     ids: dict[str, str] = {}
+    others: list[str] = []
     for p in kids:
-        if p.name and p.name not in ids:
+        if not p.name or p.name in ids or p.name in others:
+            continue
+        if V.norm_text(p.name) in have:
             names.append(p.name)
             ids[p.name] = p.id
-    return Genres("rekordbox", names, ids)
+        else:
+            others.append(p.name)
+    if not names:
+        return Genres("folders", folders, others=others,
+                      message=f'None of the playlists in your "{folder_name}" folder in Rekordbox has a '
+                              "folder of the same name in your library, so your genres are your library's "
+                              "own top-level folders.")
+    return Genres("rekordbox", names, ids, others=others)
 
 
-def genre_folder(library: Path, genre: str) -> Path:
-    """Where a genre's files go: an existing top-level folder of that name (ignoring
-    case, spaces and punctuation), else a folder named after the genre."""
-    from ..paths import sanitize_component
-
+def genre_folder(library: Path, genre: str) -> Path | None:
+    """Where a genre's files go: the existing top-level folder of that name (ignoring
+    case, spaces and punctuation). None when there is none: filing never makes a new
+    top-level folder (N4a)."""
     k = V.norm_text(genre)
     for name in top_folders(library):
         if V.norm_text(name) == k:
             return library / name
-    return library / sanitize_component(genre)
+    return None
 
 
 # --- records -------------------------------------------------------------------------------------

@@ -35,6 +35,7 @@ class TrackFact:
     plays: int = 0
     cues: int = 0
     playlists: int = 0
+    length: int = 0  # seconds, as Rekordbox measured it (0 when it has not)
 
 
 @dataclass
@@ -99,14 +100,14 @@ def load_facts(q) -> Facts:
     """The facts, read with plain SQL through ``q(sql, params)`` on a copy."""
     f = Facts()
     alive = "coalesce({t}.rb_local_deleted, 0) = 0"
-    rows = q("SELECT c.ID, c.FolderPath, c.Title, a.Name, g.Name, c.Rating, c.DJPlayCount "
+    rows = q("SELECT c.ID, c.FolderPath, c.Title, a.Name, g.Name, c.Rating, c.DJPlayCount, c.Length "
              "FROM djmdContent c LEFT JOIN djmdArtist a ON a.ID = c.ArtistID "
              "LEFT JOIN djmdGenre g ON g.ID = c.GenreID WHERE " + alive.format(t="c"))
-    for cid, path, title, artist, genre, rating, plays in rows:
+    for cid, path, title, artist, genre, rating, plays, length in rows:
         if not path:
             continue
         t = TrackFact(id=str(cid), path=str(path), title=title, artist=artist, genre=genre,
-                      rating=_int(rating), plays=_int(plays))
+                      rating=_int(rating), plays=_int(plays), length=_int(length))
         f.tracks[key(path)] = t
         f.by_id[t.id] = t
     for cid, n in q("SELECT ContentID, count(*) FROM djmdCue WHERE " + alive.format(t="djmdCue")

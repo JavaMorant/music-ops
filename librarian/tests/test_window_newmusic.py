@@ -78,9 +78,14 @@ def live(tmp_path: Path, lib: Path, home: Path) -> Path:
     dj_library(db)
     add_track(db, "1", str(lib / "House" / "Kaya Bloom - Night Drive.mp3"), rating=3, plays=4)
     add_entry(db, PL_HOUSE, "1", 1)
-    outside = mp3(home / "Music" / "Old" / "Rio Lane - Harbour.mp3", 210, artist="Rio Lane", title="Harbour",
-                  genre="UK Garage")
+    # In Downloads but two folders down: only Rekordbox's entry brings it in (N1a).
+    outside = mp3(home / "Downloads" / "Old" / "Deeper" / "Rio Lane - Harbour.mp3", 210, artist="Rio Lane",
+                  title="Harbour", genre="House")
     add_track(db, "2", str(outside))
+    # Elsewhere on this Mac: counted by folder, left alone; Rekordbox's own folder never listed.
+    add_track(db, "5", str(mp3(home / "Music" / "Beats" / "Beat One.mp3", 120)))
+    add_track(db, "6", str(mp3(home / "Music" / "Beats" / "Beat Two.mp3", 120)))
+    add_track(db, "7", str(mp3(home / "Music" / "rekordbox" / "Sampler" / "Kit.mp3", 120)))
     return db
 
 
@@ -120,7 +125,9 @@ def test_where_it_looks_depth_hidden_library_and_holding(tmp_path, home, lib, li
                   "notes.pdf", "Kaya Bloom - Night Drive.mp3"):
         assert never not in rows, never
     assert rows["One Down.mp3"]["where"] == "Downloads › Sub"
-    assert rows["Rio Lane - Harbour.mp3"]["where"].startswith("Rekordbox, outside your library (~/Music/Old")
+    assert rows["Rio Lane - Harbour.mp3"]["where"] == "Rekordbox, in ~/Downloads/Old/Deeper"
+    assert "Beat One.mp3" not in rows and "Kit.mp3" not in rows
+    assert scan["elsewhere"] == [{"folder": "~/Music/Beats", "count": 2}] and scan["elsewhere_count"] == 2
     assert scan["looked_in"] == ["~/Downloads"]
     assert any("inside your library" in n for n in scan["notes"]) and any("is not there" in n for n in scan["notes"])
 
@@ -229,7 +236,8 @@ def test_same_review_and_another_version(tmp_path, home, lib, live):
     assert maybe["group"] == POSSIBLE and not maybe["ticked"] and "length differs by" in maybe["reason"]
     assert maybe["library_match"].endswith("Kaya Bloom - Night Drive.mp3")
     assert ext["group"] == NEW and "another version of this song" in ext["another_version"]
-    assert ext["genre"] is None and ext["guess"] == "House"  # one library track by the artist is not enough
+    # N4b: the library's copy of the song (another version) decides the genre first
+    assert (ext["genre"], ext["genre_rule"]) == ("House", "library") and "Night Drive.mp3) is in House" in ext["genre_why"]
     assert fresh["group"] == NEW and fresh["another_version"] is None
 
 
@@ -302,7 +310,9 @@ def test_propose_genre_without_an_index():
 def test_his_genres_from_rekordbox_or_the_library_folders(tmp_path, home, lib, live):
     client, ctx = _client(tmp_path, library=lib, live=live, home=home)
     g = client.get("/api/newmusic").json()["genres"]
-    assert g == {"source": "rekordbox", "names": ["House", "Amapiano", "Hip-Hop", "UK Garage"], "message": None}
+    # N4a: "UK Garage" has no library folder, so it is not offered as a genre
+    assert g == {"source": "rekordbox", "names": ["House", "Amapiano", "Hip-Hop"], "message": None,
+                 "others": ["UK Garage"]}
     ctx.settings.genre_folder = "My Genres"
     g = client.get("/api/newmusic").json()["genres"]
     assert g["source"] == "folders" and g["names"] == ["Amapiano", "Hip-Hop", "House"]
@@ -328,16 +338,18 @@ def test_destinations_never_collide(tmp_path, home, lib, live):
     assert (lib / "House" / "Zed Ono - Glass.mp3").exists() and not (lib / "House" / "Zed Ono - Glass (2).mp3").exists()
 
 
-def test_a_new_genre_folder_and_an_existing_folder_spelled_differently(tmp_path, home, lib, live):
-    (lib / "hip hop").mkdir()
+def test_a_genre_never_makes_a_new_top_folder_and_a_folder_spelled_differently_is_reused(tmp_path, home, lib, live):
+    (lib / "Hip-Hop").rename(lib / "hip hop")
     dl = home / "Downloads"
     mp3(dl / "u.mp3", 200, artist="Ana Sol", title="U", genre="UK Garage")
     mp3(dl / "h.mp3", 200, artist="Ana Sol", title="H", genre="Hip-Hop")
     client, _ = _client(tmp_path, library=lib, live=live, home=home)
     rows = _rows(_scan(client))
-    assert rows["u.mp3"]["dest"] == str(lib / "UK Garage" / "Ana Sol - U.mp3")
-    assert rows["h.mp3"]["dest_folder"] in ("Hip-Hop", "hip hop")
-    assert not (lib / "UK Garage").exists()  # nothing is made before filing
+    assert rows["u.mp3"]["genre"] is None and rows["u.mp3"]["dest"] is None  # no UK Garage folder (N4a)
+    r = client.post(f"/api/newmusic/rows/{rows['u.mp3']['id']}/genre", json={"genre": "UK Garage"})
+    assert r.status_code == 409 and "not one of your genres" in r.json()["detail"]
+    assert rows["h.mp3"]["dest_folder"] == "hip hop"
+    assert not (lib / "UK Garage").exists()
 
 
 # --- the preview ----------------------------------------------------------------------------------
@@ -348,7 +360,7 @@ def test_preview_lines_and_apply_waits(tmp_path, home, lib, live):
     client, ctx = _client(tmp_path, library=lib, live=live, home=home)
     rows = _rows(_scan(client))
     harbour = rows["Rio Lane - Harbour.mp3"]
-    assert harbour["genre"] == "UK Garage" and harbour["ticked"] and harbour["rb_known"]
+    assert harbour["genre"] == "House" and harbour["ticked"] and harbour["rb_known"]
     assert client.post(f"/api/newmusic/rows/{rows['untick.mp3']['id']}/tick",
                        json={"ticked": False}).json()["row"]["ticked"] is False
     p = client.post("/api/newmusic/preview").json()
