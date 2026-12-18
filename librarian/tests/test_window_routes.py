@@ -76,7 +76,7 @@ def test_landing_is_home_and_the_pages_share_one_navigation(tmp_path, lib):
     r = client.get("/", follow_redirects=False)
     assert r.status_code == 307 and r.headers["location"] == "/home.html"
     nav = client.get("/nav.js").text
-    for href in ("/home.html", "/setplan.html", "/pulse.html", "/runs.html"):
+    for href in ("/home.html", "/setplan.html", "/history.html", "/runs.html"):
         assert f'"{href}"' in nav
     assert '["new", "/newmusic.html"' in nav and '["dupes", "/duplicates.html"' in nav
     assert "/index.html" not in nav and '"/"' not in nav and "dedupe.html" not in nav
@@ -510,5 +510,5 @@ def test_home_counts_one_thing_in_the_singular(tmp_path, lib):
 
 
 def test_history_has_no_library_chooser(tmp_path, lib):
-    pulse = _client(tmp_path, library=lib)[0].get("/pulse.html").text
+    pulse = _client(tmp_path, library=lib)[0].get("/history.html").text
     assert "working in" not in pulse and 'id="rootSel"' not in pulse

@@ -353,6 +353,8 @@ def install(app: FastAPI, ctx: WindowContext) -> None:
 
     install_newmusic(app, ctx)  # New music (N1 to N5, up to the preview)
     install_duplicates(app, ctx)  # Duplicates (D1 to D3, up to the preview)
+    from .history_routes import install_history  # History (H1 to H8; closes the old Pulse page, P3)
+    install_history(app, ctx)
 
     # -- Rekordbox --------------------------------------------------------------------
     @app.get("/api/rekordbox")
