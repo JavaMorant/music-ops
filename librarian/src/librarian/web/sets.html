@@ -43,6 +43,14 @@
   .t-artist { color:var(--dim); font-size:12px; }
   .why { color:var(--dim); font-size:12px; }
   .tools { display:flex; gap:6px; align-items:center; justify-content:flex-end; white-space:nowrap; }
+  th.c-why { width:220px; } th.c-tools { width:226px; } th.c-genre { width:110px; }
+  /* A window narrower than a full laptop screen: the why column shrinks and the row tools stack,
+     so the Track column keeps room for its words. */
+  @media (max-width: 1150px) {
+    th.c-why { width:150px; } th.c-tools { width:96px; } th.c-genre { width:90px; }
+    .tools { flex-direction:column; align-items:stretch; gap:4px; }
+    .tools .lockbox { justify-content:flex-end; }
+  }
   .lockbox { display:inline-flex; gap:5px; align-items:center; font-size:12px; color:var(--dim); cursor:pointer; }
   tr.locked td { background:rgba(125,167,255,.05); }
   tr.bad td { background:var(--bad-tint); }
@@ -51,7 +59,7 @@
     padding:5px 0; border-bottom:1px solid var(--line); font-size:12.5px; }
   .choice:last-child { border-bottom:0; }
   .tag { font-size:10px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; padding:1px 7px;
-    border-radius:99px; margin-left:6px; vertical-align:1px; }
+    border-radius:99px; margin-left:6px; vertical-align:1px; white-space:nowrap; display:inline-block; }
   .tag.must { background:var(--warm-tint); color:var(--warm); }
   .tag.lock { background:var(--accent-tint); color:var(--accent); }
   .totals { color:var(--dim); font-size:13px; margin:0 0 10px; }
@@ -102,8 +110,8 @@
     <h2>The set <span class="n" id="setCount"></span><span class="note" id="setWhen"></span></h2>
     <p class="totals" id="totals"></p>
     <table><thead><tr><th style="width:40px">#</th><th>Track</th><th class="num" style="width:66px">Tempo</th>
-      <th style="width:50px">Key</th><th style="width:110px">Genre</th><th class="num" style="width:66px">Length</th>
-      <th class="num" style="width:56px">Plays</th><th style="width:220px">Why it follows</th><th style="width:226px"></th></tr></thead>
+      <th style="width:50px">Key</th><th class="c-genre">Genre</th><th class="num" style="width:66px">Length</th>
+      <th class="num" style="width:56px">Plays</th><th class="c-why">Why it follows</th><th class="c-tools"></th></tr></thead>
       <tbody id="rows"></tbody></table>
   </section>
   <details class="panel group" id="leftOut" hidden><summary><h2>Not used for sets <span class="n" id="leftCount"></span>
@@ -190,13 +198,10 @@ function genres() {
       <button class="iconbtn" data-up="${i}" ${i === 0 ? "disabled" : ""} title="Earlier in the set">↑</button>
       <button class="iconbtn" data-down="${i}" ${i === draft.genres.length - 1 ? "disabled" : ""} title="Later in the set">↓</button>
       <button class="iconbtn" data-drop-genre="${i}" title="Take out">×</button></li>`).join("");
-  $("genresNote").textContent = draft.genres.length
-    ? "In this order through the set; each share is the part of the set it gets."
+  $("genresNote").textContent = draft.genres.length ? shareWords(draft.genres)
     : "None chosen: every genre can be played. Add genres to play them in your order.";
   document.querySelectorAll("[data-add-genre]").forEach((b) => { b.onclick = () => {
-    const g = draft.genres.map((x) => [x[0], x[1]]);
-    g.push([b.dataset.addGenre, g.length ? Math.round(100 / (g.length + 1)) : 100]);
-    change({ genres: g });
+    change({ genres: withGenre(draft.genres, b.dataset.addGenre) });
   }; });
   document.querySelectorAll("[data-share]").forEach((inp) => { inp.onchange = () => {
     const g = draft.genres.map((x) => [x[0], x[1]]);
@@ -209,6 +214,28 @@ function genres() {
   document.querySelectorAll("[data-drop-genre]").forEach((b) => { b.onclick = () => {
     change({ genres: draft.genres.filter((_x, i) => i !== Number(b.dataset.dropGenre)) });
   }; });
+}
+
+// A new genre gets an equal part, and the others give it room in proportion, so the shares
+// still add up to 100 % and each one is the part of the set it gets.
+function withGenre(list, name) {
+  const g = list.map((x) => [x[0], Number(x[1]) || 0]);
+  if (!g.length) return [[name, 100]];
+  const mine = Math.round(100 / (g.length + 1));
+  const rest = g.reduce((a, x) => a + x[1], 0);
+  g.forEach((x) => { x[1] = rest ? Math.round((100 - mine) * x[1] / rest) : Math.round((100 - mine) / g.length); });
+  g.push([name, mine]);
+  const off = 100 - g.reduce((a, x) => a + x[1], 0);
+  g[0][1] += off;
+  return g;
+}
+
+function shareWords(list) {
+  const total = list.reduce((a, x) => a + (Number(x[1]) || 0), 0);
+  if (total === 100) return "In this order through the set; each share is the part of the set it gets.";
+  if (!total) return "Every share is 0 %: give at least one genre a share, or take them out to play every genre.";
+  const real = list.filter((x) => Number(x[1]) > 0).map((x) => `${x[0]} ${Math.round(100 * x[1] / total)} %`).join(", ");
+  return `In this order through the set. Your shares add up to ${total} %, not 100 %, so each counts as its part of the whole: ${real}.`;
 }
 
 function musts() {
@@ -302,7 +329,8 @@ async function choices(i) {
   catch (e) { say("bad", e.message); return; }
   const tr = document.createElement("tr");
   tr.className = "choices";
-  tr.innerHTML = `<td></td><td colspan="8"><div class="muted" style="margin-bottom:4px">Swap place ${r.place} for one of these (only this place changes; the one you choose is locked):</div>${
+  const mustWords = r.must ? " It stops being a must-play." : "";
+  tr.innerHTML = `<td></td><td colspan="8"><div class="muted" style="margin-bottom:4px">Swap place ${r.place} for one of these (only this place changes; the one you choose is locked).${esc(mustWords)}</div>${
     list.length ? list.map((c) => `<div class="choice"><span>${track(c)}</span><span class="muted">${bpm(c.tempo)} · ${esc(c.key || "–")}</span>
       <span class="muted">${mins(c.length)}</span><span class="why">${esc(c.why)}</span>
       <button class="secondary small" data-use="${esc(c.id)}">Use this</button></div>`).join("")
@@ -343,8 +371,9 @@ function written() {
       (result.notes || []).map((n) => `<div class="reason">${esc(n)}</div>`).join("")}</div></div>`;
   }
   if (ws) {
-    const undo = ws.status === "applied" ? `<button class="secondary small" id="undoSet">Undo this set</button>` : "";
-    html += `<div class="row" style="margin-top:12px"><span class="muted" style="flex:1">${esc(ws.words)}</span>${undo}
+    const undo = ws.status === "applied" && ws.undo_here ? `<button class="secondary small" id="undoSet">Undo this set</button>` : "";
+    html += `<div class="row" style="margin-top:12px"><span class="muted" style="flex:1">${esc(ws.words)}${
+      ws.undo_words ? `<div class="faint">${esc(ws.undo_words)} <a href="/runs.html" style="color:var(--accent)">Open Runs</a></div>` : ""}</span>${undo}
       <span class="faint mono">${esc(ws.run_id)}</span></div>`;
   }
   $("result").innerHTML = html;
@@ -359,10 +388,10 @@ async function write(w) {
 
 async function undo(runId) {
   shownResult = null;
-  if (!confirm("Take this set back out of Rekordbox? Its tracks come out of the playlist; the playlist itself stays, empty, for you to delete in Rekordbox if you want.")) return;
+  if (!confirm("Take this set back out of Rekordbox? The tracks it added come out of the playlist; any track you added there yourself stays. Undo never deletes the playlist itself: delete it in Rekordbox if you want.")) return;
   try {
     const r = await send("POST", "/api/window/undo", { run_id: runId });
-    say("ok", [r.message, ...(r.notes || [])].join(" "));
+    say(/no longer in Rekordbox|already out of it/.test(r.message) ? "warm" : "ok", [r.message, ...(r.notes || [])].join(" "));
   } catch (e) { say("bad", e.message); }
   load(draft.id);
 }

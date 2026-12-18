@@ -171,20 +171,26 @@ function most(d) {
       <td class="num">${bpm(t.tempo)}</td><td>${esc(t.key || "")}</td></tr>`).join("")}</tbody></table></div>`;
 }
 
+// Plays per session: the 20 before are twice as many sessions as the last 10, so equal plays mean half the rate.
+function rate(plays, of) {
+  const r = Math.round(100 * plays / of) / 100;
+  return `${r} a session`;
+}
+
 function trendTable(rows, empty) {
   if (!rows.length) return `<div class="muted">${esc(empty)}</div>`;
-  return `<table><thead><tr><th>Track</th><th class="num" style="width:110px">Last 10</th><th class="num" style="width:110px">20 before</th>
+  return `<table><thead><tr><th>Track</th><th class="num" style="width:140px">Last 10 sessions</th><th class="num" style="width:140px">The 20 before</th>
     <th style="width:130px">Genre</th><th class="num" style="width:72px">BPM</th><th style="width:60px">Key</th></tr></thead>
     <tbody>${rows.map((t) => `<tr><td>${trackCell(t)}</td>
-      <td class="num">${count(t.recent_plays, "play")}<div class="faint">${count(t.recent_sessions, "session")}</div></td>
-      <td class="num">${count(t.before_plays, "play")}<div class="faint">${count(t.before_sessions, "session")}</div></td>
+      <td class="num">${count(t.recent_plays, "play")}<div class="faint">in ${count(t.recent_sessions, "session")}</div><div class="faint">${rate(t.recent_plays, 10)}</div></td>
+      <td class="num">${count(t.before_plays, "play")}<div class="faint">in ${count(t.before_sessions, "session")}</div><div class="faint">${rate(t.before_plays, 20)}</div></td>
       <td>${esc(t.genre || "")}</td><td class="num">${bpm(t.tempo)}</td><td>${esc(t.key || "")}</td></tr>`).join("")}</tbody></table>`;
 }
 
 function trends(d) {
   if (d.message) { $("view").innerHTML = `<div class="panel muted">${esc(d.message)}</div>`; return; }
   $("view").innerHTML = `<p class="faint">Always your last 10 sessions against the 20 before them, whatever is chosen above. Fifteen of each at most.</p>
-    <div class="panel"><h3>Risers</h3><p class="sub">Played in at least 2 of your last 10 sessions, and at least twice as often per session as in the 20 before.</p>
+    <div class="panel"><h3>Risers</h3><p class="sub">Played in at least 2 of your last 10 sessions, and at least twice as often per session as in the 20 before. The 20 before are twice as many sessions, so the same number of plays there is half the rate.</p>
       ${trendTable(d.risers, "No track is rising: nothing was played in 2 or more of your last 10 sessions at twice its earlier rate.")}</div>
     <div class="panel"><h3>Fallers</h3><p class="sub">Played in at least 3 of the 20 sessions before your last 10, and in none of the last 10.</p>
       ${trendTable(d.fallers, "No track is falling: everything you played in 3 or more of those 20 sessions came back in the last 10.")}</div>`;
@@ -256,7 +262,7 @@ function fresh(d) {
     return;
   }
   $("view").innerHTML = `<div class="panel">
-    <h3>Not played yet</h3><p class="sub">${count(d.count, "track")} in your library that you have not played yet, newest first, by genre. ${esc(d.note)}</p>
+    <h3>Not played yet</h3><p class="sub">${count(d.count, "track")} in your library that you have not played yet, newest first, by genre. ${esc(d.note)} This list is the same whatever is chosen under Show: never played means in none of your sessions.</p>
     ${d.groups.map((g, i) => `<details class="group"${i === 0 ? " open" : ""} style="margin-top:10px"><summary><h2>${esc(g.genre)} <span class="n">${g.count.toLocaleString()}</span>
       <span class="note">newest ${esc(day(g.newest))}</span></h2></summary>
       <table><thead><tr><th>Track</th><th style="width:120px">Got it</th><th class="num" style="width:72px">BPM</th>
