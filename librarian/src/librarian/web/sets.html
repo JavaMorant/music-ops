@@ -30,18 +30,19 @@
     padding:2px 8px; font-size:12px; }
   .iconbtn:hover:not(:disabled) { color:var(--text); background:var(--raised); filter:none; }
   .found { margin-top:6px; border:1px solid var(--line); border-radius:var(--r-sm); max-height:240px; overflow:auto; }
-  .found div { display:flex; gap:10px; align-items:center; padding:6px 10px; border-bottom:1px solid var(--line);
+  .found > div { display:flex; gap:10px; align-items:center; padding:6px 10px; border-bottom:1px solid var(--line);
     font-size:12.5px; }
-  .found div:last-child { border-bottom:0; }
+  .found > div:last-child { border-bottom:0; }
   .found .t { flex:1; min-width:0; }
   .dial { display:flex; gap:10px; align-items:center; font-size:12.5px; color:var(--dim); }
   .dial input { width:260px; accent-color:var(--accent); }
   td.num, th.num { text-align:right; font-variant-numeric:tabular-nums; }
-  td.pl { color:var(--faint); font-variant-numeric:tabular-nums; }
+  td.pl { color:var(--faint); font-variant-numeric:tabular-nums; white-space:nowrap; }
+  th { white-space:nowrap; }
   .t-title { font-weight:600; }
   .t-artist { color:var(--dim); font-size:12px; }
   .why { color:var(--dim); font-size:12px; }
-  .tools { display:flex; gap:6px; align-items:center; justify-content:flex-end; flex-wrap:wrap; }
+  .tools { display:flex; gap:6px; align-items:center; justify-content:flex-end; white-space:nowrap; }
   .lockbox { display:inline-flex; gap:5px; align-items:center; font-size:12px; color:var(--dim); cursor:pointer; }
   tr.locked td { background:rgba(125,167,255,.05); }
   tr.bad td { background:var(--bad-tint); }
@@ -100,9 +101,9 @@
   <section class="panel group" id="setPanel" hidden>
     <h2>The set <span class="n" id="setCount"></span><span class="note" id="setWhen"></span></h2>
     <p class="totals" id="totals"></p>
-    <table><thead><tr><th style="width:34px">#</th><th>Track</th><th class="num" style="width:62px">Tempo</th>
-      <th style="width:52px">Key</th><th style="width:120px">Genre</th><th class="num" style="width:52px">Length</th>
-      <th class="num" style="width:44px">Plays</th><th style="width:210px">Why it follows</th><th style="width:190px"></th></tr></thead>
+    <table><thead><tr><th style="width:40px">#</th><th>Track</th><th class="num" style="width:66px">Tempo</th>
+      <th style="width:50px">Key</th><th style="width:110px">Genre</th><th class="num" style="width:66px">Length</th>
+      <th class="num" style="width:56px">Plays</th><th style="width:220px">Why it follows</th><th style="width:226px"></th></tr></thead>
       <tbody id="rows"></tbody></table>
   </section>
   <details class="panel group" id="leftOut" hidden><summary><h2>Not used for sets <span class="n" id="leftCount"></span>
@@ -122,6 +123,7 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;" }[c]));
 let over = null, draft = null, poll = null, openSwap = null, lastJob = null;
+let shownResult = null;  // the last write's result, shown until the next change
 
 async function api(path, opts) {
   let r;
@@ -155,6 +157,8 @@ function inputs() {
   $("minutes").value = d.minutes;
   $("dial").value = d.dial;
   dialWords();
+  const cur = over.drafts.find((x) => x.id === d.id);
+  if (cur) { cur.name = d.name; cur.tracks = d.rows.length; }
   $("drafts").innerHTML = over.drafts.map((x) => `<option value="${esc(x.id)}" ${x.id === d.id ? "selected" : ""}>${esc(x.name)}${
     x.tracks ? ` (${x.tracks})` : ""}</option>`).join("");
   $("crowds").innerHTML = over.crowds.map((c) => `<button type="button" data-crowd="${esc(c.key)}" class="${
@@ -239,6 +243,7 @@ async function search() {
 }
 
 async function change(body) {
+  shownResult = null;
   try { show(await send("PUT", `/api/sets/${draft.id}`, body)); say("", ""); }
   catch (e) { say("bad", e.message); show(draft); }
 }
@@ -281,6 +286,7 @@ function setTable() {
 }
 
 async function place(what, i, body) {
+  shownResult = null;
   const r = draft.rows[i];
   try { show(await send("POST", `/api/sets/${draft.id}/places/${i}/${what}`, { entry: r.id, ...body })); say("", ""); }
   catch (e) { say("bad", e.message); load(draft.id); }
@@ -328,8 +334,8 @@ async function writeCheck() {
   written();
 }
 
-function written(result) {
-  const ws = draft.written_state;
+function written() {
+  const ws = draft.written_state, result = shownResult;
   let html = "";
   if (result) {
     const kind = result.ok ? "ok" : "warm";
@@ -347,11 +353,12 @@ function written(result) {
 
 async function write(w) {
   if (!confirm(`${w.button} as a playlist of ${plural(draft.rows.length, "track")}? ${w.where.words} Keep Rekordbox closed until it is done. You can undo it here or on the Runs page.`)) return;
-  try { await send("POST", `/api/sets/${draft.id}/write`); say("", ""); watchJob(); }
+  try { const j = await send("POST", `/api/sets/${draft.id}/write`); lastJob = j.id; say("", ""); watchJob(); }
   catch (e) { say("bad", e.message); writeCheck(); }
 }
 
 async function undo(runId) {
+  shownResult = null;
   if (!confirm("Take this set back out of Rekordbox? Its tracks come out of the playlist; the playlist itself stays, empty, for you to delete in Rekordbox if you want.")) return;
   try {
     const r = await send("POST", "/api/window/undo", { run_id: runId });
@@ -399,11 +406,13 @@ async function watchJob() {
 }
 
 async function propose() {
+  shownResult = null;
   const again = draft.rows.length > 0;
   try {
     await send("PUT", `/api/sets/${draft.id}`, { name: $("name").value, minutes: Number($("minutes").value),
       dial: Number($("dial").value) });
-    await send("POST", `/api/sets/${draft.id}/propose`, { again });
+    const j = await send("POST", `/api/sets/${draft.id}/propose`, { again });
+    lastJob = j.id;
     say("", "");
     watchJob();
   } catch (e) { say("bad", e.message); }
@@ -419,8 +428,8 @@ async function load(id, result) {
     if (!over.drafts.length) { await send("POST", "/api/sets", {}); over = await api("/api/sets"); }
     const want = id || new URLSearchParams(location.search).get("set");
     const pick = over.drafts.find((x) => x.id === want) || over.drafts[0];
+    if (result) shownResult = result;
     show(await api(`/api/sets/${pick.id}`));
-    if (result) written(result);
     if (over.problems.length) say("warm", over.problems.join(" "));
   } catch (e) { say("bad", e.message); }
 }

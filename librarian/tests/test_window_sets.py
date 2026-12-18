@@ -220,3 +220,16 @@ def test_proposing_is_a_job_with_progress_and_cancel_changes_nothing(tmp_path):
     finally:
         S.build_set = real
     assert store.get(d.id).places == before
+
+
+def test_proposing_again_with_few_tracks_changes_all_it_can_and_fills_every_place():
+    facts = _facts(30)  # 15 House tracks
+    pool = _pool(facts)
+    d = S.Draft(id="d", name="F", minutes=30, genres=[["House", 100]])  # 10 places
+    S.propose(d, pool, again=False)
+    first = [p["id"] for p in d.places]
+    S.propose(d, pool, again=True)
+    second = [p["id"] for p in d.places]
+    assert len(second) == 10 and len(set(second) - set(first)) == 5  # the 5 House tracks not yet proposed
+    S.propose(d, pool, again=True)
+    assert len(d.places) == 10  # never short: earlier tracks fill what new ones cannot

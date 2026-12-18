@@ -291,23 +291,15 @@ def propose(d: Draft, pool: SP.Pool, *, again: bool, step=None, pf=None) -> dict
             must.append(c.entry_id)
     fixed = set(pinned.values()) | set(must)
     removed = {id(c) for c in (pool.candidate(x) for x in d.removed) if c is not None}
-    seen = {id(c) for c in (pool.candidate(x) for x in d.seen) if c is not None} if again else set()
     chosen = {g for g, s in d.genres if float(s) > 0}
-
-    def usable(skip: set) -> list:
-        out = []
-        for c in pool.candidates:
-            if c.entry_id in fixed:
-                out.append(c)
-            elif id(c) not in skip and (not chosen or c.genres & chosen):
-                out.append(c)
-        return out
-
-    cands = usable(removed | seen)
-    if seen and len(cands) - len(fixed) < n:
-        cands, seen = usable(removed), set()  # too few fresh tracks left: start over
-        d.seen = []
-    plan = build_set(cands, spec, pool.follows, beam_width=BEAM, pinned=pinned, must=must, step=step)
+    cands = [c for c in pool.candidates
+             if c.entry_id in fixed or (id(c) not in removed and (not chosen or c.genres & chosen))]
+    # Proposing again: a track proposed before takes a place only when nothing new fits it.
+    seen = {c.entry_id for c in (pool.candidate(x) for x in d.seen) if c is not None} - fixed if again else set()
+    if seen and all(c.entry_id in seen or c.entry_id in fixed for c in cands):
+        seen, d.seen = set(), []  # every track has had its turn: start over
+    plan = build_set(cands, spec, pool.follows, beam_width=BEAM, pinned=pinned, must=must, step=step,
+                     prefer_not=seen)
     d.places = [{"id": s.candidate.entry_id, "locked": s.kind == "locked", "must": s.kind == "must-play"}
                 for s in plan.slots]
     d.seen = sorted(set(d.seen) | {p["id"] for p in d.places if not p["locked"] and not p["must"]})

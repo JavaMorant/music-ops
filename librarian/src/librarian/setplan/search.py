@@ -101,6 +101,9 @@ def slot_ctx(i, n, pool, spec, follows, adjacency, max_plays, recent_artists):
 _slot_ctx = slot_ctx  # the old name
 
 
+PREFER_NOT = 4.0  # more than any place's score can differ by
+
+
 @dataclass
 class _State:
     seq: tuple            # candidates picked in this segment so far
@@ -130,12 +133,15 @@ def build_set(pool, spec: GigSpec, follows: dict | None = None,
               adjacency: dict | None = None, *,
               beam_width: int = 1, pinned: dict[int, str] | None = None,
               must: list[str] | None = None,
-              step: Callable[[int, int], None] | None = None) -> SetPlan:
+              step: Callable[[int, int], None] | None = None,
+              prefer_not: set | None = None) -> SetPlan:
     """``pinned`` maps a place to the entry ID (or path) locked there; ``must`` lists
     the entry IDs (or paths) that must be played, placed from the middle on. A
     must-play that does not fit or is not in the pool goes into ``unmatched`` by its
     ID. ``step(done, total)`` is called before each place is chosen (progress, and a
-    cancel point: an exception raised there stops the search)."""
+    cancel point: an exception raised there stops the search). ``prefer_not`` holds
+    entry IDs (or paths) proposed before: one of them takes a place only when no other
+    track fits it (proposing again changes every track it can)."""
     adjacency = adjacency or DEFAULT_ADJACENCY
     follows = follows or {}
     avoid_keys = {norm(a) for a in spec.avoid}
@@ -245,6 +251,8 @@ def build_set(pool, spec: GigSpec, follows: dict | None = None,
                     s, _ = score_slot(c, prev, ctx)
                     if is_last and end_anchor is not None:
                         s += anchor_affinity(c, end_anchor, mode=spec.harmonic)
+                    if prefer_not and ident(c) in prefer_not:
+                        s -= PREFER_NOT                # below every fresh choice
                     if rng is not None:
                         s += rng.random() * 1e-6       # reproducible reroll variety
                     scored.append((s, c))

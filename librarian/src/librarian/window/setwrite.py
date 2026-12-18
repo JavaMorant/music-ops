@@ -151,16 +151,23 @@ def write_view(ctx, d, pool, *, guard: dict | None = None) -> dict:
         out["message"] = LATCH
         return out
     if out["unusable"]:
+        one = out["unusable"] == 1
         out["message"] = (f"{_plural(out['unusable'], 'track')} in the set cannot be used now (marked below). "
-                          "Swap or remove them, then write.")
+                          f"Swap or remove {'it' if one else 'them'}, then write.")
         return out
     out["missing"] = file_problems(cands)
     if out["missing"]:
         n = len(out["missing"])
         out["message"] = (f"{_plural(n, 'track')} in the set {'is' if n == 1 else 'are'} not on this Mac now "
-                          "(listed below). Swap or remove them, then write.")
+                          f"(listed below). Swap or remove {'it' if n == 1 else 'them'}, then write.")
         return out
     out["name_refusal"] = name_refusal(facts, place["parent"], d.name)
+    if out["name_refusal"] and d.written and _same_name(d.written.get("playlist", ""), d.name):
+        st = (written_state(ctx, d) or {}).get("status")
+        out["name_refusal"] = (
+            f'The empty playlist "{d.name}" that Undo left is still in Rekordbox. Delete it there, then reload this '
+            "page; or give this set another name." if st == "undone" else
+            f'This set is in Rekordbox already, as "{d.name}". To write it again, give it another name.')
     if out["name_refusal"]:
         out["message"] = out["name_refusal"]
         return out
@@ -170,7 +177,7 @@ def write_view(ctx, d, pool, *, guard: dict | None = None) -> dict:
         out["message"] = "Rekordbox must be closed before the set is written. " + g["reasons"][0]
         return out
     out["enabled"] = True
-    out["message"] = f'{place["words"]} {_plural(len(d.places), "track")}, in this order. {READY}'
+    out["message"] = f'{_plural(len(d.places), "track")}, in this order. {READY}'
     return out
 
 
@@ -278,11 +285,12 @@ def _undo_counts(j) -> tuple[int, int]:
     return out, already
 
 
-def set_run_words(j, what: str, rb: str | None) -> tuple[str, str | None]:
-    """The Runs page's line for a set written into Rekordbox (else ``what`` and ``rb`` as given)."""
+def set_run_words(j, what: str, rb: str | None, status: str) -> tuple[str, str | None, str]:
+    """The Runs page's line for a set written into Rekordbox (else ``what``, ``rb`` and
+    ``status`` as given)."""
     found = _set_records(j)
     if found is None:
-        return what, rb
+        return what, rb, status
     made, added = found
     name, place = made.get("name", ""), ("in your Sets folder" if made.get("parent_id") not in (None, "root")
                                          else "at the top level of your playlists")
@@ -290,13 +298,14 @@ def set_run_words(j, what: str, rb: str | None) -> tuple[str, str | None]:
     db = j.rekordbox_db
     last = (db.get("undos") or [{}])[-1]
     if j.status == "undone" and last.get("outcome") == "swapped":
+        status = "Undone."
         out, already = _undo_counts(j)
         rb = (f'Undo took {_plural(out, "track")} back out of the playlist'
               + (f" ({already} you had already taken out yourself)" if already else "")
               + f'; the playlist "{name}" stays in Rekordbox, empty: delete it there if you want.')
     elif db.get("outcome") == "swapped" and rb:
         rb = f'Rekordbox was updated: the playlist "{name}" was made {place}, with its tracks in order.'
-    return what, rb
+    return what, rb, status
 
 
 def set_undo_words(j, msg: str, notes: list) -> tuple[str, list]:
@@ -333,7 +342,7 @@ def written_state(ctx, d) -> dict | None:
             status = None
     if status == "undone":
         words = (f'Taken back out of Rekordbox by Undo. The playlist "{w["playlist"]}" stays there, empty: delete it '
-                 "in Rekordbox, or give this set another name, before writing it again.")
+                 "in Rekordbox if you want.")
     elif status is None:
         words = f'Written into Rekordbox as "{w["playlist"]}" ({w["where"]}). Plug in your library to see its run.'
     else:

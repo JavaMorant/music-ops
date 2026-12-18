@@ -176,10 +176,10 @@ def describe_run(j) -> dict:
                 rb = f"{rb} {more}"
     from .setwrite import set_run_words  # Sets (S7): a set written into Rekordbox says so
 
-    what, rb = set_run_words(j, what, rb)
+    what, rb, status = set_run_words(j, what, rb, _status_words(j))
     created = _when(j.created) or j.created
     return {"run_id": j.run_id, "status": j.status, "when": created,
-            "status_words": _status_words(j), "what": what, "rekordbox": rb,
+            "status_words": status, "what": what, "rekordbox": rb,
             "unfinished": j.status == "applying" or bool(db and db.get("outcome") is None),
             "broken": False, "undoable": False, "undo_refusal": None}
 

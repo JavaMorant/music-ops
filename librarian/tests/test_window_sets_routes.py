@@ -201,6 +201,9 @@ def test_write_into_the_sets_folder_show_it_on_runs_and_undo(tmp_path, lib, live
     assert runs[0]["what"] == 'Wrote the set "Friday" into Rekordbox: a playlist in your Sets folder with 10 tracks.'
     assert "the playlist \"Friday\" was made in your Sets folder" in runs[0]["rekordbox"] and runs[0]["undoable"]
     assert client.get(f"/api/sets/{v['id']}").json()["written_state"]["status"] == "applied"
+    w = client.get(f"/api/sets/{v['id']}/write").json()
+    assert not w["enabled"] and w["message"] == ('This set is in Rekordbox already, as "Friday". To write it again, '
+                                                 "give it another name.")
     u = client.post("/api/window/undo", json={"run_id": res["run_id"]}).json()
     assert u["message"] == ('Undone: 10 tracks taken back out of the playlist "Friday" in Rekordbox. The playlist '
                             "itself stays, empty: delete it in Rekordbox if you want (right-click it, then Delete).")
@@ -209,11 +212,14 @@ def test_write_into_the_sets_folder_show_it_on_runs_and_undo(tmp_path, lib, live
     assert pid2 == pid and parent2 == "600" and entries2 == []
     row = client.get("/api/window/runs").json()["runs"][0]
     assert row["status"] == "undone" and "stays in Rekordbox, empty" in row["rekordbox"]
+    assert row["status_words"] == "Undone."
     ws = client.get(f"/api/sets/{v['id']}").json()["written_state"]
-    assert ws["status"] == "undone" and "another name" in ws["words"]
+    assert ws["status"] == "undone" and "stays there, empty" in ws["words"]
     # writing again under the same name is refused: the empty playlist is still there
     w = client.get(f"/api/sets/{v['id']}/write").json()
-    assert not w["enabled"] and 'A playlist named "Friday" is already in your Sets folder' in w["message"]
+    assert not w["enabled"] and w["message"].startswith('The empty playlist "Friday" that Undo left is still in')
+    client.put(f"/api/sets/{v['id']}", json={"name": "Friday again"})
+    assert client.get(f"/api/sets/{v['id']}/write").json()["enabled"]
 
 
 def test_without_a_sets_folder_it_goes_at_the_top_level(tmp_path, lib):
