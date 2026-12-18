@@ -2,6 +2,24 @@
 
 Newest first. Times come from the clock.
 
+## Fri 18 Dec 2026 03:46: stopped at 17% battery (nobody plugged in); both lanes at clean points, pushed
+
+- Step 2 (Rekordbox writer), `feat/librarian-rb-db` at 7134e02: the second builder confirmed its list; the independent
+  reviewer ran 44 attacks on copies and found 3 must-fix (each a way to leave a track pointing at a missing file:
+  undo after Rekordbox re-imported or relocated a moved track; a second undo of a run that never swapped; a library
+  path spelled through a symlink or "..") and 5 smaller points; the fixer committed fixes for all of them
+  (03:21 to 03:38). The RECHECK was running when stopped: it must be run again. Lead's own run of the suite at the
+  stop: 643 passed, 3 skipped, 2 expected failures. Still to come: recheck, the lead's own review, the first real run.
+- Step 3 (the window), slice 1, `feat/librarian-window` at c8167b6: built (settings, guarded routes, Rekordbox facts,
+  jobs, cache, Home, Runs, the app command and bundle), reviewed, fixed; its RECHECK was running when stopped and must
+  be run again. Lead's own run of the suite: 673 passed, 3 skipped, 2 expected failures. Screenshots on made-up data:
+  `~/dev/librarian-build/out/window/slice1/`.
+- To resume: run each workflow again with its run id (the finished stages come back from the journal and only the
+  recheck runs): step 2 `wf_f48b62a2-b04` with `~/dev/librarian-build/work/step2-workflow-v5.js`; the window
+  `wf_1bd70925-8e0` with its script under this session's `workflows/scripts/`. Needs mains power first.
+- Waiting on him: plug the Mac in; say when he is next at the Mac with the SSD and the sticks (first real run of the
+  writer, and "copy" for the 30 versions on DIBSSS).
+
 ## Fri 18 Dec 2026 02:56: resumed ("back to workkk"); two lanes running
 
 - He is travelling: the Mac is on battery (41% at 02:56, discharging) on ordinary Wi-Fi; the SSD and the sticks are not
