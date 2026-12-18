@@ -1,0 +1,442 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>librarian · Sets</title>
+<link rel="stylesheet" href="/window.css" />
+<style>
+  /* Sets only: the inputs, the set table and its row tools. */
+  .grid2 { display:grid; grid-template-columns:150px 1fr; gap:12px 16px; align-items:center; }
+  .grid2 > label { color:var(--dim); font-size:12.5px; font-weight:600; }
+  input[type=text], input[type=number], input[type=search] { background:var(--inset); color:var(--text);
+    border:1px solid var(--line-2); border-radius:var(--r-sm); padding:6px 10px; font:13px/1.4 var(--font); }
+  input[type=number] { width:80px; }
+  input#name { width:280px; }
+  .seg { display:inline-flex; gap:2px; padding:3px; border:1px solid var(--line); border-radius:10px;
+    background:rgba(255,255,255,.02); flex-wrap:wrap; }
+  .seg button { background:transparent; color:var(--dim); box-shadow:none; padding:5px 12px; font-size:12.5px; }
+  .seg button:hover:not(:disabled) { color:var(--text); filter:none; }
+  .seg button.on { color:var(--text); background:var(--raised); box-shadow:var(--shadow-1); }
+  .chips { display:flex; gap:6px; flex-wrap:wrap; }
+  .chip { background:var(--raised); color:var(--dim); border:1px solid var(--line-2); box-shadow:none;
+    padding:3px 10px; font-size:12px; border-radius:99px; }
+  .chip:hover:not(:disabled) { color:var(--text); filter:none; }
+  .picked { list-style:none; margin:8px 0 0; padding:0; display:flex; flex-direction:column; gap:6px; }
+  .picked li { display:flex; gap:10px; align-items:center; font-size:13px; }
+  .picked .gname { min-width:180px; font-weight:600; }
+  .picked input[type=number] { width:64px; }
+  .iconbtn { background:transparent; color:var(--dim); border:1px solid var(--line-2); box-shadow:none;
+    padding:2px 8px; font-size:12px; }
+  .iconbtn:hover:not(:disabled) { color:var(--text); background:var(--raised); filter:none; }
+  .found { margin-top:6px; border:1px solid var(--line); border-radius:var(--r-sm); max-height:240px; overflow:auto; }
+  .found div { display:flex; gap:10px; align-items:center; padding:6px 10px; border-bottom:1px solid var(--line);
+    font-size:12.5px; }
+  .found div:last-child { border-bottom:0; }
+  .found .t { flex:1; min-width:0; }
+  .dial { display:flex; gap:10px; align-items:center; font-size:12.5px; color:var(--dim); }
+  .dial input { width:260px; accent-color:var(--accent); }
+  td.num, th.num { text-align:right; font-variant-numeric:tabular-nums; }
+  td.pl { color:var(--faint); font-variant-numeric:tabular-nums; }
+  .t-title { font-weight:600; }
+  .t-artist { color:var(--dim); font-size:12px; }
+  .why { color:var(--dim); font-size:12px; }
+  .tools { display:flex; gap:6px; align-items:center; justify-content:flex-end; flex-wrap:wrap; }
+  .lockbox { display:inline-flex; gap:5px; align-items:center; font-size:12px; color:var(--dim); cursor:pointer; }
+  tr.locked td { background:rgba(125,167,255,.05); }
+  tr.bad td { background:var(--bad-tint); }
+  tr.choices > td { background:var(--inset); padding:8px 14px 12px; }
+  .choice { display:grid; grid-template-columns:1fr 70px 56px 1.2fr auto; gap:10px; align-items:center;
+    padding:5px 0; border-bottom:1px solid var(--line); font-size:12.5px; }
+  .choice:last-child { border-bottom:0; }
+  .tag { font-size:10px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; padding:1px 7px;
+    border-radius:99px; margin-left:6px; vertical-align:1px; }
+  .tag.must { background:var(--warm-tint); color:var(--warm); }
+  .tag.lock { background:var(--accent-tint); color:var(--accent); }
+  .totals { color:var(--dim); font-size:13px; margin:0 0 10px; }
+  .where { font-size:13px; margin:0 0 10px; }
+</style>
+</head>
+<body data-ws-prompt="off">
+<header>
+  <span class="brand">librarian</span>
+  <nav class="tabs" id="nav" data-active="sets"></nav>
+  <span class="spacer"></span>
+</header>
+<main>
+  <h1>Sets</h1>
+  <p class="lede">Give the length, the crowd and your genres: the app proposes a set from your tracks' keys and tempos and from what you have played. Lock, swap or remove tracks, then write it into Rekordbox as a playlist. Proposing changes nothing in Rekordbox or in your library.</p>
+  <div id="msg"></div>
+  <div id="job"></div>
+  <section class="panel" id="inputs" hidden>
+    <div class="grid2">
+      <label for="name">Name</label>
+      <div class="row"><input type="text" id="name" maxlength="80" />
+        <span class="spacer"></span>
+        <span class="muted">Your sets</span><select id="drafts"></select>
+        <button class="secondary small" id="newSet">New set</button></div>
+      <label for="minutes">Length</label>
+      <div class="row"><input type="number" id="minutes" min="15" max="360" step="5" /> <span class="muted">minutes</span></div>
+      <label>Crowd</label>
+      <div class="row"><span class="seg" id="crowds"></span><span class="faint" id="crowdHelp"></span></div>
+      <label>Genres</label>
+      <div><div class="chips" id="genreChips"></div>
+        <ul class="picked" id="genresPicked"></ul>
+        <div class="faint" id="genresNote" style="margin-top:6px"></div></div>
+      <label for="search">Must-plays</label>
+      <div><input type="search" id="search" placeholder="Search your Collection: artist or title" style="width:340px" />
+        <div class="found" id="found" hidden></div>
+        <ul class="picked" id="mustPicked"></ul></div>
+      <label for="dial">Favourites or fresh</label>
+      <div class="dial"><span>Favourites</span><input type="range" id="dial" min="0" max="100" step="5" /><span>Fresh</span>
+        <span class="faint" id="dialWords"></span></div>
+    </div>
+    <div class="row" style="margin-top:16px">
+      <button id="proposeBtn">Propose a set</button>
+      <span class="faint" id="proposeNote"></span>
+    </div>
+  </section>
+  <div id="notes"></div>
+  <section class="panel group" id="setPanel" hidden>
+    <h2>The set <span class="n" id="setCount"></span><span class="note" id="setWhen"></span></h2>
+    <p class="totals" id="totals"></p>
+    <table><thead><tr><th style="width:34px">#</th><th>Track</th><th class="num" style="width:62px">Tempo</th>
+      <th style="width:52px">Key</th><th style="width:120px">Genre</th><th class="num" style="width:52px">Length</th>
+      <th class="num" style="width:44px">Plays</th><th style="width:210px">Why it follows</th><th style="width:190px"></th></tr></thead>
+      <tbody id="rows"></tbody></table>
+  </section>
+  <details class="panel group" id="leftOut" hidden><summary><h2>Not used for sets <span class="n" id="leftCount"></span>
+    <span class="note">tracks in your Collection the app never proposes</span></h2></summary><div id="leftList"></div></details>
+  <section class="panel group" id="writePanel" hidden>
+    <h2>Write into Rekordbox</h2>
+    <p class="where" id="where"></p>
+    <div id="writeBar"></div>
+    <div id="missing"></div>
+    <div id="result"></div>
+  </section>
+</main>
+<script src="/nav.js"></script>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) =>
+  ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;" }[c]));
+let over = null, draft = null, poll = null, openSwap = null, lastJob = null;
+
+async function api(path, opts) {
+  let r;
+  try { r = await fetch(path, opts); }
+  catch (e) { throw new Error("Librarian is not running (it stops after two idle hours or when you quit it). Open it again from the Dock."); }
+  let body = null;
+  try { body = await r.json(); } catch (e) {}
+  if (!r.ok) throw new Error((body && body.detail) || "Librarian did not answer. Reload the page.");
+  return body;
+}
+const send = (method, path, body) => api(path, { method, headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(body || {}) });
+function say(kind, text) { $("msg").innerHTML = text ? `<div class="banner ${kind}">${esc(text)}</div>` : ""; }
+function plural(n, word) { return `${n} ${word}${n === 1 ? "" : "s"}`; }
+function mins(s) {
+  if (!s) return "–";
+  const t = Math.round(s);
+  return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`;
+}
+function bpm(x) { return x == null ? "–" : (Math.round(x * 10) / 10).toString(); }
+function when(ts) {
+  return ts ? new Date(ts * 1000).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
+}
+function track(t) { return `<div class="t-title">${esc(t.title)}</div><div class="t-artist">${esc(t.artist || "")}</div>`; }
+
+// --- the inputs (S3) ----------------------------------------------------------------------------
+function inputs() {
+  const d = draft;
+  $("inputs").hidden = false;
+  $("name").value = d.name;
+  $("minutes").value = d.minutes;
+  $("dial").value = d.dial;
+  dialWords();
+  $("drafts").innerHTML = over.drafts.map((x) => `<option value="${esc(x.id)}" ${x.id === d.id ? "selected" : ""}>${esc(x.name)}${
+    x.tracks ? ` (${x.tracks})` : ""}</option>`).join("");
+  $("crowds").innerHTML = over.crowds.map((c) => `<button type="button" data-crowd="${esc(c.key)}" class="${
+    c.key === d.crowd ? "on" : ""}">${esc(c.label)}</button>`).join("");
+  const c = over.crowds.find((x) => x.key === d.crowd);
+  $("crowdHelp").textContent = c ? c.help : "";
+  document.querySelectorAll("[data-crowd]").forEach((b) => { b.onclick = () => change({ crowd: b.dataset.crowd }); });
+  genres();
+  musts();
+  $("proposeBtn").textContent = d.rows.length ? "Propose again" : "Propose a set";
+  $("proposeNote").textContent = d.rows.length
+    ? "Locked tracks stay where they are; the others change. Tracks you removed stay out." : "";
+  $("proposeBtn").disabled = !!d.busy;
+}
+
+function dialWords() {
+  const v = Number($("dial").value);
+  $("dialWords").textContent = v <= 20 ? "mostly tracks you play a lot" : v >= 80 ? "mostly tracks you have not played out"
+    : "a mix of both";
+}
+
+function genres() {
+  const picked = draft.genres.map((g) => g[0]);
+  const free = over.genres.filter((g) => !picked.includes(g));
+  $("genreChips").innerHTML = free.length ? free.map((g) => `<button type="button" class="chip" data-add-genre="${esc(g)}">+ ${esc(g)}</button>`).join("")
+    : (over.genres.length ? '<span class="faint">All your genres are in.</span>' : '<span class="faint">No genres were found in Rekordbox.</span>');
+  $("genresPicked").innerHTML = draft.genres.map(([g, share], i) => `<li><span class="gname">${esc(g)}</span>
+      <input type="number" min="0" max="100" step="5" value="${esc(share)}" data-share="${i}" /> <span class="muted">%</span>
+      <button class="iconbtn" data-up="${i}" ${i === 0 ? "disabled" : ""} title="Earlier in the set">↑</button>
+      <button class="iconbtn" data-down="${i}" ${i === draft.genres.length - 1 ? "disabled" : ""} title="Later in the set">↓</button>
+      <button class="iconbtn" data-drop-genre="${i}" title="Take out">×</button></li>`).join("");
+  $("genresNote").textContent = draft.genres.length
+    ? "In this order through the set; each share is the part of the set it gets."
+    : "None chosen: every genre can be played. Add genres to play them in your order.";
+  document.querySelectorAll("[data-add-genre]").forEach((b) => { b.onclick = () => {
+    const g = draft.genres.map((x) => [x[0], x[1]]);
+    g.push([b.dataset.addGenre, g.length ? Math.round(100 / (g.length + 1)) : 100]);
+    change({ genres: g });
+  }; });
+  document.querySelectorAll("[data-share]").forEach((inp) => { inp.onchange = () => {
+    const g = draft.genres.map((x) => [x[0], x[1]]);
+    g[Number(inp.dataset.share)][1] = Math.max(0, Math.min(100, Number(inp.value) || 0));
+    change({ genres: g });
+  }; });
+  const move = (i, j) => { const g = draft.genres.map((x) => [x[0], x[1]]); [g[i], g[j]] = [g[j], g[i]]; change({ genres: g }); };
+  document.querySelectorAll("[data-up]").forEach((b) => { b.onclick = () => move(Number(b.dataset.up), Number(b.dataset.up) - 1); });
+  document.querySelectorAll("[data-down]").forEach((b) => { b.onclick = () => move(Number(b.dataset.down), Number(b.dataset.down) + 1); });
+  document.querySelectorAll("[data-drop-genre]").forEach((b) => { b.onclick = () => {
+    change({ genres: draft.genres.filter((_x, i) => i !== Number(b.dataset.dropGenre)) });
+  }; });
+}
+
+function musts() {
+  $("mustPicked").innerHTML = draft.must.map((m) => `<li><span class="tag must" style="margin:0">Must-play</span>
+      <span>${esc(m.title)}</span><button class="iconbtn" data-drop-must="${esc(m.id)}" title="Take out">×</button></li>`).join("");
+  document.querySelectorAll("[data-drop-must]").forEach((b) => { b.onclick = () => {
+    change({ must: draft.must.map((m) => m.id).filter((id) => id !== b.dataset.dropMust) });
+  }; });
+}
+
+let searchTimer = null;
+function searchSoon() {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(search, 250);
+}
+async function search() {
+  const q = $("search").value.trim();
+  if (!q) { $("found").hidden = true; return; }
+  try {
+    const { results } = await api(`/api/sets/search?q=${encodeURIComponent(q)}`);
+    $("found").hidden = false;
+    $("found").innerHTML = results.length ? results.map((r) => `<div><span class="t">${track(r)}${
+        r.problem ? `<div class="reason warm">Cannot be played in a set: ${esc(r.problem)}.</div>` : ""}</span>
+      <span class="muted">${bpm(r.tempo)} · ${esc(r.key || "–")} · ${mins(r.length)}</span>
+      <button class="secondary small" data-must="${esc(r.id)}" ${r.problem || draft.must.some((m) => m.id === r.id) ? "disabled" : ""}>Must-play</button></div>`).join("")
+      : '<div class="muted">Nothing in your Collection matches.</div>';
+    document.querySelectorAll("[data-must]").forEach((b) => { b.onclick = () => {
+      $("search").value = ""; $("found").hidden = true;
+      change({ must: draft.must.map((m) => m.id).concat([b.dataset.must]) });
+    }; });
+  } catch (e) { say("bad", e.message); }
+}
+
+async function change(body) {
+  try { show(await send("PUT", `/api/sets/${draft.id}`, body)); say("", ""); }
+  catch (e) { say("bad", e.message); show(draft); }
+}
+
+// --- the set (S4, S5) ---------------------------------------------------------------------------
+function rowHtml(r, i) {
+  const tags = (r.must ? '<span class="tag must">Must-play</span>' : "") + (r.locked ? '<span class="tag lock">Locked</span>' : "");
+  if (r.problem) {
+    return `<tr class="bad" data-i="${i}"><td class="pl">${r.place}</td><td>${track(r)}${tags}<div class="reason warm">${esc(r.problem)}</div></td>
+      <td colspan="6"></td><td><div class="tools"><button class="secondary small" data-swap="${i}">Swap</button>
+      <button class="iconbtn" data-remove="${i}" title="Take it out of the set">Remove</button></div></td></tr>`;
+  }
+  return `<tr class="${r.locked ? "locked" : ""}" data-i="${i}"><td class="pl">${r.place}</td><td>${track(r)}${tags}</td>
+    <td class="num">${bpm(r.tempo)}</td><td>${esc(r.key || "–")}</td><td>${esc(r.genre || "–")}</td>
+    <td class="num">${mins(r.length)}</td><td class="num">${esc(r.plays)}</td><td class="why">${esc(r.why)}</td>
+    <td><div class="tools"><label class="lockbox"><input type="checkbox" data-lock="${i}" ${r.locked ? "checked" : ""} /> Lock</label>
+      <button class="secondary small" data-swap="${i}">Swap</button>
+      <button class="iconbtn" data-remove="${i}" title="Take it out of the set">Remove</button></div></td></tr>`;
+}
+
+function setTable() {
+  const d = draft;
+  $("notes").innerHTML = d.notes.length ? `<div class="banner warm"><div><b>Not everything you asked for could be done:</b><ul>${
+    d.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul></div></div>` : "";
+  if (d.problem) say("warm", d.problem);
+  $("setPanel").hidden = !d.rows.length;
+  if (!d.rows.length) { $("rows").innerHTML = ""; return; }
+  $("setCount").textContent = d.rows.length;
+  $("setWhen").textContent = d.proposed ? `proposed ${when(d.proposed)}` : "";
+  $("totals").textContent = d.total ? d.total.words : "";
+  $("rows").innerHTML = d.rows.map(rowHtml).join("");
+  document.querySelectorAll("[data-lock]").forEach((b) => { b.onchange = () => place("lock", Number(b.dataset.lock), { locked: b.checked }); });
+  document.querySelectorAll("[data-remove]").forEach((b) => { b.onclick = () => place("remove", Number(b.dataset.remove), {}); });
+  document.querySelectorAll("[data-swap]").forEach((b) => { b.onclick = () => choices(Number(b.dataset.swap)); });
+  const left = d.left_out || [];
+  $("leftOut").hidden = !left.length;
+  $("leftCount").textContent = left.reduce((a, x) => a + x.count, 0);
+  $("leftList").innerHTML = `<table><tbody>${left.map((x) => `<tr><td class="num" style="width:70px">${x.count}</td><td>${esc(x.words)}</td></tr>`).join("")}</tbody></table>
+    <div class="faint" style="margin-top:6px">${esc(d.pool)} tracks can be proposed. A must-play is used whatever its length.</div>`;
+}
+
+async function place(what, i, body) {
+  const r = draft.rows[i];
+  try { show(await send("POST", `/api/sets/${draft.id}/places/${i}/${what}`, { entry: r.id, ...body })); say("", ""); }
+  catch (e) { say("bad", e.message); load(draft.id); }
+}
+
+async function choices(i) {
+  document.querySelectorAll("tr.choices").forEach((x) => x.remove());
+  if (openSwap === i) { openSwap = null; return; }
+  openSwap = i;
+  const r = draft.rows[i];
+  let list;
+  try { list = (await api(`/api/sets/${draft.id}/places/${i}/choices?entry=${encodeURIComponent(r.id)}`)).choices; }
+  catch (e) { say("bad", e.message); return; }
+  const tr = document.createElement("tr");
+  tr.className = "choices";
+  tr.innerHTML = `<td></td><td colspan="8"><div class="muted" style="margin-bottom:4px">Swap place ${r.place} for one of these (only this place changes; the one you choose is locked):</div>${
+    list.length ? list.map((c) => `<div class="choice"><span>${track(c)}</span><span class="muted">${bpm(c.tempo)} · ${esc(c.key || "–")}</span>
+      <span class="muted">${mins(c.length)}</span><span class="why">${esc(c.why)}</span>
+      <button class="secondary small" data-use="${esc(c.id)}">Use this</button></div>`).join("")
+    : '<div class="muted">No other track fits this place.</div>'}</td>`;
+  document.querySelector(`tr[data-i="${i}"]`).after(tr);
+  tr.querySelectorAll("[data-use]").forEach((b) => { b.onclick = () => { openSwap = null; place("swap", i, { to: b.dataset.use }); }; });
+}
+
+// --- writing into Rekordbox (S7) -------------------------------------------------------------------
+async function writeCheck() {
+  if (!draft.rows.length) { $("writePanel").hidden = true; return; }
+  $("writePanel").hidden = false;
+  let w;
+  try { w = await api(`/api/sets/${draft.id}/write`); } catch (e) { say("bad", e.message); return; }
+  $("where").textContent = w.where ? w.where.words : "";
+  const g = w.guard;
+  const refused = g && g.found && !g.ok;
+  const words = refused
+    ? `<div class="banner warm" style="margin:0;flex:1"><div><b>Rekordbox must be closed before the set is written.</b><ul>${
+        g.reasons.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div></div>`
+    : `<span class="${w.enabled ? "muted" : "reason warm"}" style="flex:1">${esc(w.message)}</span>`;
+  $("writeBar").innerHTML = `<div class="row" style="align-items:flex-start">
+      <button id="writeBtn" ${w.enabled ? "" : `disabled title="${esc(w.message)}"`}>${esc(w.button)}</button>
+      ${words}${refused ? '<button class="secondary small" id="checkAgain">Check again</button>' : ""}</div>`;
+  $("missing").innerHTML = w.missing.length ? `<table style="margin-top:12px"><thead><tr><th style="width:34px">#</th><th>Track</th><th>File</th><th>Why</th></tr></thead><tbody>${
+    w.missing.map((m) => `<tr><td class="pl">${m.place}</td><td>${track(m)}</td><td class="path">${esc(m.file)}</td><td class="reason warm">${esc(m.why)}</td></tr>`).join("")}</tbody></table>` : "";
+  if ($("writeBtn")) $("writeBtn").onclick = () => write(w);
+  if ($("checkAgain")) $("checkAgain").onclick = async () => { await writeCheck(); say("", ""); };
+  written();
+}
+
+function written(result) {
+  const ws = draft.written_state;
+  let html = "";
+  if (result) {
+    const kind = result.ok ? "ok" : "warm";
+    html += `<div class="banner ${kind}" style="margin:12px 0 0"><div>${esc(result.ok ? result.headline : result.message)}${
+      (result.notes || []).map((n) => `<div class="reason">${esc(n)}</div>`).join("")}</div></div>`;
+  }
+  if (ws) {
+    const undo = ws.status === "applied" ? `<button class="secondary small" id="undoSet">Undo this set</button>` : "";
+    html += `<div class="row" style="margin-top:12px"><span class="muted" style="flex:1">${esc(ws.words)}</span>${undo}
+      <span class="faint mono">${esc(ws.run_id)}</span></div>`;
+  }
+  $("result").innerHTML = html;
+  if ($("undoSet")) $("undoSet").onclick = () => undo(ws.run_id);
+}
+
+async function write(w) {
+  if (!confirm(`${w.button} as a playlist of ${plural(draft.rows.length, "track")}? ${w.where.words} Keep Rekordbox closed until it is done. You can undo it here or on the Runs page.`)) return;
+  try { await send("POST", `/api/sets/${draft.id}/write`); say("", ""); watchJob(); }
+  catch (e) { say("bad", e.message); writeCheck(); }
+}
+
+async function undo(runId) {
+  if (!confirm("Take this set back out of Rekordbox? Its tracks come out of the playlist; the playlist itself stays, empty, for you to delete in Rekordbox if you want.")) return;
+  try {
+    const r = await send("POST", "/api/window/undo", { run_id: runId });
+    say("ok", [r.message, ...(r.notes || [])].join(" "));
+  } catch (e) { say("bad", e.message); }
+  load(draft.id);
+}
+
+// --- jobs (S8) ------------------------------------------------------------------------------------
+function jobStrip(j) {
+  if (!j || (j.state !== "running" && j.state !== "queued")) { $("job").innerHTML = ""; return false; }
+  const p = j.progress, pct = p.total ? Math.round(100 * p.done / p.total) : 0;
+  $("job").innerHTML = `<div class="panel"><div class="row"><b>${esc(j.title)}</b>
+      <span class="muted">${esc(p.label)}</span><span class="spacer"></span>
+      ${j.cancellable ? `<button class="secondary small" id="jobCancel" ${j.cancel_asked ? "disabled" : ""}>${j.cancel_asked ? "Stopping…" : "Cancel"}</button>` : ""}</div>
+      ${!j.cancellable && j.kind === "write-set" ? '<div class="muted" style="margin-top:6px">Writing a set cannot be stopped once it has started changing things. It finishes by itself, and you can undo it afterwards.</div>' : ""}
+      <div class="bar" style="margin-top:10px"><span style="width:${pct}%"></span></div></div>`;
+  if ($("jobCancel")) $("jobCancel").onclick = async () => {
+    try { await api(`/api/jobs/${j.id}/cancel`, { method: "POST" }); } catch (e) { say("bad", e.message); }
+  };
+  return true;
+}
+
+async function watchJob() {
+  clearTimeout(poll);
+  let job;
+  try { ({ job } = await api("/api/jobs/current")); } catch (e) { say("bad", e.message); return; }
+  const mine = job && (job.kind === "propose-set" || job.kind === "write-set");
+  if (mine && jobStrip(job)) {
+    $("proposeBtn").disabled = true;
+    if ($("writeBtn")) $("writeBtn").disabled = true;
+    lastJob = job.id;
+    poll = setTimeout(watchJob, 400);
+    return;
+  }
+  $("job").innerHTML = "";
+  let result = null;
+  if (mine && job.id === lastJob) {
+    lastJob = null;
+    if (job.state === "failed") say("bad", `${job.kind === "write-set" ? "Writing" : "Proposing"} stopped: ${job.error}`);
+    if (job.state === "cancelled") say("warm", "Cancelled. The set is as it was.");
+    if (job.kind === "write-set" && job.state === "done") result = job.result;
+  }
+  await load(draft ? draft.id : null, result);
+}
+
+async function propose() {
+  const again = draft.rows.length > 0;
+  try {
+    await send("PUT", `/api/sets/${draft.id}`, { name: $("name").value, minutes: Number($("minutes").value),
+      dial: Number($("dial").value) });
+    await send("POST", `/api/sets/${draft.id}/propose`, { again });
+    say("", "");
+    watchJob();
+  } catch (e) { say("bad", e.message); }
+}
+
+// --- loading -------------------------------------------------------------------------------------
+function show(d) { draft = d; openSwap = null; inputs(); setTable(); writeCheck(); }
+
+async function load(id, result) {
+  try {
+    over = await api("/api/sets");
+    if (over.state !== "ready") { say("warm", over.message); $("inputs").hidden = true; return; }
+    if (!over.drafts.length) { await send("POST", "/api/sets", {}); over = await api("/api/sets"); }
+    const want = id || new URLSearchParams(location.search).get("set");
+    const pick = over.drafts.find((x) => x.id === want) || over.drafts[0];
+    show(await api(`/api/sets/${pick.id}`));
+    if (result) written(result);
+    if (over.problems.length) say("warm", over.problems.join(" "));
+  } catch (e) { say("bad", e.message); }
+}
+
+$("name").onchange = () => change({ name: $("name").value });
+$("minutes").onchange = () => change({ minutes: Number($("minutes").value) });
+$("dial").oninput = dialWords;
+$("dial").onchange = () => change({ dial: Number($("dial").value) });
+$("search").oninput = searchSoon;
+$("drafts").onchange = () => { history.replaceState(null, "", `?set=${encodeURIComponent($("drafts").value)}`); load($("drafts").value); };
+$("newSet").onclick = async () => {
+  try { const d = await send("POST", "/api/sets", {}); history.replaceState(null, "", `?set=${encodeURIComponent(d.id)}`); load(d.id); }
+  catch (e) { say("bad", e.message); }
+};
+$("proposeBtn").onclick = propose;
+watchJob();
+</script>
+</body>
+</html>

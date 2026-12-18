@@ -174,6 +174,9 @@ def describe_run(j) -> dict:
             more = describe_rekordbox_edits(db)
             if more:
                 rb = f"{rb} {more}"
+    from .setwrite import set_run_words  # Sets (S7): a set written into Rekordbox says so
+
+    what, rb = set_run_words(j, what, rb)
     created = _when(j.created) or j.created
     return {"run_id": j.run_id, "status": j.status, "when": created,
             "status_words": _status_words(j), "what": what, "rekordbox": rb,
@@ -355,6 +358,8 @@ def install(app: FastAPI, ctx: WindowContext) -> None:
     install_duplicates(app, ctx)  # Duplicates (D1 to D3, up to the preview)
     from .history_routes import install_history  # History (H1 to H8; closes the old Pulse page, P3)
     install_history(app, ctx)
+    from .sets_routes import install_sets  # Sets (S1 to S9; closes the old set builder, P3)
+    install_sets(app, ctx)
 
     # -- Rekordbox --------------------------------------------------------------------
     @app.get("/api/rekordbox")
@@ -493,6 +498,9 @@ def install(app: FastAPI, ctx: WindowContext) -> None:
             last = (j.rekordbox_db.get("undos") or [{}])[-1]
             if last.get("outcome") == "swapped":
                 msg += " Rekordbox was put back too."
+        from .setwrite import set_undo_words  # Sets (S7): what Undo did to a written set
+
+        msg, notes = set_undo_words(j, msg, notes)
         return {"run_id": j.run_id, "status": j.status, "message": msg, "notes": notes}
 
     # -- Quit (G9) ------------------------------------------------------------------------

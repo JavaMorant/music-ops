@@ -7,7 +7,7 @@
     ["home", "/home.html", "#7da7ff", "Home"],
     ["new", "/newmusic.html", "#56d38f", "New music"],
     ["dupes", "/duplicates.html", "#e5ab5b", "Duplicates"],
-    ["sets", "/setplan.html", "#b98ede", "Sets"],
+    ["sets", "/sets.html", "#b98ede", "Sets"],
     ["history", "/history.html", "#74b8d8", "History"],
     ["runs", "/runs.html", "#99a0ac", "Runs"],
   ];

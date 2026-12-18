@@ -1,0 +1,346 @@
+"""Writing a set into Rekordbox as a playlist (ruling S7, with G7, G10, G12, G14).
+
+One button, one run through the engine with ``rekordbox_db=True`` and no file moves:
+writer edit 4 makes the playlist, then edit 3 appends each track, in order, by its
+entry ID. Where: inside a top-level playlist folder named "Sets" when he has one,
+otherwise at the top level. The name must be new there (two sets are never merged).
+Before the run every track's file must be on this Mac (a stat, never a read); the
+guard's status sits next to the button. The run shows on Runs. Undo takes the
+tracks back out of the playlist; the playlist stays, empty, and the words say he
+can delete it in Rekordbox.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import stat
+import time
+import unicodedata
+
+from ..engine import DbSwapError, EngineError, PartialApplyError, apply_plan
+from ..journal import load_journal, new_run_id
+from ..model import Plan
+from ..rb_db import POST_SWAP_WARNING, AddToPlaylist, CreatePlaylist, edit_to_dict
+from .metacache import is_cloud_only
+from .settings import settings_path
+
+SETS_FOLDER = "Sets"
+LATCH = "Changes are switched off until the first supervised run has been done. Previews work as normal."
+NO_REKORDBOX = "No Rekordbox library was found on this Mac, so a set cannot be written into it."
+READY = "Rekordbox is closed: the set can be written."
+CANNOT_STOP = ("Writing a set cannot be stopped once it has started changing things. It finishes by itself, and "
+               "you can undo it afterwards.")
+
+
+def _plural(n: int, one: str, many: str | None = None) -> str:
+    return f"{n} {one if n == 1 else (many or one + 's')}"
+
+
+def first_run_passed(home) -> bool:
+    """G14: the settings file says the supervised first run has been done. Nothing in the
+    app sets it; absent or anything but ``true`` means not passed."""
+    try:
+        data = json.loads(settings_path(home).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(data, dict) and data.get("first_run_passed") is True
+
+
+def _same_name(a: str, b: str) -> bool:
+    f = lambda s: " ".join(unicodedata.normalize("NFC", s or "").split()).casefold()  # noqa: E731
+    return f(a) == f(b)
+
+
+def sets_folder(facts):
+    """His top-level playlist folder named "Sets", or None."""
+    if facts is None:
+        return None
+    found = [p for p in facts.playlists.values()
+             if p.folder and (p.parent in (None, "root")) and _same_name(p.name, SETS_FOLDER)]
+    return min(found, key=lambda p: (p.seq, p.id)) if found else None
+
+
+def where(facts) -> dict:
+    """Where the set goes, and the sentence that says so."""
+    f = sets_folder(facts)
+    if f is not None:
+        return {"parent": f.id, "in_folder": True, "short": "in your Sets folder",
+                "words": f'It goes into your "{f.name}" folder in Rekordbox.'}
+    return {"parent": "root", "in_folder": False, "short": "at the top level of your playlists",
+            "words": ("It goes at the top level of your playlists in Rekordbox. To keep your sets together, make a "
+                      "playlist folder named Sets in Rekordbox (at the top level); sets written after that go into it.")}
+
+
+def name_refusal(facts, parent: str, name: str) -> str | None:
+    """S7: the name must be new in that place; two sets are never merged."""
+    if not (name or "").strip():
+        return "Give the set a name first."
+    place = "in your Sets folder" if parent != "root" else "at the top level of your playlists"
+    for p in (facts.playlists.values() if facts is not None else ()):
+        if (p.parent or "root") == parent and _same_name(p.name, name):
+            what = "folder" if p.folder else "playlist"
+            return (f'A {what} named "{p.name}" is already {place} in Rekordbox. Give this set another name: '
+                    "two sets are never merged into one playlist.")
+    return None
+
+
+def file_problems(cands) -> list[dict]:
+    """Every track whose file is not on this Mac now (a stat, never a read; G13: a file
+    in iCloud and not on this Mac counts as not here)."""
+    out = []
+    for i, c in enumerate(cands):
+        if c is None:
+            continue
+        why = None
+        try:
+            st = os.stat(c.path)
+            if is_cloud_only(c.path, st):
+                why = "it is in iCloud, not on this Mac"
+            elif not stat.S_ISREG(st.st_mode):
+                why = "it is not a plain file"
+        except FileNotFoundError:
+            why = "its file is missing"
+        except OSError:
+            why = "its file cannot be reached"
+        if why:
+            out.append({"place": i + 1, "id": c.entry_id, "title": c.title, "artist": c.artist,
+                        "file": c.path.name, "why": why})
+    return out
+
+
+def guard_now(ctx) -> dict:
+    """The writer's guard in plain words (G7): may the set be written now?"""
+    from .. import rb_run
+
+    live = ctx.facts.live_db()
+    if live is None:
+        return {"found": False, "ok": False, "reasons": [NO_REKORDBOX]}
+    lib = ctx.library if ctx.library is not None and ctx.library.is_dir() else None
+    try:
+        ok, reasons = rb_run.guard_status(live, ctx.probes, library=lib)
+    except Exception as exc:  # never a stack trace on the page
+        ok, reasons = False, [f"The check could not be made ({exc}). Press Check again."]
+    if ok:
+        reasons = [READY] + [r for r in reasons if not r.startswith("Ready:")]
+    return {"found": True, "ok": ok, "reasons": reasons}
+
+
+def write_view(ctx, d, pool, *, guard: dict | None = None) -> dict:
+    """What the write button shows (S7): enabled or not, with the one sentence that says
+    what to do next, where the set goes, the tracks whose file is missing and the guard."""
+    facts = ctx.facts.current() if ctx.facts.live_db() is not None else None
+    place = where(facts)
+    cands = [pool.candidate(p["id"]) for p in d.places] if pool is not None else []
+    out = {"enabled": False, "message": "", "where": place, "name_refusal": None, "missing": [],
+           "unusable": sum(1 for c in cands if c is None), "guard": None, "latch": False,
+           "button": f'Write "{d.name}" into Rekordbox'}
+    lib_state, lib_words = ctx.library_state()
+    if not d.places:
+        out["message"] = "Propose a set first."
+        return out
+    if ctx.facts.live_db() is None:
+        out["message"] = NO_REKORDBOX
+        return out
+    if lib_state != "ready":
+        out["message"] = (lib_words + " The set can be proposed and changed now, and written into Rekordbox "
+                          "when the drive is back.") if lib_state == "away" else lib_words
+        return out
+    if not first_run_passed(ctx.home):
+        out["latch"] = True
+        out["message"] = LATCH
+        return out
+    if out["unusable"]:
+        out["message"] = (f"{_plural(out['unusable'], 'track')} in the set cannot be used now (marked below). "
+                          "Swap or remove them, then write.")
+        return out
+    out["missing"] = file_problems(cands)
+    if out["missing"]:
+        n = len(out["missing"])
+        out["message"] = (f"{_plural(n, 'track')} in the set {'is' if n == 1 else 'are'} not on this Mac now "
+                          "(listed below). Swap or remove them, then write.")
+        return out
+    out["name_refusal"] = name_refusal(facts, place["parent"], d.name)
+    if out["name_refusal"]:
+        out["message"] = out["name_refusal"]
+        return out
+    g = guard if guard is not None else guard_now(ctx)
+    out["guard"] = g
+    if not g["ok"]:
+        out["message"] = "Rekordbox must be closed before the set is written. " + g["reasons"][0]
+        return out
+    out["enabled"] = True
+    out["message"] = f'{place["words"]} {_plural(len(d.places), "track")}, in this order. {READY}'
+    return out
+
+
+def build_plan(ctx, d, pool, parent: str) -> Plan:
+    """Edit 4 (the playlist), then edit 3 for each track in order, by entry ID."""
+    edits = [CreatePlaylist(d.name, parent)]
+    edits += [AddToPlaylist(track_id=pool.candidate(p["id"]).entry_id, playlist_name=d.name, parent_id=parent)
+              for p in d.places]
+    return Plan(library_root=ctx.library, actions=[], rekordbox_db=True,
+                rb_edits=[edit_to_dict(e) for e in edits])
+
+
+def _plain(exc) -> str:
+    text = str(exc).strip()
+    return text if text.endswith((".", "!", "?")) else text + "."
+
+
+def write_job(ctx, store, cache, draft_id: str, lock):
+    """The job that writes a draft into Rekordbox. ``lock`` (the app's apply lock) is held
+    by the route for this job and released here when it ends."""
+
+    def run(h):
+        try:
+            return _write(ctx, store, cache, draft_id, h)
+        finally:
+            lock.release()
+            with store.lock:
+                store.busy.discard(draft_id)
+    return run
+
+
+def _write(ctx, store, cache, draft_id: str, h) -> dict:
+    from .sets import Draft
+
+    h.progress(0, 0, "Checking the set again")
+    with store.lock:
+        d0 = store.get(draft_id)
+        if d0 is None:
+            return {"ok": False, "message": "That set is not here any more. Nothing was written."}
+        d = Draft.from_dict(json.loads(json.dumps(d0.to_dict())))
+    pool = cache.get(ctx, must=d.must)
+    view = write_view(ctx, d, pool)
+    if not view["enabled"]:
+        return {"ok": False, "message": "Nothing was written. " + view["message"], "missing": view["missing"],
+                "reasons": (view["guard"] or {}).get("reasons", []), "finished": time.time()}
+    place = view["where"]
+    plan = build_plan(ctx, d, pool, place["parent"])
+    run_id = new_run_id()
+    h.point_of_no_return()
+    h.progress(0, 0, "Backing up your Rekordbox library, then writing the set")
+    notices: list[str] = []
+    try:
+        j = apply_plan(plan, ctx.runs_dir(), rb_live=ctx.facts.live_db(), rb_probes=ctx.probes, notices=notices,
+                       run_id=run_id)
+    except PartialApplyError as exc:
+        return {"ok": False, "run_id": exc.run_id, "finished": time.time(), "notes": notices,
+                "message": (f"The set was not written: {_plain(exc.__cause__ or exc)} Rekordbox was not changed. "
+                            "The Runs page lists this try as unfinished; nothing needs putting back.")}
+    except DbSwapError as exc:
+        return {"ok": False, "run_id": exc.run_id, "finished": time.time(), "notes": notices,
+                "message": f"{exc.__cause__ or exc} Open the Runs page: it checks the run first, and then offers Undo."}
+    except EngineError as exc:
+        return {"ok": False, "message": f"Nothing was written and nothing was changed: {_plain(exc)}",
+                "notes": notices, "finished": time.time()}
+    recs = (j.rekordbox_db or {}).get("edits") or []
+    created = next((r for r in recs if r["type"] == "playlist_create"), {})
+    added = sum(1 for r in recs if r["type"] == "playlist_add" and not r.get("skipped"))
+    headline = (f'Written into Rekordbox: the playlist "{d.name}" {place["short"]}, with '
+                f'{_plural(added, "track")} in the order of the set.')
+    if created and not created.get("created"):
+        headline = (f'A playlist named "{d.name}" was already there, so the tracks were added to it. Press Undo to '
+                    "take them back out.")
+    if (j.rekordbox_db or {}).get("post_swap"):
+        notices.append(POST_SWAP_WARNING)
+    written = {"run_id": j.run_id, "playlist": d.name, "playlist_id": created.get("playlist_id"),
+               "where": place["short"], "tracks": added, "at": time.time()}
+    with store.lock:
+        live = store.get(draft_id)
+        if live is not None:
+            live.written = written
+            store.save(live)
+    return {"ok": True, "run_id": j.run_id, "headline": headline, "notes": notices, "written": written,
+            "undo": True, "finished": time.time()}
+
+
+# --- the words for a written set on Runs and after Undo ---------------------------------------------
+def _set_records(j):
+    """A set's run: no file moved, one playlist made and tracks added to it. Its
+    ``(playlist record, added records)`` or None for any other run."""
+    if j.actions or j.rekordbox_db is None:
+        return None
+    recs = j.rekordbox_db.get("edits") or []
+    kinds = {r.get("type") for r in recs}
+    made = [r for r in recs if r.get("type") == "playlist_create"]
+    if len(made) != 1 or not kinds <= {"playlist_create", "playlist_add"}:
+        return None
+    return made[0], [r for r in recs if r.get("type") == "playlist_add" and not r.get("skipped")]
+
+
+def _undo_counts(j) -> tuple[int, int]:
+    last = ((j.rekordbox_db or {}).get("undos") or [{}])[-1]
+    plan = last.get("undo_plan") or {}
+    out = sum(1 for r in plan.get("reversals") or [] if r.get("type") == "entry_remove")
+    already = sum(1 for x in plan.get("left_alone") or [] if "already taken out" in x)
+    return out, already
+
+
+def set_run_words(j, what: str, rb: str | None) -> tuple[str, str | None]:
+    """The Runs page's line for a set written into Rekordbox (else ``what`` and ``rb`` as given)."""
+    found = _set_records(j)
+    if found is None:
+        return what, rb
+    made, added = found
+    name, place = made.get("name", ""), ("in your Sets folder" if made.get("parent_id") not in (None, "root")
+                                         else "at the top level of your playlists")
+    what = f'Wrote the set "{name}" into Rekordbox: a playlist {place} with {_plural(len(added), "track")}.'
+    db = j.rekordbox_db
+    last = (db.get("undos") or [{}])[-1]
+    if j.status == "undone" and last.get("outcome") == "swapped":
+        out, already = _undo_counts(j)
+        rb = (f'Undo took {_plural(out, "track")} back out of the playlist'
+              + (f" ({already} you had already taken out yourself)" if already else "")
+              + f'; the playlist "{name}" stays in Rekordbox, empty: delete it there if you want.')
+    elif db.get("outcome") == "swapped" and rb:
+        rb = f'Rekordbox was updated: the playlist "{name}" was made {place}, with its tracks in order.'
+    return what, rb
+
+
+def set_undo_words(j, msg: str, notes: list) -> tuple[str, list]:
+    """What Undo says for a set written into Rekordbox (U2: from what the undo recorded),
+    else ``msg`` and ``notes`` as given."""
+    found = _set_records(j)
+    if found is None:
+        return msg, notes
+    made, _added = found
+    name = made.get("name", "")
+    last = ((j.rekordbox_db or {}).get("undos") or [{}])[-1]
+    if last.get("outcome") != "swapped":
+        return msg, notes
+    out, already = _undo_counts(j)
+    msg = f'Undone: {_plural(out, "track")} taken back out of the playlist "{name}" in Rekordbox.'
+    if already:
+        msg += f" {_plural(already, 'track')} you had already taken out yourself."
+    if made.get("created"):
+        msg += " The playlist itself stays, empty: delete it in Rekordbox if you want (right-click it, then Delete)."
+    return msg, []
+
+
+def written_state(ctx, d) -> dict | None:
+    """The last write of draft ``d`` as the page shows it: done, undone or unfinished."""
+    w = d.written
+    if not w:
+        return None
+    runs = ctx.runs_dir()
+    status = None
+    if runs is not None and (runs / w["run_id"] / "journal.json").is_file():
+        try:
+            status = load_journal(runs / w["run_id"]).status
+        except Exception:
+            status = None
+    if status == "undone":
+        words = (f'Taken back out of Rekordbox by Undo. The playlist "{w["playlist"]}" stays there, empty: delete it '
+                 "in Rekordbox, or give this set another name, before writing it again.")
+    elif status is None:
+        words = f'Written into Rekordbox as "{w["playlist"]}" ({w["where"]}). Plug in your library to see its run.'
+    else:
+        words = (f'Written into Rekordbox as "{w["playlist"]}" {w["where"]}, with '
+                 f'{_plural(w.get("tracks") or 0, "track")}. Open Rekordbox to play it.')
+    return {**w, "status": status, "words": words}
+
+
+__all__ = ["write_view", "write_job", "set_run_words", "set_undo_words", "written_state", "where",
+           "name_refusal", "file_problems", "guard_now", "first_run_passed", "LATCH", "CANNOT_STOP"]
