@@ -22,6 +22,8 @@ from ..paths import AUDIO_EXTS, db_runs_dir
 from . import settings as settings_mod
 from .jobs import JobBusy, JobRunner
 from .metacache import CACHE_NAME, MetaCache, is_cloud_only
+from .nm_routes import home_card as nm_home_card
+from .nm_routes import install_newmusic
 from .rbfacts import RbFacts
 
 PLUG_IN = "Plug in the drive that holds your library."
@@ -45,6 +47,9 @@ class WindowContext:
     last_seen: float = field(default_factory=time.monotonic)
     started: float = field(default_factory=time.time)
     library_check: dict | None = None  # the last "Check library" result
+    index: object = None  # libindex.LibraryIndex: the library's files and their Rekordbox facts
+    newmusic: object = None  # newmusic.Scan: the last New music scan
+    newmusic_preview: dict | None = None  # the last preview: {"id", "scan_id", "items": [PreviewItem]}
     _cache: MetaCache | None = None
 
     @classmethod
@@ -84,6 +89,7 @@ class WindowContext:
         check, the metadata cache bound to it) is forgotten."""
         self.settings.library = Path(path)
         self.library_check = None
+        self.index = self.newmusic = self.newmusic_preview = None
         if self._cache is not None:
             try:
                 self._cache.close()
@@ -309,14 +315,15 @@ def install(app: FastAPI, ctx: WindowContext) -> None:
                         "path": str(ctx.library) if ctx.library else None,
                         "check": ctx.library_check},
             "rekordbox": ctx.facts.status(),
-            "new_music": {"ready": False, "message": "Coming next: new music from your Downloads, "
-                          "filed into your genres."},
+            "new_music": nm_home_card(ctx),
             "duplicates": {"ready": False, "message": "Coming next: true copies set aside (never deleted)."},
             "runs": runs["runs"][:3],
             "runs_message": (runs["message"] if lib_state == "ready" else RUNS_AWAY if lib_state == "away" else lib_msg),
             "job": job.to_dict() if job else None,
             "settings_problem": ctx.settings.problem,
         }
+
+    install_newmusic(app, ctx)  # New music (N1 to N5, up to the preview)
 
     # -- Rekordbox --------------------------------------------------------------------
     @app.get("/api/rekordbox")

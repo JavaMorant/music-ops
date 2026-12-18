@@ -1,0 +1,540 @@
+"""New music, up to the preview (rulings N1 to N5, G10, G12, G13).
+
+``scan_new_music`` looks where the settings say (N1), sorts every file into what
+it is (N2), asks the duplicate rules whether the library already has each track
+(N3), proposes a genre by the three rules (N4) and builds each destination the
+way the inbox names a file (N5). The result is a ``Scan`` kept in memory; the
+routes change a row's genre and tick, and ``preview`` lists where every ticked
+track would go and what happens in Rekordbox. Nothing here moves, copies or
+writes a file (filing, N6, is the next part).
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import statistics
+import time
+import unicodedata
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable
+from uuid import uuid4
+
+from .. import versions as V
+from ..dedup_v2 import REVIEW, SAME, FileInfo, pair_verdict, quality_score
+from ..metadata import TrackMeta
+from ..naming import target_stem
+from ..paths import AUDIO_EXTS, collision_free, norm_key
+from .libindex import Genres, LibraryIndex, file_info, genre_folder, song_key
+from .metacache import is_cloud_only
+
+# --- what each file is (N2) ---------------------------------------------------------------------
+TRACK_EXTS = frozenset({".mp3", ".m4a", ".wav", ".aif", ".aiff", ".flac"})
+VIDEO_EXTS = frozenset({".mp4", ".m4v", ".mov", ".mkv", ".webm", ".avi"})
+MEDIA_EXTS = AUDIO_EXTS | VIDEO_EXTS | frozenset({".wma", ".alac", ".caf", ".aifc", ".amr", ".mid", ".midi"})
+ARCHIVE_EXTS = frozenset({".zip", ".rar", ".7z"})
+MIN_TRACK_S = 90.0          # a track is at least this long
+SAMPLE_FOLDER_FILES = 5     # a folder of this many audio files or more ...
+SAMPLE_FOLDER_TYPICAL_S = 60.0  # ... whose typical length is under this is a sample folder
+
+NEW, POSSIBLE, HAVE, SAMPLES, NOT_FILED, CLOUD = "new", "possible", "have", "samples", "not_filed", "cloud"
+GROUPS = [
+    (NEW, "New tracks"),
+    (POSSIBLE, "Possible duplicates"),
+    (HAVE, "You already have these"),
+    (SAMPLES, "Samples and loops"),
+    (NOT_FILED, "Not filed automatically"),
+    (CLOUD, "In iCloud, not on this Mac"),
+]
+TICKABLE = (NEW, POSSIBLE)
+APPLY_LATER = "Filing arrives with the next update."
+
+_LOOP_WORDS = re.compile(r"(?<![^\W_])(loop|loops|kick|kicks|snare|snares|one[\s_-]?shots?)(?![^\W_])", re.I)
+_TEMPO = re.compile(r"(?<!\d)(\d{2,3})\s?(?:bpm)?(?!\d)", re.I)
+_TEMPO_BPM = re.compile(r"(?<!\d)\d{2,3}\s?bpm(?![a-z])", re.I)
+_KEY = re.compile(r"(?<![A-Za-z0-9])[A-G](?:[#♯♭b](?:m|min|minor|maj|major)?|(?:m|min|minor|maj|major))(?![A-Za-z])")
+
+
+def loop_like_name(stem: str) -> bool:
+    """Named like a loop or a one-shot: "loop", "kick", "snare" or "one shot", or a
+    tempo and a key together ("Keys_124_Fmin", "Pad 90bpm C#m")."""
+    if _LOOP_WORDS.search(stem):
+        return True
+    tempo = _TEMPO_BPM.search(stem) or any(60 <= int(m.group(1)) <= 200 for m in _TEMPO.finditer(stem))
+    return bool(tempo and _KEY.search(stem))
+
+
+def not_filed_reason(ext: str) -> str:
+    e = ext.lower()
+    if e in VIDEO_EXTS:
+        return f"A video file ({e}). Rekordbox may not play it as a track, so it is not filed."
+    if e == ".opus":
+        return "An Opus file. Rekordbox cannot play this format, so it is not filed."
+    return f"A {e or 'no-extension'} file. Rekordbox may not play this format, so it is not filed."
+
+
+# --- rows ----------------------------------------------------------------------------------------
+@dataclass
+class Row:
+    id: str
+    path: Path
+    group: str
+    where: str
+    source: str                    # "folder" | "rekordbox"
+    meta: dict = field(default_factory=dict)
+    reason: str | None = None       # why it is in its group (G10 words)
+    library_match: str | None = None
+    another_version: str | None = None
+    tag_genre: str | None = None
+    genre: str | None = None
+    genre_rule: str | None = None   # "tag" | "alias" | "artist" | "choose" | "you"
+    genre_why: str | None = None
+    guess: str | None = None
+    ticked: bool = False
+    dest: Path | None = None
+    rb_known: bool = False
+    info: FileInfo | None = field(default=None, repr=False)
+
+    @property
+    def format(self) -> str:
+        return self.path.suffix.lstrip(".").upper() or "?"
+
+    def to_dict(self) -> dict:
+        m = self.meta
+        return {"id": self.id, "group": self.group, "path": str(self.path), "name": self.path.name,
+                "artist": m.get("artist"), "title": m.get("title"), "length_s": m.get("length_s"),
+                "format": self.format, "where": self.where, "source": self.source, "reason": self.reason,
+                "library_match": self.library_match, "another_version": self.another_version,
+                "tag_genre": self.tag_genre, "genre": self.genre, "genre_rule": self.genre_rule,
+                "genre_why": self.genre_why, "guess": self.guess, "ticked": self.ticked,
+                "tickable": self.group in TICKABLE, "dest": str(self.dest) if self.dest else None,
+                "dest_name": self.dest.name if self.dest else None,
+                "dest_folder": self.dest.parent.name if self.dest else None, "rb_known": self.rb_known}
+
+
+@dataclass
+class Scan:
+    id: str
+    library: Path
+    rows: list[Row]
+    archives: list[str]
+    genres: Genres
+    looked_in: list[str]
+    notes: list[str] = field(default_factory=list)
+    finished: float = field(default_factory=time.time)
+
+    def row(self, row_id: str) -> Row | None:
+        return next((r for r in self.rows if r.id == row_id), None)
+
+    def counts(self) -> dict:
+        c = {g: 0 for g, _ in GROUPS}
+        for r in self.rows:
+            c[r.group] += 1
+        c["archives"] = len(self.archives)
+        c["ticked"] = sum(1 for r in self.rows if r.ticked)
+        c["choose"] = sum(1 for r in self.rows if r.group == NEW and not r.genre)
+        return c
+
+    def to_dict(self) -> dict:
+        groups = []
+        for gid, title in GROUPS:
+            rows = [r.to_dict() for r in self.rows if r.group == gid]
+            groups.append({"id": gid, "title": title, "rows": rows})
+        n = len(self.archives)
+        return {"id": self.id, "library": str(self.library), "finished": self.finished, "groups": groups,
+                "counts": self.counts(), "genres": self.genres.to_dict(), "looked_in": self.looked_in,
+                "archives": {"count": n, "names": self.archives[:20],
+                             "line": (f"{n} archive{'s' if n != 1 else ''} (.zip) left alone: open "
+                                      f"{'them' if n != 1 else 'it'} in Finder if {'they hold' if n != 1 else 'it holds'} "
+                                      "music, then scan again.") if n else ""},
+                "notes": self.notes, "apply": {"enabled": False, "message": APPLY_LATER}}
+
+
+# --- where it looks (N1) ----------------------------------------------------------------------------
+def _under(child: Path, parent: Path | None) -> bool:
+    if parent is None:
+        return False
+    c, p = norm_key(child), norm_key(parent)
+    return c == p or c.startswith(p.rstrip(os.sep) + os.sep)
+
+
+def _hidden(path: Path) -> bool:
+    return any(part.startswith(".") for part in Path(path).parts[1:])
+
+
+def _drive(path: Path) -> str | None:
+    """'/Volumes/<drive>' for a path on another drive, else None (this Mac's own disk)."""
+    parts = Path(path).parts
+    return os.path.join(*parts[:3]) if len(parts) > 2 and parts[1] == "Volumes" else None
+
+
+def _pretty(folder: Path, home: Path) -> str:
+    try:
+        return "~/" + str(folder.relative_to(home)) if folder != home else "~"
+    except ValueError:
+        return str(folder)
+
+
+@dataclass
+class Found:
+    path: Path
+    where: str
+    source: str            # "folder" | "rekordbox"
+    top: Path | None       # the source folder it was found in (None for Rekordbox's)
+
+
+def find_files(sources: list[Path], library: Path, holding: Path | None, facts, home: Path,
+               check: Callable[[], None] = lambda: None) -> tuple[list[Found], list[str], list[str]]:
+    """(files, folders looked in, notes). Each source to a depth of one folder (its
+    loose files and one level down), plus every Rekordbox track whose file is on this
+    Mac outside the library. Never inside the library, the holding folder or a hidden
+    folder; symbolic links are not followed."""
+    found: dict[str, Found] = {}
+    looked, notes = [], []
+    keep_out = [library, holding]
+    for src in sources:
+        src = Path(src)
+        pretty = _pretty(src, home)
+        if any(_under(src, k) for k in keep_out) or _hidden(src):
+            notes.append(f"{pretty} is inside your library or holding folder, so it was not looked in.")
+            continue
+        if not src.is_dir():
+            notes.append(f"{pretty} is not there, so it was not looked in.")
+            continue
+        looked.append(pretty)
+        try:
+            entries = sorted(os.scandir(src), key=lambda e: e.name.casefold())
+        except OSError:
+            notes.append(f"{pretty} could not be opened (the Mac may need to allow it).")
+            continue
+        for e in entries:  # loose files, and the files one folder down (never deeper)
+            check()
+            if e.name.startswith("."):
+                continue
+            p = Path(e.path)
+            if e.is_file(follow_symlinks=False):
+                found.setdefault(norm_key(p), Found(p, src.name, "folder", src))
+            elif e.is_dir(follow_symlinks=False) and not any(_under(p, k) for k in keep_out):
+                try:
+                    sub = sorted(os.scandir(p), key=lambda x: x.name.casefold())
+                except OSError:
+                    continue
+                for s_ in sub:
+                    if not s_.name.startswith(".") and s_.is_file(follow_symlinks=False):
+                        q = Path(s_.path)
+                        found.setdefault(norm_key(q), Found(q, f"{src.name} › {e.name}", "folder", src))
+    if facts is not None:
+        lib_drive = _drive(library)
+        for t in sorted(facts.tracks.values(), key=lambda t: t.path):
+            check()
+            p = Path(t.path)
+            if norm_key(p) in found or any(_under(p, k) for k in keep_out) or _hidden(p):
+                continue
+            d = _drive(p)
+            if d is not None and d != lib_drive:
+                continue  # another drive (a USB stick): not on this Mac, never touched
+            try:
+                os.lstat(p)
+            except OSError:
+                continue
+            found[norm_key(p)] = Found(p, f"Rekordbox, outside your library ({_pretty(p.parent, home)})",
+                                       "rekordbox", None)
+    return list(found.values()), looked, notes
+
+
+# --- the genre rules (N4) ---------------------------------------------------------------------------
+def alias_for(tag: str | None, aliases: dict[str, str]) -> str | None:
+    k = V.norm_text(tag or "")
+    if not k:
+        return None
+    return next((g for t, g in aliases.items() if V.norm_text(t) == k), None)
+
+
+def propose_genre(tag: str | None, artist: str | None, genres: Genres, aliases: dict[str, str],
+                  index: LibraryIndex | None) -> dict:
+    """The first rule that answers: (1) the genre tag, matched to a genre name
+    ignoring case, or a remembered alias; (2) the genre holding most of the artist's
+    other library tracks (at least two and at least 60 per cent); (3) "you choose",
+    with the best guess."""
+    tag = (tag or "").strip() or None
+    g = genres.match(tag)
+    if g:
+        return {"genre": g, "rule": "tag", "why": f'Its genre tag says "{tag}".', "guess": g}
+    a = alias_for(tag, aliases)
+    if a and a in genres.names:
+        return {"genre": a, "rule": "alias", "why": f'You file "{tag}" tags under {a}.', "guess": a}
+    best = n = of = 0
+    sure = False
+    if index is not None and artist:
+        best, n, of, sure = index.artist_genre(artist)
+        if sure and best in genres.names:
+            return {"genre": best, "rule": "artist",
+                    "why": f"{n} of your {of} tracks by {artist} are in {best}.", "guess": best}
+    guess = None
+    tk = V.norm_text(tag or "")
+    if len(tk) >= 3:
+        guess = next((x for x in genres.names if len(V.norm_text(x)) >= 3
+                      and (V.norm_text(x) in tk or tk in V.norm_text(x))), None)
+    if guess is None and best and best in genres.names:
+        guess = best
+    said = f'Its genre tag says "{tag}", which is not one of your genres.' if tag else "It has no genre tag."
+    return {"genre": None, "rule": "choose", "why": said + (f" Best guess: {guess}." if guess else " Choose one."),
+            "guess": guess}
+
+
+# --- the scan ---------------------------------------------------------------------------------------
+def _median_known(lengths: list) -> float | None:
+    xs = [x for x in lengths if isinstance(x, (int, float)) and x > 0]
+    return statistics.median(xs) if xs else None
+
+
+def scan_new_music(*, sources: list[Path], library: Path, holding: Path | None, home: Path, facts, cache,
+                   index: LibraryIndex | None, genres: Genres, aliases: dict[str, str],
+                   progress: Callable[[int, int, str], None] = lambda *a: None,
+                   check: Callable[[], None] = lambda: None) -> Scan:
+    files, looked, notes = find_files(sources, library, holding, facts, home, check)
+    rows: list[Row] = []
+    archives: list[str] = []
+    metas: dict[str, dict] = {}
+    # 1. read what can be read (tags and length, through the cache; never an iCloud file)
+    media = [f for f in files if f.path.suffix.lower() in MEDIA_EXTS | ARCHIVE_EXTS]
+    for i, f in enumerate(media):
+        check()
+        progress(i, len(media), f"Looking at {f.path.name}")
+        ext = f.path.suffix.lower()
+        try:
+            cloud = is_cloud_only(f.path)
+        except OSError:
+            continue
+        if ext in ARCHIVE_EXTS:
+            archives.append(f.path.name)
+            continue
+        if cloud:
+            metas[norm_key(f.path)] = {"cloud": True}
+            continue
+        if ext in TRACK_EXTS:
+            metas[norm_key(f.path)] = cache.get(f.path) or {}
+    # 2. sample folders: below a source folder, five or more audio files, typically short
+    by_folder: dict[str, list] = {}
+    for f in media:
+        if f.top is not None and f.path.parent != f.top and f.path.suffix.lower() in AUDIO_EXTS:
+            by_folder.setdefault(norm_key(f.path.parent), []).append(metas.get(norm_key(f.path), {}).get("length_s"))
+    sample_folders = {k for k, lens in by_folder.items() if len(lens) >= SAMPLE_FOLDER_FILES
+                      and (_median_known(lens) or 1e9) < SAMPLE_FOLDER_TYPICAL_S}
+    # 3. what each file is
+    n = 0
+    tracks: list[Row] = []
+    for f in sorted(media, key=lambda f: (f.where.casefold(), f.path.name.casefold())):
+        ext = f.path.suffix.lower()
+        if ext in ARCHIVE_EXTS:
+            continue
+        n += 1
+        meta = metas.get(norm_key(f.path), {})
+        known = facts.find(f.path) is not None if facts is not None else False
+        r = Row(id=f"r{n}", path=f.path, group=NEW, where=f.where, source=f.source, rb_known=known,
+                meta={k: meta.get(k) for k in ("artist", "title", "genre", "length_s", "bitrate_kbps")})
+        rows.append(r)
+        if meta.get("cloud"):
+            r.group, r.reason = CLOUD, "In iCloud, not on this Mac. Download it in Finder, then scan again."
+            continue
+        if ext not in TRACK_EXTS:
+            r.group, r.reason = NOT_FILED, not_filed_reason(ext)
+            continue
+        length = meta.get("length_s")
+        if not isinstance(length, (int, float)) or length <= 0:
+            r.group, r.reason = NOT_FILED, "Its length could not be read (the file may be damaged), so it is not filed."
+            continue
+        if length < MIN_TRACK_S:
+            r.group, r.reason = SAMPLES, f"Shorter than {MIN_TRACK_S:.0f} seconds: left alone."
+            continue
+        if norm_key(f.path.parent) in sample_folders:
+            r.group, r.reason = SAMPLES, "In a folder of short sounds (a sample pack): left alone."
+            continue
+        if loop_like_name(f.path.stem):
+            r.group, r.reason = SAMPLES, "Named like a loop or a one-shot: left alone."
+            continue
+        r.info = file_info(f.path, meta)
+        r.tag_genre = meta.get("genre") or None
+        tracks.append(r)
+    # 4. do I have it already (N3): compared with the library files of its bucket
+    for i, r in enumerate(tracks):
+        check()
+        progress(i, len(tracks), f"Comparing {r.path.name} with your library")
+        cands = index.candidates(r.info) if index is not None else []
+        same = review = None
+        for lt in sorted(cands, key=lambda t: str(t.path)):
+            if norm_key(lt.path) == norm_key(r.path):
+                continue
+            verdict, why = pair_verdict(r.info, lt.info)
+            if verdict == SAME and same is None:
+                same = (lt, why)
+            elif verdict == REVIEW and review is None:
+                review = (lt, why)
+        if same:
+            r.group, r.library_match = HAVE, str(same[0].path)
+            r.reason = f"You already have this exact version: {same[0].path.name}."
+        elif review:
+            r.group, r.library_match = POSSIBLE, str(review[0].path)
+            r.reason = f"Maybe the same as {review[0].path.name} in your library: {_plain_review(review[1])}."
+        elif cands:
+            other = sorted(cands, key=lambda t: str(t.path))[0]
+            r.another_version = (f"You have another version of this song: {other.path.name}. "
+                                 "This one is new and stays new.")
+    # within this scan: the same recording waiting twice keeps the better copy
+    buckets: dict[tuple, list[Row]] = {}
+    for r in tracks:
+        if r.group in (NEW, POSSIBLE):
+            k = song_key(r.info)
+            if k is not None:
+                buckets.setdefault(k, []).append(r)
+    for group in buckets.values():
+        group.sort(key=lambda r: tuple(-int(x) for x in quality_score(r.info)) + (str(r.path),))
+        for j, r in enumerate(group):
+            for better in group[:j]:
+                if better.group == NEW and pair_verdict(r.info, better.info)[0] == SAME:
+                    r.group, r.library_match = POSSIBLE, str(better.path)
+                    r.reason = (f"The same recording as {better.path.name}, also waiting here; that copy "
+                                "is the better one.")
+                    break
+    # 5. a genre for every row that could be filed
+    for r in tracks:
+        if r.group in TICKABLE:
+            p = propose_genre(r.tag_genre, r.meta.get("artist") or r.info.artist, genres, aliases, index)
+            r.genre, r.genre_rule, r.genre_why, r.guess = p["genre"], p["rule"], p["why"], p["guess"]
+            r.ticked = r.group == NEW and r.genre is not None
+    scan = Scan(id=uuid4().hex[:10], library=Path(library), rows=rows, archives=sorted(archives, key=str.casefold),
+                genres=genres, looked_in=looked, notes=notes)
+    assign_destinations(scan, index)
+    progress(len(tracks), len(tracks), "Done")
+    return scan
+
+
+def _plain_review(reason: str) -> str:
+    return reason.removeprefix("possible duplicate: ")
+
+
+# --- where it goes (N5) -----------------------------------------------------------------------------
+def dest_name(path: Path, meta: dict) -> str:
+    """The name the inbox gives a file (``naming.target_stem``: "Artist - Title" from
+    the tags when both are present, else the file's own cleaned name; version words
+    kept), in NFC, with the extension in lower case."""
+    tm = TrackMeta(path=Path(path), artist=meta.get("artist") or None, title=meta.get("title") or None)
+    return unicodedata.normalize("NFC", target_stem(tm) + Path(path).suffix.lower())
+
+
+def assign_destinations(scan: Scan, index: LibraryIndex | None) -> None:
+    """``<library>/<Genre>/<name>`` for every row with a genre, in row order, never
+    onto a library file (on disk or in the index) or another row of this scan."""
+    reserved: set[str] = set(index.by_key) if index is not None else set()
+    for r in scan.rows:
+        r.dest = None
+        if r.group not in TICKABLE or not r.genre:
+            continue
+        folder = genre_folder(scan.library, r.genre)
+        dest = collision_free(folder / dest_name(r.path, r.meta), reserved)
+        reserved.add(norm_key(dest))
+        r.dest = dest
+
+
+# --- changing a row -------------------------------------------------------------------------------
+class RowError(ValueError):
+    """A plain refusal (G10) for a change to a row."""
+
+
+def set_genre(scan: Scan, row_id: str, genre: str, *, remember: bool, aliases: dict[str, str],
+              index: LibraryIndex | None) -> dict:
+    """He picks ``genre`` for a row. Returns what changed and, when the row's genre tag
+    is a value the app has not seen, an offer to remember it (``offer_alias``)."""
+    r = scan.row(row_id)
+    if r is None:
+        raise RowError("That row is not in the last scan. Press Scan to look again.")
+    if r.group not in TICKABLE:
+        raise RowError("This file is left alone, so it has no genre to choose.")
+    if genre not in scan.genres.names:
+        raise RowError(f'"{genre}" is not one of your genres. Pick one from the list.')
+    r.genre, r.genre_rule, r.genre_why = genre, "you", "You chose it."
+    if r.group == NEW:
+        r.ticked = True
+    remembered, also = None, []
+    tag = r.tag_genre
+    unseen = bool(tag) and scan.genres.match(tag) is None and alias_for(tag, aliases) is None
+    if remember and tag and scan.genres.match(tag) is None:
+        for t in [t for t in aliases if V.norm_text(t) == V.norm_text(tag)]:
+            del aliases[t]
+        aliases[tag] = genre
+        remembered = {"tag": tag, "genre": genre}
+        for o in scan.rows:
+            if o is not r and o.group in TICKABLE and not o.genre and V.norm_text(o.tag_genre or "") == V.norm_text(tag):
+                o.genre, o.genre_rule, o.genre_why = genre, "alias", f'You file "{tag}" tags under {genre}.'
+                o.ticked = o.group == NEW
+                also.append(o.id)
+    assign_destinations(scan, index)
+    offer = {"tag": tag, "genre": genre} if unseen and not remember else None
+    return {"row": r.to_dict(), "offer_alias": offer, "remembered": remembered, "also": also}
+
+
+def set_tick(scan: Scan, row_id: str, ticked: bool) -> dict:
+    r = scan.row(row_id)
+    if r is None:
+        raise RowError("That row is not in the last scan. Press Scan to look again.")
+    if r.group not in TICKABLE:
+        raise RowError("This file is left alone, so it cannot be ticked." if r.group != HAVE else
+                       "You already have this exact version, so it is not filed again.")
+    if ticked and not r.genre:
+        raise RowError("Pick a genre for this track first; then it can be ticked.")
+    r.ticked = bool(ticked)
+    return {"row": r.to_dict(), "counts": scan.counts()}
+
+
+# --- the preview ------------------------------------------------------------------------------------
+@dataclass
+class PreviewItem:
+    """One ticked track: what filing (N6) will be asked to do with it."""
+    row_id: str
+    src: Path
+    dest: Path
+    genre: str
+    playlist_id: str | None      # his genre playlist in Rekordbox, when there is one
+    rb_track_id: str | None      # Rekordbox's track at ``src``, when it knows the file
+    rekordbox: str               # the one plain line about Rekordbox
+
+    def to_dict(self) -> dict:
+        return {"row_id": self.row_id, "src": str(self.src), "src_name": self.src.name, "dest": str(self.dest),
+                "dest_name": self.dest.name, "dest_folder": self.dest.parent.name, "genre": self.genre,
+                "rekordbox": self.rekordbox, "known": self.rb_track_id is not None}
+
+
+def rekordbox_line(known: bool, genre: str, *, has_rekordbox: bool, playlist: bool) -> str:
+    if not has_rekordbox:
+        return "No Rekordbox library on this Mac: only the file is filed."
+    if known:
+        return "Already in your Collection: its entry will follow the file."
+    if playlist:
+        return f"New to Rekordbox: will be added and put in {genre}."
+    return f"New to Rekordbox: will be added to your Collection (there is no {genre} playlist to put it in)."
+
+
+def preview(scan: Scan, facts, index: LibraryIndex | None) -> tuple[list[PreviewItem], list[str]]:
+    """Every ticked row: source, destination, genre and the Rekordbox line. Rows whose
+    file has gone or is now in iCloud are left out, with a sentence each."""
+    assign_destinations(scan, index)
+    items, problems = [], []
+    for r in scan.rows:
+        if not r.ticked:
+            continue
+        try:
+            st = os.lstat(r.path)
+        except OSError:
+            problems.append(f"{r.path.name} is no longer there, so it was left out. Press Scan to look again.")
+            continue
+        if is_cloud_only(r.path, st):
+            problems.append(f"{r.path.name} is now in iCloud, not on this Mac, so it was left out.")
+            continue
+        t = facts.find(r.path) if facts is not None else None
+        pid = scan.genres.playlists.get(r.genre)
+        items.append(PreviewItem(r.id, r.path, r.dest, r.genre, pid, t.id if t else None,
+                                 rekordbox_line(t is not None, r.genre, has_rekordbox=facts is not None,
+                                                playlist=pid is not None)))
+    return items, problems
+

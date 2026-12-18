@@ -1,0 +1,178 @@
+"""The New music page's routes (N1 to N5 up to the preview; G5, G10, G12).
+
+``install_newmusic(app, ctx)`` is called by ``routes.install``. Every route sits
+behind the same Host and Origin guard (G3). With the library away every scan and
+preview is refused with the plug-in sentence and nothing is created (G12).
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+from uuid import uuid4
+
+from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel
+
+from . import settings as settings_mod
+from .jobs import JobBusy
+from .libindex import build_index, his_genres, stale
+from .newmusic import APPLY_LATER, RowError, preview, scan_new_music, set_genre, set_tick
+
+_LOCK = threading.Lock()  # one change to the last scan at a time
+
+
+def current_genres(ctx):
+    return his_genres(ctx.facts.current(), ctx.settings.genre_folder, ctx.library)
+
+
+def ensure_index(ctx, h=None, *, rebuild: bool = False):
+    """The library index, built again when asked or when it is stale."""
+    facts = ctx.facts.current()
+    genres = his_genres(facts, ctx.settings.genre_folder, ctx.library)
+    if rebuild or stale(ctx.index, ctx.library, facts, ctx.settings.genre_folder):
+        ctx.index = build_index(ctx.library, ctx.cache(), facts, genres,
+                                genre_folder_name=ctx.settings.genre_folder,
+                                progress=(lambda d, t, lab: h.progress(d, t, lab)) if h else (lambda *a: None),
+                                check=h.check_cancel if h else (lambda: None))
+    return ctx.index, facts, genres
+
+
+def index_job(ctx):
+    def run(h):
+        index, _f, _g = ensure_index(ctx, h, rebuild=True)
+        return index.summary()
+    return run
+
+
+def scan_job(ctx, *, rebuild: bool = False):
+    def run(h):
+        index, facts, genres = ensure_index(ctx, h, rebuild=rebuild)
+        s = ctx.settings
+        scan = scan_new_music(sources=list(s.sources), library=ctx.library, holding=s.holding, home=ctx.home,
+                              facts=facts, cache=ctx.cache(), index=index, genres=genres,
+                              aliases=s.aliases, progress=lambda d, t, lab: h.progress(d, t, lab),
+                              check=h.check_cancel)
+        with _LOCK:
+            ctx.newmusic = scan
+            ctx.newmusic_preview = None
+        return {"scan_id": scan.id, "counts": scan.counts()}
+    return run
+
+
+def home_card(ctx) -> dict:
+    """Home's New music card: the last scan's counts."""
+    scan = ctx.newmusic
+    if scan is None or ctx.library is None or scan.library != ctx.library:
+        return {"ready": True, "scanned": False,
+                "message": "Press Scan on the New music page to see what is waiting in your Downloads."}
+    c = scan.counts()
+    return {"ready": True, "scanned": True, "finished": scan.finished, "counts": c,
+            "message": f"{c['new']} new track{'s' if c['new'] != 1 else ''} waiting"
+                       + (f", {c['choose']} need{'s' if c['choose'] == 1 else ''} a genre" if c["choose"] else "")
+                       + "."}
+
+
+class GenreRequest(BaseModel):
+    genre: str
+    remember: bool = False
+
+
+class TickRequest(BaseModel):
+    ticked: bool
+
+
+def _ready(ctx) -> None:
+    state, sentence = ctx.library_state()
+    if state != "ready":
+        raise HTTPException(409, sentence)
+
+
+def _scan(ctx):
+    scan = ctx.newmusic
+    if scan is None or scan.library != ctx.library:
+        raise HTTPException(409, "There is no scan yet. Press Scan to look for new music.")
+    return scan
+
+
+def install_newmusic(app: FastAPI, ctx) -> None:
+    @app.get("/api/newmusic")
+    def newmusic_state() -> dict:
+        state, sentence = ctx.library_state()
+        job = ctx.jobs.current()
+        scan = ctx.newmusic if ctx.newmusic is not None and ctx.newmusic.library == ctx.library else None
+        try:
+            genres = current_genres(ctx).to_dict() if state == "ready" else None
+        except Exception:
+            genres = None
+        return {"state": state, "message": sentence if state != "ready" else "",
+                "sources": [str(p) for p in ctx.settings.sources], "genre_folder": ctx.settings.genre_folder,
+                "genres": genres, "scan": scan.to_dict() if scan else None,
+                "job": job.to_dict() if job else None}
+
+    @app.post("/api/newmusic/scan")
+    def newmusic_scan(rebuild: bool = False) -> dict:
+        _ready(ctx)
+        try:
+            job = ctx.jobs.start("scan-new-music", "Look for new music", scan_job(ctx, rebuild=rebuild))
+        except JobBusy as exc:
+            raise HTTPException(409, str(exc))
+        return job.to_dict()
+
+    @app.post("/api/library/index")
+    def library_index() -> dict:
+        _ready(ctx)
+        try:
+            job = ctx.jobs.start("index-library", "Read your library", index_job(ctx))
+        except JobBusy as exc:
+            raise HTTPException(409, str(exc))
+        return job.to_dict()
+
+    @app.post("/api/newmusic/rows/{row_id}/genre")
+    def newmusic_genre(row_id: str, req: GenreRequest) -> dict:
+        _ready(ctx)
+        with _LOCK:
+            scan = _scan(ctx)
+            try:
+                out = set_genre(scan, row_id, req.genre, remember=req.remember, aliases=ctx.settings.aliases,
+                                index=ctx.index)
+            except RowError as exc:
+                raise HTTPException(409, str(exc))
+            ctx.newmusic_preview = None
+            if out["remembered"] and ctx.persist:
+                settings_mod.save(ctx.settings, ctx.home)
+            out["counts"] = scan.counts()
+            out["scan"] = scan.to_dict()
+        if out["remembered"]:
+            r = out["remembered"]
+            n = len(out["also"])
+            out["message"] = (f'Remembered: "{r["tag"]}" tags go under {r["genre"]}.'
+                              + (f" {n} more row{'s' if n != 1 else ''} picked it up." if n else ""))
+        return out
+
+    @app.post("/api/newmusic/rows/{row_id}/tick")
+    def newmusic_tick(row_id: str, req: TickRequest) -> dict:
+        _ready(ctx)
+        with _LOCK:
+            scan = _scan(ctx)
+            try:
+                out = set_tick(scan, row_id, req.ticked)
+            except RowError as exc:
+                raise HTTPException(409, str(exc))
+            ctx.newmusic_preview = None
+        return out
+
+    @app.post("/api/newmusic/preview")
+    def newmusic_preview() -> dict:
+        _ready(ctx)
+        with _LOCK:
+            scan = _scan(ctx)
+            items, problems = preview(scan, ctx.facts.current(), ctx.index)
+            pid = uuid4().hex[:12]
+            ctx.newmusic_preview = {"id": pid, "scan_id": scan.id, "items": items, "made": time.time()}
+        n = len(items)
+        return {"id": pid, "scan_id": scan.id, "count": n, "items": [i.to_dict() for i in items],
+                "problems": problems,
+                "message": (f"{n} track{'s' if n != 1 else ''} would be filed." if n
+                            else "Nothing is ticked. Tick the tracks to file, then build the preview again."),
+                "apply": {"enabled": False, "message": APPLY_LATER}}

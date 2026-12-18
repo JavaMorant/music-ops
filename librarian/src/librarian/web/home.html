@@ -20,7 +20,7 @@
   <div class="cards">
     <section class="card" id="rbCard"><h2>Rekordbox</h2><div class="muted">Reading…</div></section>
     <section class="card" id="libCard"><h2>Your library</h2><div class="muted">Reading…</div></section>
-    <section class="card soon" id="newCard"><h2>New music</h2><div class="muted" id="newMsg"></div></section>
+    <section class="card" id="newCard"><h2>New music</h2><div class="muted">Reading…</div></section>
     <section class="card soon" id="dupCard"><h2>Duplicates</h2><div class="muted" id="dupMsg"></div></section>
   </div>
   <div class="kicker">Last runs <span class="note"><a href="/runs.html" style="color:inherit">see all runs</a></span></div>
@@ -99,6 +99,23 @@ function libCard(lib) {
   if ($("libCheck")) $("libCheck").onclick = () => startJob("/api/library/check");
 }
 
+// The last scan's counts (the New music page does the scanning).
+function newCard(nm, lib) {
+  let body;
+  if (nm.scanned) {
+    const c = nm.counts;
+    const more = [[c.possible, "possible duplicate"], [c.have, "already in your library"],
+      [c.samples, "sample or loop"], [c.not_filed + c.cloud, "left alone"]].filter(([n]) => n);
+    body = `<div class="big">${count(c.new, "new track")}</div><div class="muted">${esc(nm.message)}</div>
+      ${more.length ? `<div class="faint">${more.map(([n, w]) => w === "already in your library" ? `${n} ${w}` : count(n, w)).join(" · ")}. Scanned ${esc(when(nm.finished))}.</div>` : `<div class="faint">Scanned ${esc(when(nm.finished))}.</div>`}`;
+  } else {
+    body = `<div class="muted">${esc(nm.message)}</div>`;
+  }
+  const away = lib.state !== "ready";
+  $("newCard").innerHTML = `<h2>New music</h2>${body}<div class="actions">
+      <a href="/newmusic.html"><button class="secondary small" ${away ? `disabled title="${esc(lib.message)}"` : ""}>Open New music</button></a></div>`;
+}
+
 function runsList(runs, msg) {
   if (!runs.length) { $("runs").innerHTML = `<li class="muted">${esc(msg || "No runs yet.")}</li>`; return; }
   $("runs").innerHTML = runs.map((r) => `<li>
@@ -164,7 +181,7 @@ async function load() {
   if (home.settings_problem) say("warm", home.settings_problem);
   rbCard(home.rekordbox);
   libCard(home.library);
-  $("newMsg").textContent = home.new_music.message;
+  newCard(home.new_music, home.library);
   $("dupMsg").textContent = home.duplicates.message;
   runsList(home.runs, home.runs_message);
   if (home.library.state === "unset" && !sessionStorage.getItem("lib-asked")) {

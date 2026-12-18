@@ -20,6 +20,7 @@ from typing import Callable, Iterable
 SUPPORT_PARTS = ("Library", "Application Support", "Librarian")
 SETTINGS_NAME = "config.json"
 DEFAULT_PORT = 8791
+DEFAULT_GENRE_FOLDER = "DJ Library"  # the Rekordbox playlist folder that holds his genres (N4)
 FORBIDDEN_PORTS = frozenset({8765})  # the old `serve` port: never the window's
 VERSION = 1
 
@@ -39,6 +40,10 @@ class Settings:
     sources: list[Path]
     holding: Path
     port: int = DEFAULT_PORT
+    # The Rekordbox playlist folder whose playlists are his genres (N4).
+    genre_folder: str = DEFAULT_GENRE_FOLDER
+    # Remembered genre tags: a tag value as he saw it -> one of his genres (N4).
+    aliases: dict[str, str] = field(default_factory=dict)
     path: Path | None = field(default=None, compare=False)
     # A plain sentence when the file on disk could not be used as it is.
     problem: str | None = field(default=None, compare=False)
@@ -50,6 +55,8 @@ class Settings:
             "sources": [str(s) for s in self.sources],
             "holding": str(self.holding),
             "port": self.port,
+            "genre_folder": self.genre_folder,
+            "aliases": dict(sorted(self.aliases.items(), key=lambda kv: kv[0].casefold())),
         }
 
 
@@ -73,12 +80,17 @@ def _from_dict(home: Path, data: dict) -> Settings:
     sources = data.get("sources")
     holding = data.get("holding")
     port, problem = _port(data.get("port", DEFAULT_PORT))
+    folder = data.get("genre_folder")
+    aliases = data.get("aliases")
     return Settings(
         library=Path(lib).expanduser() if isinstance(lib, str) and lib else None,
         sources=[Path(s).expanduser() for s in sources if isinstance(s, str) and s]
         if isinstance(sources, list) else base.sources,
         holding=Path(holding).expanduser() if isinstance(holding, str) and holding else base.holding,
         port=port,
+        genre_folder=folder.strip() if isinstance(folder, str) and folder.strip() else DEFAULT_GENRE_FOLDER,
+        aliases={k: v for k, v in aliases.items() if isinstance(k, str) and isinstance(v, str) and k and v}
+        if isinstance(aliases, dict) else {},
         problem=problem,
     )
 

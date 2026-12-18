@@ -78,7 +78,7 @@ def test_landing_is_home_and_the_pages_share_one_navigation(tmp_path, lib):
     nav = client.get("/nav.js").text
     for href in ("/home.html", "/setplan.html", "/pulse.html", "/runs.html"):
         assert f'"{href}"' in nav
-    assert '["new", null' in nav and '["dupes", null' in nav and "coming next" in nav
+    assert '["new", "/newmusic.html"' in nav and '["dupes", null' in nav and "coming next" in nav
     assert "/index.html" not in nav and '"/"' not in nav and "dedupe.html" not in nav
     assert "Quit Librarian" in nav
     for page in ("/home.html", "/runs.html", "/pulse.html", "/setplan.html"):
@@ -101,7 +101,7 @@ def test_home_with_library_and_rekordbox(tmp_path, lib, live):
     rb = h["rekordbox"]
     assert rb["found"] and rb["state"] == "ready" and rb["tracks"] == 2 and rb["playlists"] == 1
     assert rb["open"] is False and rb["read_at"]
-    assert h["new_music"]["ready"] is False and "Coming next" in h["new_music"]["message"]
+    assert h["new_music"]["ready"] is True and "Press Scan" in h["new_music"]["message"]
     assert h["runs"] == [] and "No runs yet" in h["runs_message"]
 
 

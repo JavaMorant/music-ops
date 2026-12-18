@@ -35,7 +35,8 @@ def test_settings_created_with_defaults_in_a_fresh_home_and_read_back(tmp_path):
     assert s.path == path and path.is_file()
     data = json.loads(path.read_text())
     assert data == {"version": 1, "library": None, "sources": [str(home / "Downloads")],
-                    "holding": str(home / "Music" / "Librarian holding"), "port": 8791}
+                    "holding": str(home / "Music" / "Librarian holding"), "port": 8791,
+                    "genre_folder": "DJ Library", "aliases": {}}
     again, created2 = st.load_or_create(home)
     assert not created2 and again == s
     assert "DJ" not in path.read_text().split(os.sep)

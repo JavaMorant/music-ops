@@ -5,7 +5,7 @@
 (function () {
   const ITEMS = [
     ["home", "/home.html", "#7da7ff", "Home"],
-    ["new", null, "#56d38f", "New music"],
+    ["new", "/newmusic.html", "#56d38f", "New music"],
     ["dupes", null, "#e5ab5b", "Duplicates"],
     ["sets", "/setplan.html", "#b98ede", "Sets"],
     ["history", "/pulse.html", "#74b8d8", "History"],
