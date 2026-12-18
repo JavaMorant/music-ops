@@ -300,10 +300,10 @@ async function checkAgain() {
     const g = await api("/api/rekordbox/guard");
     const p = shownPreview;
     p.apply.guard = g;
-    p.apply.enabled = p.count > 0 && g.ok;
+    p.apply.enabled = p.count + (p.clear_count || 0) > 0 && g.ok;
     $("applyBar").innerHTML = applyBar(p);
     wireApply();
-    say(g.ok ? "ok" : "warm", g.ok ? "Rekordbox is closed now: you can file." : "Rekordbox is still not ready: see the reasons below the preview.");
+    say(g.ok ? "ok" : "warm", g.ok ? `Rekordbox is closed now: you can ${p.count ? "file" : "clear"}.` : "Rekordbox is still not ready: see the reasons below the preview.");
   } catch (e) { say("bad", e.message); }
 }
 

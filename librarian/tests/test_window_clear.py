@@ -169,3 +169,12 @@ def test_the_page_offers_the_clear_ticks(tmp_path, home, lib, live):
     for words in ('id="clearAll"', "data-clear", "/api/newmusic/clear-all", "/api/newmusic/rows/${encodeURIComponent(id)}/clear",
                   "Clear from your Downloads", "never deleted", "applyWords(p)"):
         assert words in page, words
+
+
+def test_check_again_counts_the_copies_to_clear(tmp_path, home, lib, live):
+    """A clear-only preview has count 0: Check again must still enable Apply once the guard
+    passes (the button is enabled from the same total the preview's Apply uses)."""
+    client, _ctx = _client(tmp_path, library=lib, live=live, home=home)
+    page = client.get("/newmusic.html").text
+    body = page[page.index("async function checkAgain()"):page.index("async function applyPreview()")]
+    assert "p.apply.enabled = p.count + (p.clear_count || 0) > 0 && g.ok;" in body
