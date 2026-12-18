@@ -394,6 +394,9 @@ def install(app: FastAPI, ctx: WindowContext) -> None:
         bases = [os.path.realpath(b) for b in (ctx.home, Path.home(), Path("/Volumes"))]
         if not any(real.startswith(b + os.sep) for b in bases):
             raise HTTPException(403, "The library must be inside your home folder or on a plugged-in drive.")
+        never = settings_mod.library_refusal(real)  # G17: never a drive's top folder or a Rekordbox export
+        if never:
+            raise HTTPException(409, never)
         # Keep the real folder (links resolved): Rekordbox's paths name the real one,
         # and the old doors compare against them.
         cfg = app.state.librarian.config

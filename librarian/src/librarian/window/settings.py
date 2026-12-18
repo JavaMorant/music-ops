@@ -164,6 +164,33 @@ def save(settings: Settings, home: Path | None = None) -> Path:
 STEP_UP_SHARE = 0.3  # the folders beside a genre must hold this share of the tracks above it
 
 
+# G17: the library is never a drive's top folder or a Rekordbox export.
+VOLUME_DIRS = ("/Volumes", "/System/Volumes/Data/Volumes")
+EXPORT_DIRS = ("pioneer", "contents")  # a drive's top-level folders that hold a Rekordbox export
+DRIVE_TOP = ("{path} is the top folder of a drive, not a library folder. Nothing was changed. Pick the folder on "
+             "that drive that holds your music library.")
+DRIVE_EXPORT = ("{path} is inside the {name} folder at the top of a drive, where Rekordbox keeps an export for "
+                "USB sticks, not your library. Nothing was changed. Pick the folder that holds your music library.")
+
+
+def library_refusal(folder) -> str | None:
+    """The sentence when ``folder`` can never be the library (G17): the top folder of a
+    drive (or the folder of drives itself), or any folder inside a drive's top-level
+    PIONEER or Contents folder; else None. Decided from the path alone: nothing is read."""
+    p = Path(folder)
+    for vols in VOLUME_DIRS:
+        try:
+            parts = p.relative_to(vols).parts
+        except ValueError:
+            continue
+        if len(parts) <= 1:
+            return DRIVE_TOP.format(path=folder)
+        if parts[1].casefold() in EXPORT_DIRS:
+            return DRIVE_EXPORT.format(path=folder, name=parts[1])
+        return None
+    return DRIVE_TOP.format(path=folder) if str(p) == p.anchor else None
+
+
 def _too_broad(folder: str, home: Path | None) -> bool:
     """Where everything lives, not a library: "/", /Volumes, a drive's own root
     (/Volumes/<drive>), /Users, /System/Volumes/Data and the home folder itself."""

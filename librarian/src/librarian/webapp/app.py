@@ -28,6 +28,7 @@ from ..organize import OrganizeError, OrganizeSpec, build_organize_plan
 from ..paths import audio_files, collision_free, is_track_file, norm_key, sanitize_component
 from ..planner import build_plan
 from ..select import select_actions
+from ..window.settings import library_refusal
 from .security import guard_origin, install_guard
 from .state import AppConfig, AppState
 
@@ -246,20 +247,15 @@ def create_app(config: AppConfig, window=None) -> FastAPI:
 
         def add(p: Path, kind: str, label: str | None = None) -> None:
             ap = os.path.abspath(Path(p).expanduser())
-            if ap in seen or not Path(ap).is_dir():
+            if ap in seen or library_refusal(ap) or not Path(ap).is_dir():
                 return
             seen.add(ap)
             out.append({"path": ap, "label": label or ap.replace(str(home), "~"),
                         "kind": kind, "rekordbox": _has_rb(Path(ap))})
 
         add(cfg.library_root, "current")
-        vols = Path("/Volumes")
-        if vols.is_dir():
-            for v in sorted(vols.iterdir()):
-                # skip symlinks — e.g. "/Volumes/Macintosh HD" is a link to "/",
-                # which must never be offered as a working root.
-                if v.is_dir() and not v.name.startswith(".") and not v.is_symlink():
-                    add(v, "usb", v.name)
+        # G17: a drive's top folder (a USB stick's included) is never offered as the library,
+        # so the drives under /Volumes are not listed at all.
         for p in (home / "Music",):  # no personal DJ-folder defaults (G2)
             add(p, "folder")
         return {"current": cur, "roots": out}
@@ -282,6 +278,9 @@ def create_app(config: AppConfig, window=None) -> FastAPI:
         if not any(real.startswith(b + os.sep) for b in bases):
             raise HTTPException(status_code=403,
                                 detail="folder must be under your home directory or /Volumes")
+        never = library_refusal(real)  # G17: never a drive's top folder or a Rekordbox export
+        if never:
+            raise HTTPException(status_code=409, detail=never)
         # Keep the REAL folder: Rekordbox's paths name it, and the old doors compare
         # against them (a link would otherwise hide every known file).
         with st.apply_lock:
