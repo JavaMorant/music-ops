@@ -42,7 +42,7 @@ from .journal import (
     new_run_id,
     write_journal,
 )
-from .model import COPY_IN, HOLD, WRITABLE_TAGS, Plan
+from .model import COPY_IN, HOLD, QUARANTINE, WRITABLE_TAGS, Plan
 from .rb_db import RbSwapError
 
 
@@ -918,20 +918,28 @@ def _undo_run(run_id: str, runs_dir: Path, run_dir: Path, *, library_root, rb_li
         except RbSwapError as exc:
             raise DbSwapError(run_id, journal, exc) from exc
 
-    # A database run that was never swapped: decide from the disk, before anything
-    # moves, which files cannot go back (another file at the old place, or the file at
-    # neither place). They are kept and reported; the rest of the undo completes (W13).
+    # A database run that was never swapped, and any file cleared (N8) or set aside (D4)
+    # without Rekordbox: decide from the disk, before anything moves, which files cannot
+    # go back (another file at the old place, or the file at neither place). They are
+    # kept and reported; the rest of the undo completes (W13), as for a copy-in.
     kept: set[int] = set()
-    if db_report is None and journal.rekordbox_db is not None:
+    if db_report is None:
         lines = []
         for i, entry in enumerate(journal.actions):
-            if _applied(entry) and entry.action.kind != COPY_IN:  # (copy-ins: decided above)
-                why = rb_undo.cannot_go_back(str(entry.action.dest), str(entry.action.src))
-                if why:
-                    kept.add(i)
-                    lines.append(why)
+            if not _applied(entry) or entry.action.kind == COPY_IN:  # (copy-ins: decided above)
+                continue
+            if journal.rekordbox_db is None and entry.action.kind not in (HOLD, QUARANTINE):
+                continue
+            why = rb_undo.cannot_go_back(str(entry.action.dest), str(entry.action.src),
+                                         rekordbox=journal.rekordbox_db is not None)
+            if why:
+                kept.add(i)
+                lines.append(why)
         if lines:
-            journal.rekordbox_db["files_left_alone"] = lines
+            if journal.rekordbox_db is not None:
+                journal.rekordbox_db["files_left_alone"] = lines
+            else:
+                journal.undo_notes += [line for line in lines if line not in journal.undo_notes]
             write_journal(journal)
 
     # Reverse the applied moves in the opposite order they were applied. (A database

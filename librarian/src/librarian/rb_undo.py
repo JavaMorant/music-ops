@@ -149,10 +149,11 @@ class UndoPlan:
         return asdict(self)
 
 
-def cannot_go_back(new_path: str, old_path: str) -> str | None:
+def cannot_go_back(new_path: str, old_path: str, *, rekordbox: bool = True) -> str | None:
     """Why a moved file cannot be put back, decided from the disk before anything moves
     (W13, W15), or None. A file at its new place while ANOTHER file sits at its old
-    place, or a file at neither place, is kept: moving the rest must not stop at it."""
+    place, or a file at neither place, is kept: moving the rest must not stop at it.
+    ``rekordbox``: the run had a Rekordbox library (the sentence then names its tracks)."""
     new, old = Path(new_path), Path(old_path)
     at_new, at_old = os.path.lexists(new), os.path.lexists(old)
     if at_new and at_old:
@@ -165,8 +166,9 @@ def cannot_go_back(new_path: str, old_path: str) -> str | None:
                 "librarian never overwrites a file.")
     if not at_new and not at_old:
         return (f"{new} could not be put back: it is not there and not at its old place ({old}); it "
-                "was moved or renamed outside the librarian. Find it in Finder; its tracks in "
-                "Rekordbox still point at where the librarian last put it.")
+                "was moved or renamed outside the librarian. Find it in Finder"
+                + ("; its tracks in Rekordbox still point at where the librarian last put it." if rekordbox
+                   else "."))
     return None  # at the new place only (moves back), or at the old place only (already back)
 
 

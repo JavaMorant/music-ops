@@ -196,3 +196,26 @@ def test_places_plays_and_rating_stay_with_the_library_copy_when_the_cleared_cop
         assert q("SELECT DJPlayCount, Rating FROM djmdContent WHERE ID = '1'") == [(5, 4)]
     left = u.rekordbox_db["undos"][-1]["undo_plan"]["left_alone"]
     assert any("stay with your library copy" in line for line in left), left
+
+
+@pytest.mark.parametrize("kind", [HOLD, QUARANTINE])
+def test_without_rekordbox_an_undo_whose_old_place_is_taken_keeps_that_file_and_completes(lib, dl, holding, runs,
+                                                                                         kind):
+    """N8 and D4 with no Rekordbox library: like a copy-in, a cleared or set-aside file whose
+    old place is taken stays where it is and is reported; the rest goes back; once."""
+    rid = new_run_id()
+    if kind == HOLD:
+        a1, a2 = _hold(dl / "Ana Sol - Glow.mp3", holding, rid), _hold(dl / "Rio - Harbour.mp3", holding, rid)
+    else:
+        make_file(lib / "Hip Hop" / "Rio - Harbour.mp3", b"harbour" * 50)
+        a1 = Action(QUARANTINE, lib / "House" / "Ana Sol - Glow.mp3", lib / "_quarantine" / "Ana Sol - Glow.mp3", "x")
+        a2 = Action(QUARANTINE, lib / "Hip Hop" / "Rio - Harbour.mp3", lib / "_quarantine" / "Rio - Harbour.mp3", "x")
+    apply_plan(Plan(library_root=lib, actions=[a1, a2]), runs, run_id=rid)
+    make_file(a1.src, b"a new file at the old place")
+    u = undo_run(rid, runs, library_root=lib)
+    assert u.status == UNDONE
+    assert a1.dest.exists() and a1.src.read_bytes() == b"a new file at the old place"  # nothing overwritten
+    assert a2.src.exists() and not a2.dest.exists()
+    assert any("another file is now at its old place" in n for n in u.undo_notes), u.undo_notes
+    with pytest.raises(EngineError, match="already been undone"):
+        undo_run(rid, runs, library_root=lib)
