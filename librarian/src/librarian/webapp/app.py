@@ -29,7 +29,7 @@ from ..organize import OrganizeError, OrganizeSpec, build_organize_plan
 from ..paths import audio_files, collision_free, is_track_file, norm_key, sanitize_component
 from ..planner import build_plan
 from ..select import select_actions
-from .security import guard_origin
+from .security import guard_origin, install_guard
 from .state import AppConfig, AppState
 
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
@@ -178,9 +178,31 @@ def _cache_and_serialize(st: AppState, plan, mode: str, report_md):
     }
 
 
-def create_app(config: AppConfig) -> FastAPI:
-    app = FastAPI(title="librarian", version="0.1.0")
+def create_app(config: AppConfig, window=None) -> FastAPI:
+    """``window`` is the window's context (``librarian app``); without one (``serve``
+    and the tests) a context is made from ``config`` that saves nothing."""
+    from ..window import routes as window_routes
+
+    # No /docs or /openapi.json: Swagger loads its page from a CDN (rule: nothing
+    # from the internet), and the window does not need them.
+    app = FastAPI(title="librarian", version="0.1.0", docs_url=None, redoc_url=None, openapi_url=None)
     app.state.librarian = AppState(config=config)
+    install_guard(app)  # G3: Host and Origin on every route, GET included
+    if window is None:
+        from ..window.settings import defaults
+
+        s = defaults(Path.home(), config.library_root)
+        s.port = config.port
+        window = window_routes.WindowContext.create(Path.home(), settings=s, persist=False)
+
+    def _old_door(plan) -> None:
+        refusal = window_routes.old_door_refusal(app.state.window, plan)
+        if refusal:
+            raise HTTPException(status_code=409, detail=refusal)
+
+    def _library_here(cfg) -> None:
+        if not Path(cfg.library_root).is_dir():
+            raise HTTPException(status_code=409, detail=window_routes.PLUG_IN + " Nothing was changed.")
 
     def state(request: Request) -> AppState:
         return request.app.state.librarian
@@ -225,7 +247,7 @@ def create_app(config: AppConfig) -> FastAPI:
                 # which must never be offered as a working root.
                 if v.is_dir() and not v.name.startswith(".") and not v.is_symlink():
                     add(v, "usb", v.name)
-        for p in (home / "DJ" / "library", home / "DJ" / "inbox", home / "Music"):
+        for p in (home / "Music",):  # no ~/DJ defaults (G2)
             add(p, "folder")
         return {"current": cur, "roots": out}
 
@@ -252,6 +274,11 @@ def create_app(config: AppConfig) -> FastAPI:
             st.config.inbox_dir = Path(ap) / "Inbox"
             st.plans.clear()      # plans/dedupe were for the old root
             st.dedupe = None
+            w = app.state.window
+            w.settings.library = Path(ap)  # the window's settings follow the switch
+            if w.persist:
+                w.set_library(Path(ap))
+                st.config.runs_dir = w.runs_dir()
         return {"library_root": ap, "rekordbox": _has_rb(Path(ap))}
 
     @app.get("/api/config")
@@ -338,6 +365,8 @@ def create_app(config: AppConfig) -> FastAPI:
                 raise HTTPException(status_code=422, detail=str(exc))
             if not subset.actions:
                 raise HTTPException(status_code=400, detail="no rows selected")
+            _library_here(cfg)
+            _old_door(subset)  # G7: never strand Rekordbox's rows
             journal = apply_plan(
                 subset, cfg.runs_dir, backup=req.backup, full_backup=req.full_backup
             )
@@ -524,6 +553,8 @@ def create_app(config: AppConfig) -> FastAPI:
         plan = dedupe.build_plan(cfg.library_root, decisions, rekordbox_xml=cfg.rekordbox_xml)
         if not plan.actions:
             raise HTTPException(status_code=400, detail="no valid duplicate groups selected")
+        _library_here(cfg)
+        _old_door(plan)  # G7: never strand Rekordbox's rows
         with st.apply_lock:
             journal = apply_plan(plan, cfg.runs_dir, backup=req.backup)
             st.dedupe = None  # files moved — force a rescan next time
@@ -753,6 +784,8 @@ def create_app(config: AppConfig) -> FastAPI:
         to_rekordbox_xml(plan, st.config.rekordbox_xml, out, f"setplan {plan_id}")
         return PlainTextResponse(out.read_text(encoding="utf-8"), media_type="application/xml",
                                  headers={"Content-Disposition": f'attachment; filename="{plan_id}.rekordbox.xml"'})
+
+    window_routes.install(app, window)  # Home, Runs, jobs, the guard (before the static pages)
 
     if WEB_DIR.is_dir():
         app.mount("/", StaticFiles(directory=str(WEB_DIR), html=True), name="web")

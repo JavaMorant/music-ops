@@ -1,0 +1,217 @@
+"""What the window knows about Rekordbox, kept in plain memory (ruling G4).
+
+Rekordbox is read through ``rb_db.snapshot`` only (a private copy, plain SQL,
+never a pyrekordbox database). The facts the pages need are loaded into plain
+Python objects and the snapshot is closed at once. They are read again when the
+live file's size or modified time has changed (``current()``) or when asked
+(``refresh()``). With no Rekordbox library the service says so and every caller
+carries on with no facts.
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable
+
+from .. import rb_db
+from ..paths import norm_key
+
+NONE, READY, FAILED = "none", "ready", "failed"
+NO_LIBRARY = "No Rekordbox library was found on this Mac. Everything else still works."
+
+
+@dataclass
+class TrackFact:
+    id: str
+    path: str
+    title: str | None = None
+    artist: str | None = None
+    genre: str | None = None
+    rating: int = 0
+    plays: int = 0
+    cues: int = 0
+    playlists: int = 0
+
+
+@dataclass
+class Playlist:
+    id: str
+    name: str
+    parent: str | None
+    folder: bool  # Attribute 1 is a folder
+    seq: int = 0
+
+
+@dataclass
+class Facts:
+    tracks: dict[str, TrackFact] = field(default_factory=dict)  # by norm_key(path)
+    by_id: dict[str, TrackFact] = field(default_factory=dict)
+    playlists: dict[str, Playlist] = field(default_factory=dict)
+    entries: dict[str, list[str]] = field(default_factory=dict)  # playlist id -> content ids in order
+    read_at: float = 0.0
+    signature: tuple = ()
+
+
+def key(path) -> str:
+    """Tracks are matched by path in NFC form with case folded (G4)."""
+    return norm_key(Path(path))
+
+
+def _int(v) -> int:
+    try:
+        return int(v or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def live_signature(live_db: Path) -> tuple:
+    """Size and modified time of the live file and its -wal (no file is opened)."""
+    sig = []
+    for p in (live_db, live_db.with_name(live_db.name + "-wal")):
+        try:
+            st = p.stat()
+            sig.append((st.st_size, st.st_mtime_ns))
+        except OSError:
+            sig.append(None)
+    return tuple(sig)
+
+
+def load_facts(q) -> Facts:
+    """The facts, read with plain SQL through ``q(sql, params)`` on a copy."""
+    f = Facts()
+    alive = "coalesce({t}.rb_local_deleted, 0) = 0"
+    rows = q("SELECT c.ID, c.FolderPath, c.Title, a.Name, g.Name, c.Rating, c.DJPlayCount "
+             "FROM djmdContent c LEFT JOIN djmdArtist a ON a.ID = c.ArtistID "
+             "LEFT JOIN djmdGenre g ON g.ID = c.GenreID WHERE " + alive.format(t="c"))
+    for cid, path, title, artist, genre, rating, plays in rows:
+        if not path:
+            continue
+        t = TrackFact(id=str(cid), path=str(path), title=title, artist=artist, genre=genre,
+                      rating=_int(rating), plays=_int(plays))
+        f.tracks[key(path)] = t
+        f.by_id[t.id] = t
+    for cid, n in q("SELECT ContentID, count(*) FROM djmdCue WHERE " + alive.format(t="djmdCue")
+                    + " GROUP BY ContentID"):
+        t = f.by_id.get(str(cid))
+        if t is not None:
+            t.cues = _int(n)
+    for pid, name, parent, attr, seq in q("SELECT ID, Name, ParentID, Attribute, Seq FROM djmdPlaylist "
+                                          "WHERE " + alive.format(t="djmdPlaylist")):
+        f.playlists[str(pid)] = Playlist(str(pid), name or "", str(parent) if parent else None,
+                                         _int(attr) == 1, _int(seq))
+    seen: dict[str, set[str]] = {}
+    for pid, cid, _no in q("SELECT PlaylistID, ContentID, TrackNo FROM djmdSongPlaylist WHERE "
+                           + alive.format(t="djmdSongPlaylist") + " ORDER BY PlaylistID, TrackNo"):
+        pid, cid = str(pid), str(cid)
+        f.entries.setdefault(pid, []).append(cid)
+        seen.setdefault(cid, set()).add(pid)
+    for cid, pids in seen.items():
+        t = f.by_id.get(cid)
+        if t is not None:
+            t.playlists = len(pids)
+    return f
+
+
+class RbFacts:
+    """The facts service. ``live`` and ``probes`` are for tests; by default the
+    library is located from Rekordbox's own settings under ``home``."""
+
+    def __init__(self, home: Path, *, live: Path | None = None, probes=None,
+                 snapshot: Callable = rb_db.snapshot) -> None:
+        self.home = Path(home)
+        self._live = Path(live) if live is not None else None
+        self._probes = probes
+        self._snapshot = snapshot
+        self._lock = threading.Lock()
+        self.facts: Facts | None = None
+        self.state = NONE
+        self.message = NO_LIBRARY
+        self.reads = 0  # how many snapshots were taken (tests use it)
+
+    # -- where ---------------------------------------------------------------------
+    def live_db(self) -> Path | None:
+        if self._live is not None:
+            return self._live if self._live.is_file() else None
+        return rb_db.locate_db(self.home)
+
+    def probes(self):
+        if self._probes is None:
+            from ..rb_probes import real_probes
+
+            self._probes = real_probes()
+        return self._probes
+
+    # -- reading -------------------------------------------------------------------
+    def refresh(self, *, step: Callable[[int, int, str], None] | None = None) -> Facts | None:
+        """Read the facts again now (the Refresh button and the refresh job)."""
+        step = step or (lambda *a: None)
+        with self._lock:
+            live = self.live_db()
+            if live is None:
+                self.facts, self.state, self.message = None, NONE, NO_LIBRARY
+                return None
+            step(0, 3, "Copying your Rekordbox library")
+            sig = live_signature(live)
+            try:
+                snap = self._snapshot(live)
+            except Exception as exc:  # a failed copy keeps the old facts
+                self.state = FAILED
+                self.message = f"Rekordbox could not be read just now ({exc}). Press Refresh to try again."
+                return self.facts
+            self.reads += 1
+            try:
+                step(1, 3, "Reading tracks and playlists")
+                facts = load_facts(snap.query)
+            except Exception as exc:
+                self.state = FAILED
+                self.message = (f"Rekordbox's library could not be read ({type(exc).__name__}: {exc}). "
+                                "Press Refresh to try again.")
+                return self.facts
+            finally:
+                snap.close()
+            step(2, 3, "Closing the copy")
+            facts.read_at, facts.signature = time.time(), sig
+            self.facts, self.state = facts, READY
+            self.message = (f"Read {len(facts.tracks):,} tracks and "
+                            f"{sum(1 for p in facts.playlists.values() if not p.folder):,} playlists.")
+            step(3, 3, "Done")
+            return facts
+
+    def current(self) -> Facts | None:
+        """The facts, read again first when the live file's size or time changed."""
+        live = self.live_db()
+        if live is None:
+            if self.state != NONE:
+                self.facts, self.state, self.message = None, NONE, NO_LIBRARY
+            return None
+        if self.facts is None or self.facts.signature != live_signature(live):
+            return self.refresh()
+        return self.facts
+
+    def knows(self, path) -> TrackFact | None:
+        f = self.current()
+        return f.tracks.get(key(path)) if f else None
+
+    def is_open(self) -> bool | None:
+        """Is Rekordbox running? None when that cannot be told."""
+        try:
+            return bool(self.probes().processes())
+        except Exception:
+            return None
+
+    def status(self) -> dict:
+        f = self.facts
+        live = self.live_db()
+        return {
+            "state": self.state if live is not None else NONE,
+            "message": self.message if live is not None else NO_LIBRARY,
+            "found": live is not None,
+            "open": self.is_open() if live is not None else None,
+            "read_at": f.read_at if f else None,
+            "tracks": len(f.tracks) if f else 0,
+            "playlists": sum(1 for p in f.playlists.values() if not p.folder) if f else 0,
+            "stale": bool(f and live is not None and f.signature != live_signature(live)),
+        }

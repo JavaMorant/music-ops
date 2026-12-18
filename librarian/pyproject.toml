@@ -30,4 +30,4 @@ build-backend = "setuptools.build_meta"
 where = ["src"]
 
 [tool.setuptools.package-data]
-librarian = ["web/index.html"]
+librarian = ["web/*.html", "web/*.js", "web/*.css"]

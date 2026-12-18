@@ -818,5 +818,41 @@ def serve(
     )
 
 
+@app.command("app")
+def app_cmd(
+    port: Annotated[Optional[int], typer.Option("--port", help="Port to use (default: the one in your settings, 8791)")] = None,
+    no_browser: Annotated[bool, typer.Option("--no-browser", help="Do not open the browser")] = False,
+    home: Annotated[Optional[Path], typer.Option("--home", hidden=True, help="Home folder for the settings (tests)")] = None,
+    idle_minutes: Annotated[float, typer.Option("--idle-minutes", hidden=True, help="Stop after this many idle minutes")] = 120.0,
+) -> None:
+    """Open the librarian window: start it (unless it is already running) and open Home in the browser."""
+    try:
+        from .window.launcher import AppError, run_app
+    except ModuleNotFoundError:
+        typer.secho("web extra not installed — run:  pip install -e '.[web]'", fg="red", err=True)
+        raise typer.Exit(1)
+    try:
+        run_app((home or Path.home()).absolute(), port=port, open_browser=not no_browser,
+                idle_seconds=idle_minutes * 60, check_every=min(30.0, max(1.0, idle_minutes * 60 / 4)))
+    except AppError as exc:
+        typer.secho(str(exc), fg="red", err=True)
+        raise typer.Exit(1)
+
+
+@app.command("app-bundle")
+def app_bundle(
+    folder: Annotated[Path, typer.Argument(help="Folder to write Librarian.app into")],
+) -> None:
+    """Write a minimal Librarian.app (double-click opens the window) into FOLDER."""
+    from .window.launcher import AppError, write_app_bundle
+
+    try:
+        bundle = write_app_bundle(folder)
+    except AppError as exc:
+        typer.secho(str(exc), fg="red", err=True)
+        raise typer.Exit(1)
+    typer.echo(f"Wrote {bundle}. Drag it to the Dock; a double-click opens Librarian.")
+
+
 if __name__ == "__main__":
     app()

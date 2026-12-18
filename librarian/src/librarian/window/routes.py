@@ -1,0 +1,407 @@
+"""The window's routes: Home, Runs, jobs, the Rekordbox facts and guard, Quit.
+
+``install(app, ctx)`` adds them to the FastAPI app made by ``webapp.app.create_app``
+(before the static pages are mounted). Every route is behind the one Host and
+Origin guard in ``webapp.security`` (ruling G3). Every message is a plain
+sentence that says what to do next (ruling G10).
+"""
+
+from __future__ import annotations
+
+import os
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse, RedirectResponse
+from pydantic import BaseModel
+
+from ..paths import AUDIO_EXTS, db_runs_dir
+from . import settings as settings_mod
+from .jobs import JobBusy, JobRunner
+from .metacache import CACHE_NAME, MetaCache, is_cloud_only
+from .rbfacts import RbFacts
+
+PLUG_IN = "Plug in the drive that holds your library."
+CHOOSE_LIBRARY = "Choose the folder that holds your library to get started."
+APP_NAME = "librarian-window"
+
+
+@dataclass
+class WindowContext:
+    """Everything the window's routes share. ``rb_live``/``probes`` are for tests."""
+
+    home: Path
+    settings: settings_mod.Settings
+    facts: RbFacts
+    jobs: JobRunner = field(default_factory=JobRunner)
+    rb_live: Path | None = None
+    probes: object = None
+    persist: bool = True  # save settings when the library folder changes
+    quit: Callable[[], None] | None = None
+    last_seen: float = field(default_factory=time.monotonic)
+    started: float = field(default_factory=time.time)
+    library_check: dict | None = None  # the last "Check library" result
+    _cache: MetaCache | None = None
+
+    @classmethod
+    def create(cls, home: Path, *, settings: settings_mod.Settings | None = None,
+               rb_live: Path | None = None, probes=None, persist: bool = True) -> WindowContext:
+        facts = RbFacts(home, live=rb_live, probes=probes)
+        if settings is None:
+            def detect():
+                f = facts.current()
+                return settings_mod.detect_library((t.path for t in f.tracks.values()), home) if f else None
+            if persist:
+                settings, _ = settings_mod.load_or_create(home, detect)
+            else:
+                settings = settings_mod.load(home) or settings_mod.defaults(home, detect())
+        return cls(home=Path(home), settings=settings, facts=facts, rb_live=rb_live, probes=probes,
+                   persist=persist)
+
+    # -- the library ---------------------------------------------------------------
+    @property
+    def library(self) -> Path | None:
+        return self.settings.library
+
+    def library_state(self) -> tuple[str, str]:
+        """("unset" | "away" | "ready", a plain sentence)."""
+        lib = self.library
+        if lib is None:
+            return "unset", CHOOSE_LIBRARY
+        if not lib.is_dir():
+            return "away", PLUG_IN
+        return "ready", f"Your library is {lib}."
+
+    def runs_dir(self) -> Path | None:
+        return db_runs_dir(self.library) if self.library else None
+
+    def set_library(self, path: Path) -> None:
+        self.settings.library = Path(path)
+        if self.persist:
+            settings_mod.save(self.settings, self.home)
+
+    def cache(self) -> MetaCache:
+        if self._cache is None:
+            self._cache = MetaCache(settings_mod.support_dir(self.home) / CACHE_NAME, library=self.library,
+                                    internal=self.home)
+        return self._cache
+
+    def touch(self) -> None:
+        self.last_seen = time.monotonic()
+
+
+# --- describing runs (G8) ---------------------------------------------------------------
+_STATUS_WORDS = {
+    "applied": "Done.",
+    "applying": "Unfinished: it stopped partway. Undo puts back everything it moved.",
+    "undone": "Undone. Everything it moved was put back.",
+}
+_DB_WORDS = {
+    "swapped": "Rekordbox was updated.",
+    "not swapped": "Rekordbox was not changed.",
+    "undo-partial": "An undo stopped partway; press Undo again to finish it. Rekordbox was not changed by it.",
+}
+
+
+def describe_run(j) -> dict:
+    moved = sum(1 for a in j.actions if a.action.kind == "move" and a.status == "done")
+    aside = sum(1 for a in j.actions if a.action.kind == "quarantine" and a.status == "done")
+    back = sum(1 for a in j.actions if a.status == "reverted")
+    parts = []
+    if moved:
+        parts.append(f"moved or renamed {moved} file{'s' if moved != 1 else ''}")
+    if aside:
+        parts.append(f"set aside {aside} file{'s' if aside != 1 else ''} (never deleted)")
+    if back:
+        parts.append(f"{back} put back")
+    if not parts:
+        parts.append(f"{len(j.actions)} planned change{'s' if len(j.actions) != 1 else ''}, none made")
+    what = "; ".join(parts).capitalize() + "."
+    db = j.rekordbox_db
+    rb = None
+    if db is not None:
+        rb = db.get("settled_message") or _DB_WORDS.get(db.get("outcome") or "",
+                                                         "Rekordbox: this run has not been settled yet.")
+    created = j.created
+    try:
+        created = time.strftime("%d %b %Y, %H:%M", time.strptime(j.created, "%Y%m%d-%H%M%S"))
+    except (TypeError, ValueError):
+        pass
+    return {"run_id": j.run_id, "status": j.status, "when": created,
+            "status_words": _STATUS_WORDS.get(j.status, j.status), "what": what, "rekordbox": rb,
+            "unfinished": j.status == "applying" or bool(db and db.get("outcome") is None),
+            "broken": False, "undoable": False}
+
+
+def list_window_runs(ctx: WindowContext, *, settle: bool = True) -> dict:
+    from .. import rb_run
+    from ..journal import UNDONE, list_runs
+
+    state, sentence = ctx.library_state()
+    if state != "ready":
+        return {"state": state, "message": sentence, "runs": [], "settled": []}
+    runs_dir = ctx.runs_dir()
+    settled: list[str] = []
+    if settle:
+        try:
+            settled = rb_run.settle_unfinished(runs_dir, live=ctx.rb_live)
+        except Exception as exc:  # never a refusal for good (W10): show it and carry on
+            settled = [f"Unfinished runs could not be checked just now ({exc}). Reload the page to try again."]
+    broken: list = []
+    journals = list_runs(runs_dir, broken=broken) if runs_dir.is_dir() else []
+    rows = [describe_run(j) for j in journals]
+    newest = next((r for r in rows if r["status"] != UNDONE), None)
+    if newest is not None and rows and rows[0] is newest:
+        newest["undoable"] = True
+    for b in broken:
+        rows.append({"run_id": Path(b.path).parent.name, "status": "broken", "when": "",
+                     "status_words": "This run's record cannot be read.", "what": b.message,
+                     "rekordbox": None, "unfinished": False, "broken": True, "undoable": False})
+    msg = "No runs yet. Changes you apply will be listed here, newest first." if not rows else ""
+    return {"state": "ready", "message": msg, "runs": rows, "settled": settled,
+            "runs_dir": str(runs_dir)}
+
+
+# --- the jobs this slice can start --------------------------------------------------------
+def refresh_job(ctx: WindowContext):
+    def run(h):
+        ctx.facts.refresh(step=lambda d, t, lab: (h.check_cancel(), h.progress(d, t, lab)))
+        st = ctx.facts.status()
+        return {"message": ctx.facts.message, "tracks": st["tracks"], "playlists": st["playlists"]}
+    return run
+
+
+def check_library_job(ctx: WindowContext, *, pause: float = 0.0):
+    """Count the library's track files, and the ones in iCloud and not on this Mac
+    (G13: those are listed, never read). Cancel is checked between files."""
+    lib = ctx.library
+
+    def run(h):
+        files = []
+        for dirpath, dirnames, filenames in os.walk(lib):
+            dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
+            for n in sorted(filenames):
+                if not n.startswith(".") and Path(n).suffix.lower() in AUDIO_EXTS:
+                    files.append(Path(dirpath) / n)
+            h.check_cancel()
+        cloud: list[str] = []
+        for i, p in enumerate(files):
+            h.check_cancel()
+            h.progress(i, len(files), p.name)
+            try:
+                if is_cloud_only(p):
+                    cloud.append(str(p))
+            except OSError:
+                pass
+            if pause:
+                time.sleep(pause)
+        h.progress(len(files), len(files), "Done")
+        result = {"tracks": len(files), "cloud_only": len(cloud), "cloud_files": cloud[:50],
+                  "checked_at": time.time()}
+        ctx.library_check = result
+        return result
+    return run
+
+
+class LibraryRequest(BaseModel):
+    path: str
+
+
+class UndoRequest(BaseModel):
+    run_id: str
+
+
+def install(app: FastAPI, ctx: WindowContext) -> None:
+    app.state.window = ctx
+
+    @app.middleware("http")
+    async def _seen(request: Request, call_next):
+        ctx.touch()  # any request keeps the app from its idle exit (G9)
+        return await call_next(request)
+
+    @app.get("/", include_in_schema=False)
+    def landing():
+        return RedirectResponse("/home.html", status_code=307)
+
+    @app.get("/api/ping")
+    def ping() -> dict:
+        return {"app": APP_NAME, "pid": os.getpid(), "port": ctx.settings.port}
+
+    @app.get("/api/settings")
+    def get_settings() -> dict:
+        s = ctx.settings
+        return {**s.to_dict(), "file": str(s.path) if s.path else None, "problem": s.problem}
+
+    @app.post("/api/settings/library")
+    def set_library(req: LibraryRequest) -> dict:
+        """Choose the library folder (the folder picker). Kept to the home folder
+        and plugged-in drives, like the existing picker."""
+        raw = req.path.strip()
+        if not raw:
+            raise HTTPException(400, "No folder was given. Pick a folder from the list.")
+        ap = os.path.abspath(Path(raw).expanduser())
+        real = os.path.realpath(ap)
+        if not Path(real).is_dir():
+            raise HTTPException(400, f"{ap} is not a folder on this Mac. Pick another one.")
+        bases = [os.path.realpath(b) for b in (ctx.home, Path.home(), Path("/Volumes"))]
+        if not any(real.startswith(b + os.sep) for b in bases):
+            raise HTTPException(403, "The library must be inside your home folder or on a plugged-in drive.")
+        ctx.set_library(Path(ap))
+        cfg = app.state.librarian.config
+        with app.state.librarian.apply_lock:
+            cfg.library_root = Path(ap)
+            cfg.inbox_dir = Path(ap) / "Inbox"
+            cfg.runs_dir = db_runs_dir(Path(ap))
+            app.state.librarian.plans.clear()
+            app.state.librarian.dedupe = None
+        return {"library": ap, "message": f"Your library is now {ap}."}
+
+    @app.get("/api/home")
+    def home() -> dict:
+        lib_state, lib_msg = ctx.library_state()
+        ctx.facts.current()  # reads again when Rekordbox's file changed
+        runs = list_window_runs(ctx, settle=False)
+        job = ctx.jobs.current()
+        return {
+            "library": {"state": lib_state, "message": lib_msg,
+                        "path": str(ctx.library) if ctx.library else None,
+                        "check": ctx.library_check},
+            "rekordbox": ctx.facts.status(),
+            "new_music": {"ready": False, "message": "Coming next: new music from your Downloads, "
+                          "filed into your genres."},
+            "duplicates": {"ready": False, "message": "Coming next: true copies set aside (never deleted)."},
+            "runs": runs["runs"][:3], "runs_message": runs["message"] or ("" if lib_state == "ready" else lib_msg),
+            "job": job.to_dict() if job else None,
+            "settings_problem": ctx.settings.problem,
+        }
+
+    # -- Rekordbox --------------------------------------------------------------------
+    @app.get("/api/rekordbox")
+    def rekordbox_status() -> dict:
+        ctx.facts.current()
+        return ctx.facts.status()
+
+    @app.post("/api/rekordbox/refresh")
+    def rekordbox_refresh() -> dict:
+        try:
+            job = ctx.jobs.start("refresh-rekordbox", "Read Rekordbox again", refresh_job(ctx), heavy=True)
+        except JobBusy as exc:
+            raise HTTPException(409, str(exc))
+        return job.to_dict()
+
+    @app.get("/api/rekordbox/guard")
+    def rekordbox_guard() -> dict:
+        """Ruling G7: whether Rekordbox may be changed right now, in plain words."""
+        from .. import rb_run
+
+        if ctx.facts.live_db() is None:
+            return {"ok": False, "reasons": [settings_mod_no_rb()], "found": False}
+        lib = ctx.library if ctx.library and ctx.library.is_dir() else None
+        try:
+            ok, reasons = rb_run.guard_status(ctx.facts.live_db(), ctx.probes, library=lib)
+        except Exception as exc:
+            ok, reasons = False, [f"The check could not be made ({exc}). Press Check again."]
+        return {"ok": ok, "reasons": reasons, "found": True}
+
+    # -- the library check job (the demonstration job) -------------------------------------
+    @app.post("/api/library/check")
+    def library_check(pause: float = 0.0) -> dict:
+        state, sentence = ctx.library_state()
+        if state != "ready":
+            raise HTTPException(409, sentence)
+        try:
+            job = ctx.jobs.start("check-library", "Check the library",
+                                 check_library_job(ctx, pause=min(max(pause, 0.0), 1.0)))
+        except JobBusy as exc:
+            raise HTTPException(409, str(exc))
+        return job.to_dict()
+
+    # -- jobs (G5) -----------------------------------------------------------------------
+    @app.get("/api/jobs")
+    def jobs_list() -> dict:
+        return {"jobs": [j.to_dict() for j in ctx.jobs.list()]}
+
+    @app.get("/api/jobs/current")
+    def jobs_current() -> dict:
+        j = ctx.jobs.current()
+        return {"job": j.to_dict() if j else None}
+
+    @app.get("/api/jobs/{job_id}")
+    def jobs_one(job_id: str) -> dict:
+        j = ctx.jobs.get(job_id)
+        if j is None:
+            raise HTTPException(404, "That job is not known (the app may have restarted). Reload the page.")
+        return j.to_dict()
+
+    @app.post("/api/jobs/{job_id}/cancel")
+    def jobs_cancel(job_id: str):
+        ok, sentence = ctx.jobs.cancel(job_id)
+        j = ctx.jobs.get(job_id)
+        return JSONResponse(status_code=200 if ok else 409,
+                            content={"ok": ok, "detail": sentence, "job": j.to_dict() if j else None})
+
+    # -- Runs (G8) ------------------------------------------------------------------------
+    @app.get("/api/window/runs")
+    def window_runs() -> dict:
+        return list_window_runs(ctx, settle=True)
+
+    @app.post("/api/window/undo")
+    def window_undo(req: UndoRequest) -> dict:
+        from ..engine import EngineError, undo_run
+        from ..journal import REVERTED
+
+        state, sentence = ctx.library_state()
+        if state != "ready":
+            raise HTTPException(409, sentence)
+        runs = list_window_runs(ctx, settle=False)["runs"]
+        newest = next((r for r in runs if r["undoable"]), None)
+        if newest is None or newest["run_id"] != req.run_id:
+            raise HTTPException(409, "Only the newest run can be undone from here. Undo the newer runs first.")
+        lock = app.state.librarian.apply_lock
+        if not lock.acquire(blocking=False):
+            raise HTTPException(409, "Another change is being applied. Wait for it to finish, then try again.")
+        try:
+            j = undo_run(req.run_id, ctx.runs_dir(), library_root=ctx.library, rb_live=ctx.rb_live,
+                         rb_probes=ctx.probes)
+        except EngineError as exc:
+            raise HTTPException(409, f"The undo did not run: {exc}")
+        finally:
+            lock.release()
+        back = sum(1 for a in j.actions if a.status == REVERTED)
+        return {"run_id": j.run_id, "status": j.status,
+                "message": f"Undone: {back} file{'s' if back != 1 else ''} put back."}
+
+    # -- Quit (G9) ------------------------------------------------------------------------
+    @app.post("/api/quit")
+    def quit_app() -> dict:
+        if ctx.jobs.busy():
+            raise HTTPException(409, "A job is still running. Wait for it to finish (or cancel it), then quit.")
+        if ctx.quit is None:
+            raise HTTPException(409, "This copy of the librarian was not started by the app, so it cannot quit itself.")
+        ctx.quit()
+        return {"message": "Librarian has stopped. You can close this tab."}
+
+
+def settings_mod_no_rb() -> str:
+    from .rbfacts import NO_LIBRARY
+
+    return NO_LIBRARY
+
+
+# --- the old doors (G7) --------------------------------------------------------------------
+def old_door_refusal(ctx: WindowContext | None, plan) -> str | None:
+    """A plain refusal when a plan from an old page would move a file Rekordbox
+    knows without updating Rekordbox (``rekordbox_db``), else None."""
+    if ctx is None or plan.rekordbox_db:
+        return None
+    known = [a.src for a in plan.actions if ctx.facts.knows(a.src) is not None]
+    if not known:
+        return None
+    n = len(known)
+    return (f"Rekordbox knows {n} of the file{'s' if n != 1 else ''} this would move (for example "
+            f"{Path(known[0]).name}). This page cannot update Rekordbox, so moving them would leave "
+            "Rekordbox pointing at missing files. Nothing was changed. Untick those rows, or use the "
+            "New music and Duplicates pages when they arrive: they move files and update Rekordbox together.")

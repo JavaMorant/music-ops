@@ -130,6 +130,11 @@ ALLOWED: dict[tuple[str, str, str], tuple[int, str]] = {
         1,
         "atomic write of the set-plan store's own JSON/text file from its .tmp sibling",
     ),
+    ("window/settings.py", "save", "os.replace"): (
+        1,
+        "atomic write of the window's own config.json (Application Support) from its .tmp "
+        "sibling; never audio, never a database",
+    ),
     ("rekordbox_sync.py", "backup_db", "shutil.copy2"): (
         1,
         "copies rekordbox master.db* files OUT to a backup folder the caller names; "

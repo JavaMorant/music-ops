@@ -73,8 +73,10 @@ def test_setplan_page_served_and_navs_link_it(tmp_path):
     assert "<title>setplan — librarian</title>" in r.text
     assert 'id="spForm"' in r.text and 'id="spOut"' in r.text
     assert "--raised" in r.text                      # design tokens present
-    for page in ("/", "/pulse.html", "/dedupe.html"):
-        assert "setplan.html" in client.get(page).text
+    # One shared navigation (nav.js) on every page links Sets (the set builder).
+    assert "/setplan.html" in client.get("/nav.js").text
+    for page in ("/", "/home.html", "/runs.html", "/pulse.html", "/setplan.html", "/dedupe.html", "/index.html"):
+        assert '<script src="/nav.js"></script>' in client.get(page).text, page
 
 
 def test_setplan_page_has_no_js_string_sinks(tmp_path):

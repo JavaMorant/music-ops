@@ -1,0 +1,160 @@
+"""The window's one settings file (ruling G2).
+
+``<home>/Library/Application Support/Librarian/config.json`` holds the library
+folder, the folders new music lands in, the holding folder and the port. On the
+first start it is written with detected defaults: the library folder is the
+folder most Rekordbox tracks live under (from a snapshot); with no Rekordbox
+library it stays unset and the folder picker asks. Nothing here defaults to
+``~/DJ``.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from collections import Counter
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable, Iterable
+
+SUPPORT_PARTS = ("Library", "Application Support", "Librarian")
+SETTINGS_NAME = "config.json"
+DEFAULT_PORT = 8791
+FORBIDDEN_PORTS = frozenset({8765})  # the old `serve` port: never the window's
+VERSION = 1
+
+
+def support_dir(home: Path) -> Path:
+    """The app's own folder under the home folder (settings, metadata cache)."""
+    return Path(home).joinpath(*SUPPORT_PARTS)
+
+
+def settings_path(home: Path) -> Path:
+    return support_dir(home) / SETTINGS_NAME
+
+
+@dataclass
+class Settings:
+    library: Path | None
+    sources: list[Path]
+    holding: Path
+    port: int = DEFAULT_PORT
+    path: Path | None = field(default=None, compare=False)
+    # A plain sentence when the file on disk could not be used as it is.
+    problem: str | None = field(default=None, compare=False)
+
+    def to_dict(self) -> dict:
+        return {
+            "version": VERSION,
+            "library": str(self.library) if self.library else None,
+            "sources": [str(s) for s in self.sources],
+            "holding": str(self.holding),
+            "port": self.port,
+        }
+
+
+def defaults(home: Path, library: Path | None = None) -> Settings:
+    home = Path(home)
+    return Settings(library=library, sources=[home / "Downloads"],
+                    holding=home / "Music" / "Librarian holding", port=DEFAULT_PORT)
+
+
+def _port(value) -> tuple[int, str | None]:
+    if isinstance(value, int) and not isinstance(value, bool) and 1024 <= value <= 65535 \
+            and value not in FORBIDDEN_PORTS:
+        return value, None
+    return DEFAULT_PORT, (f"The port in your settings ({value!r}) cannot be used, so the app "
+                          f"uses {DEFAULT_PORT}.")
+
+
+def _from_dict(home: Path, data: dict) -> Settings:
+    base = defaults(home)
+    lib = data.get("library")
+    sources = data.get("sources")
+    holding = data.get("holding")
+    port, problem = _port(data.get("port", DEFAULT_PORT))
+    return Settings(
+        library=Path(lib).expanduser() if isinstance(lib, str) and lib else None,
+        sources=[Path(s).expanduser() for s in sources if isinstance(s, str) and s]
+        if isinstance(sources, list) else base.sources,
+        holding=Path(holding).expanduser() if isinstance(holding, str) and holding else base.holding,
+        port=port,
+        problem=problem,
+    )
+
+
+def load(home: Path) -> Settings | None:
+    """The saved settings, or None when there is no settings file yet. A file that
+    cannot be read gives the defaults with ``problem`` set; the file is left alone."""
+    path = settings_path(home)
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("not a settings object")
+    except (OSError, ValueError) as exc:
+        s = defaults(home)
+        s.path = path
+        s.problem = (f"Your settings file could not be read ({type(exc).__name__}), so the app is "
+                     "using its defaults and has not changed the file. Choose your library folder again "
+                     "to save new settings.")
+        return s
+    s = _from_dict(home, data)
+    s.path = path
+    return s
+
+
+def save(settings: Settings, home: Path | None = None) -> Path:
+    """Write the settings atomically (temp file, then rename)."""
+    path = settings.path or settings_path(home)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(settings.to_dict(), indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+    settings.path = path
+    settings.problem = None
+    return path
+
+
+def detect_library(track_paths: Iterable[str], home: Path | None = None) -> Path | None:
+    """The folder most Rekordbox tracks live under: the deepest folder that holds
+    more than half of them. Never "/", "/Volumes", "/Users" or the home folder
+    itself (those are where everything lives, not a library)."""
+    counts: Counter[str] = Counter()
+    total = 0
+    for p in track_paths:
+        if not p:
+            continue
+        total += 1
+        for parent in Path(p).parents:
+            counts[str(parent)] += 1
+    if not total:
+        return None
+    too_broad = {"/", "/Volumes", "/Users"}
+    if home is not None:
+        too_broad.add(str(Path(home)))
+    best: str | None = None
+    for folder, n in counts.items():
+        if n * 2 <= total or folder in too_broad:
+            continue
+        if best is None or len(Path(folder).parts) > len(Path(best).parts):
+            best = folder
+    return Path(best) if best else None
+
+
+def load_or_create(home: Path, detect: Callable[[], Path | None] | None = None) -> tuple[Settings, bool]:
+    """The settings, creating the file with detected defaults on the first start.
+    Returns ``(settings, created)``."""
+    found = load(home)
+    if found is not None:
+        return found, False
+    library = None
+    if detect is not None:
+        try:
+            library = detect()
+        except Exception:  # detection is a convenience: the folder picker asks instead
+            library = None
+    s = defaults(home, library)
+    save(s, home)
+    return s, True

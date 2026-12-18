@@ -166,12 +166,7 @@
 <body>
 <header>
   <span class="brand">librarian</span>
-  <nav class="tabs">
-    <a class="tab" href="/"><span class="dot" style="background:#7da7ff"></span>Review</a>
-    <a class="tab" href="/pulse.html"><span class="dot" style="background:#56d38f"></span>Pulse</a>
-    <a class="tab active" href="/dedupe.html"><span class="dot" style="background:#e5ab5b"></span>Duplicates</a>
-    <a class="tab" href="/setplan.html"><span class="dot" style="background:#b98ede"></span>Setplan</a>
-  </nav>
+  <nav class="tabs" id="nav" data-active=""></nav>
   <span class="rootlbl">working in</span>
   <select id="rootSel" class="rootsel"><option>…</option></select>
   <a id="rbHint" class="rbhint" href="/pulse.html" hidden>▶ play history → Pulse</a>
@@ -189,6 +184,7 @@
   <span id="result" class="muted"></span>
   <button id="apply" disabled>Apply merges</button>
 </div>
+<script src="/nav.js"></script>
 <script src="/workspace.js"></script>
 <script>
 "use strict";

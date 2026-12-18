@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>librarian · Home</title>
+<link rel="stylesheet" href="/window.css" />
+</head>
+<body data-ws-prompt="off">
+<header>
+  <span class="brand">librarian</span>
+  <nav class="tabs" id="nav" data-active="home"></nav>
+  <span class="spacer"></span>
+</header>
+<main>
+  <h1>Home</h1>
+  <p class="lede">Your library and Rekordbox at a glance. Nothing changes until you press Apply on a page, and every run can be undone.</p>
+  <div id="msg"></div>
+  <div id="job"></div>
+  <div class="cards">
+    <section class="card" id="rbCard"><h2>Rekordbox</h2><div class="muted">Reading…</div></section>
+    <section class="card" id="libCard"><h2>Your library</h2><div class="muted">Reading…</div></section>
+    <section class="card soon" id="newCard"><h2>New music</h2><div class="muted" id="newMsg"></div></section>
+    <section class="card soon" id="dupCard"><h2>Duplicates</h2><div class="muted" id="dupMsg"></div></section>
+  </div>
+  <div class="kicker">Last runs <span class="note"><a href="/runs.html" style="color:inherit">see all runs</a></span></div>
+  <div class="panel"><ul class="runs" id="runs"><li class="muted">Reading…</li></ul></div>
+</main>
+<script src="/nav.js"></script>
+<script src="/workspace.js"></script>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) =>
+  ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;" }[c]));
+let home = null, poll = null, guard = null;
+
+async function api(path, opts) {
+  const r = await fetch(path, opts);
+  let body = null;
+  try { body = await r.json(); } catch (e) {}
+  if (!r.ok) throw new Error((body && body.detail) || "Librarian did not answer. Reload the page.");
+  return body;
+}
+function say(kind, text) { $("msg").innerHTML = text ? `<div class="banner ${kind}">${esc(text)}</div>` : ""; }
+function when(ts) {
+  if (!ts) return "never";
+  const d = new Date(ts * 1000);
+  return d.toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+}
+
+function rbCard(rb) {
+  let body;
+  if (!rb.found) {
+    body = `<div class="big">No Rekordbox library</div><div class="muted">${esc(rb.message)}</div>`;
+  } else {
+    const badge = rb.open === true ? '<span class="badge warm">open</span>'
+      : rb.open === false ? '<span class="badge ok">closed</span>' : '<span class="badge dim">unknown</span>';
+    const g = guard == null ? '<div class="faint">Checking whether Rekordbox can be updated…</div>'
+      : guard.ok ? `<div class="muted">${esc(guard.reasons[0])}</div>`
+      : `<div class="muted">Changes that update Rekordbox are on hold:</div><ul class="reasons">${guard.reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>`;
+    body = `<div class="row"><span class="big">${rb.tracks.toLocaleString()} tracks · ${rb.playlists.toLocaleString()} playlists</span>${badge}</div>
+      <div class="muted">${esc(rb.message)} Last read ${esc(when(rb.read_at))}.</div>${g}`;
+  }
+  $("rbCard").innerHTML = `<h2>Rekordbox</h2>${body}
+    <div class="actions">
+      <button class="secondary small" id="rbRefresh" ${rb.found ? "" : "disabled"}>Refresh</button>
+      <button class="secondary small" id="rbGuard" ${rb.found ? "" : "disabled"}>Check again</button>
+    </div>`;
+  $("rbRefresh").onclick = () => startJob("/api/rekordbox/refresh");
+  $("rbGuard").onclick = loadGuard;
+}
+
+function libCard(lib) {
+  let body, act = "";
+  if (lib.state === "unset") {
+    body = `<div class="big">No library chosen</div><div class="muted">${esc(lib.message)}</div>`;
+    act = '<button class="small" id="libChoose">Choose folder</button>';
+  } else if (lib.state === "away") {
+    body = `<div class="big">Library not plugged in</div><div class="banner warm" style="margin:0">${esc(lib.message)}</div>
+      <div class="mono faint">${esc(lib.path)}</div>`;
+    act = `<button class="secondary small" disabled title="${esc(lib.message)}">Check library</button>
+      <span class="faint">${esc(lib.message)}</span>`;
+  } else {
+    const c = lib.check;
+    const counts = c ? `<div class="muted">${c.tracks.toLocaleString()} track files${c.cloud_only
+        ? ` · ${c.cloud_only.toLocaleString()} in iCloud, not on this Mac (left alone)` : ""}. Checked ${esc(when(c.checked_at))}.</div>`
+      : '<div class="faint">Press Check library to count the track files.</div>';
+    body = `<div class="big mono" style="font-size:13.5px">${esc(lib.path)}</div>${counts}`;
+    act = '<button class="secondary small" id="libCheck">Check library</button>'
+      + '<button class="secondary small" id="libChoose">Change folder</button>';
+  }
+  $("libCard").innerHTML = `<h2>Your library</h2>${body}<div class="actions">${act}</div>`;
+  if ($("libChoose")) $("libChoose").onclick = () => window.Workspace && window.Workspace.choose();
+  if ($("libCheck")) $("libCheck").onclick = () => startJob("/api/library/check");
+}
+
+function runsList(runs, msg) {
+  if (!runs.length) { $("runs").innerHTML = `<li class="muted">${esc(msg || "No runs yet.")}</li>`; return; }
+  $("runs").innerHTML = runs.map((r) => `<li>
+      <span class="when">${esc(r.when)}</span>
+      <span class="body"><div class="what">${esc(r.what)}</div>
+        <div class="muted">${esc(r.status_words)}${r.rekordbox ? " " + esc(r.rekordbox) : ""}</div></span>
+      ${r.undoable ? `<button class="secondary small" data-undo="${esc(r.run_id)}">Undo</button>` : ""}
+    </li>`).join("");
+  document.querySelectorAll("[data-undo]").forEach((b) => { b.onclick = () => undo(b.dataset.undo); });
+}
+
+function jobStrip(j) {
+  if (!j || (j.state !== "running" && j.state !== "queued")) {
+    $("job").innerHTML = "";
+    if (j && j.state === "failed") say("bad", `${j.title}: ${j.error}`);
+    return false;
+  }
+  const p = j.progress, pct = p.total ? Math.round(100 * p.done / p.total) : 0;
+  $("job").innerHTML = `<div class="panel"><div class="row"><b>${esc(j.title)}</b>
+      <span class="muted">${esc(p.label)}${p.total ? ` · ${p.done} of ${p.total}` : ""}</span><span class="spacer"></span>
+      ${j.cancellable ? `<button class="secondary small" id="jobCancel" ${j.cancel_asked ? "disabled" : ""}>${j.cancel_asked ? "Stopping…" : "Cancel"}</button>`
+        : '<span class="faint">This change is being applied and cannot be stopped now.</span>'}</div>
+      <div class="bar" style="margin-top:10px"><span style="width:${pct}%"></span></div></div>`;
+  if ($("jobCancel")) $("jobCancel").onclick = async () => {
+    try { await api(`/api/jobs/${j.id}/cancel`, { method: "POST" }); } catch (e) { say("bad", e.message); }
+  };
+  return true;
+}
+
+async function watchJob() {
+  clearTimeout(poll);
+  try {
+    const { job } = await api("/api/jobs/current");
+    if (jobStrip(job)) { poll = setTimeout(watchJob, 400); return; }
+    if (job && job.state === "cancelled") say("warm", `${job.title}: cancelled. Nothing more was done.`);
+    await load();
+  } catch (e) { say("bad", e.message); }
+}
+
+async function startJob(path) {
+  try { await api(path, { method: "POST" }); say("", ""); watchJob(); }
+  catch (e) { say("bad", e.message); }
+}
+
+async function undo(runId) {
+  if (!confirm("Undo this run? Every file it moved goes back where it was.")) return;
+  try { const r = await api("/api/window/undo", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ run_id: runId }) }); say("ok", r.message); load(); }
+  catch (e) { say("bad", e.message); }
+}
+
+async function loadGuard() {
+  if (!home || !home.rekordbox.found) return;
+  guard = null; rbCard(home.rekordbox);
+  try { guard = await api("/api/rekordbox/guard"); } catch (e) { guard = { ok: false, reasons: [e.message] }; }
+  rbCard(home.rekordbox);
+}
+
+async function load() {
+  try { home = await api("/api/home"); }
+  catch (e) { say("bad", e.message); return; }
+  if (home.settings_problem) say("warm", home.settings_problem);
+  rbCard(home.rekordbox);
+  libCard(home.library);
+  $("newMsg").textContent = home.new_music.message;
+  $("dupMsg").textContent = home.duplicates.message;
+  runsList(home.runs, home.runs_message);
+  if (home.library.state === "unset" && !sessionStorage.getItem("lib-asked")) {
+    sessionStorage.setItem("lib-asked", "1");
+    window.Workspace && window.Workspace.choose();
+  }
+}
+
+load().then(() => { loadGuard(); watchJob(); });
+</script>
+</body>
+</html>
