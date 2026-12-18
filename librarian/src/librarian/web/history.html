@@ -12,7 +12,7 @@
   .seg button { background:transparent; color:var(--dim); box-shadow:none; padding:5px 12px; font-size:12.5px; }
   .seg button:hover:not(:disabled) { color:var(--text); filter:none; }
   .seg button.on { color:var(--text); background:var(--raised); box-shadow:var(--shadow-1); }
-  .note { border-left:3px solid var(--cold); padding:9px 14px; background:rgba(116,184,216,.07);
+  .hnote { border-left:3px solid var(--cold); padding:9px 14px; background:rgba(116,184,216,.07);
     border-radius:0 var(--r-sm) var(--r-sm) 0; color:var(--text); font-size:13px; margin:0 0 14px; }
   .views { margin:22px 0 12px; }
   .hbar { display:grid; grid-template-columns:minmax(120px,220px) 1fr 64px 58px; gap:10px; align-items:center;
@@ -48,7 +48,7 @@
   <h1>History</h1>
   <p class="lede">What you have played, from the history Rekordbox keeps. This page only reads: it changes nothing in Rekordbox or in your library.</p>
   <div id="msg"></div>
-  <div class="note" id="note" hidden></div>
+  <div class="hnote" id="note" hidden></div>
   <div class="row" id="pick" hidden>
     <span class="muted">Show</span>
     <span class="seg" id="windows"></span>
@@ -161,10 +161,10 @@ function most(d) {
   if (!rows.length) { $("view").innerHTML = '<div class="panel muted">Nothing was played in these sessions.</div>'; return; }
   const top = rows[0].plays || 1;
   $("view").innerHTML = `<div class="panel">
-    <h3>Most played</h3><p class="sub">Times played in ${esc(windowWords())}, then the play count Rekordbox has kept since June 2026. The top ${rows.length} are shown.</p>
+    <h3>Most played</h3><p class="sub">Times played in ${esc(windowWords())}, then Rekordbox's own play count for the track. ${rows.length < 50 ? "Every track played in them is listed." : `The top ${rows.length} are shown.`}</p>
     <table><thead><tr><th style="width:36px">#</th><th>Track</th><th class="num" style="width:120px">Played</th>
-      <th class="num" style="width:84px">Sessions</th><th class="num" style="width:96px">Play count</th>
-      <th style="width:150px">Genre</th><th class="num" style="width:64px">BPM</th><th style="width:56px">Key</th></tr></thead>
+      <th class="num" style="width:84px">Sessions</th><th class="num" style="width:110px">Play count</th>
+      <th style="width:150px">Genre</th><th class="num" style="width:72px">BPM</th><th style="width:60px">Key</th></tr></thead>
     <tbody>${rows.map((t, i) => `<tr><td class="faint">${i + 1}</td><td>${trackCell(t)}</td>
       <td class="num">${t.plays}<span class="mini" style="width:${Math.max(3, Math.round(40 * t.plays / top))}px"></span></td>
       <td class="num">${t.sessions}</td><td class="num">${t.counter}</td><td>${esc(t.genre || "")}</td>
@@ -174,7 +174,7 @@ function most(d) {
 function trendTable(rows, empty) {
   if (!rows.length) return `<div class="muted">${esc(empty)}</div>`;
   return `<table><thead><tr><th>Track</th><th class="num" style="width:110px">Last 10</th><th class="num" style="width:110px">20 before</th>
-    <th style="width:130px">Genre</th><th class="num" style="width:56px">BPM</th><th style="width:50px">Key</th></tr></thead>
+    <th style="width:130px">Genre</th><th class="num" style="width:72px">BPM</th><th style="width:60px">Key</th></tr></thead>
     <tbody>${rows.map((t) => `<tr><td>${trackCell(t)}</td>
       <td class="num">${count(t.recent_plays, "play")}<div class="faint">${count(t.recent_sessions, "session")}</div></td>
       <td class="num">${count(t.before_plays, "play")}<div class="faint">${count(t.before_sessions, "session")}</div></td>
@@ -225,8 +225,8 @@ async function open(tr) {
   try { d = await api(`/api/history/sessions/${encodeURIComponent(openId)}`); }
   catch (e) { inside.innerHTML = `<td colspan="5" class="muted">${esc(e.message)}</td>`; return; }
   inside.innerHTML = `<td colspan="5"><table><thead><tr><th style="width:36px">#</th><th>Track</th>
-    <th class="num" style="width:64px">BPM</th><th style="width:56px">Key</th><th style="width:150px">Genre</th>
-    <th class="num" style="width:60px">Length</th></tr></thead>
+    <th class="num" style="width:72px">BPM</th><th style="width:60px">Key</th><th style="width:150px">Genre</th>
+    <th class="num" style="width:76px">Length</th></tr></thead>
     <tbody>${d.tracks.map((t) => `<tr><td class="faint">${t.n}</td><td>${trackCell(t)}</td><td class="num">${bpm(t.tempo)}</td>
       <td>${esc(t.key || "")}</td><td>${esc(t.genre || "")}</td><td class="num">${len(t.length)}</td></tr>`).join("")}</tbody></table></td>`;
 }
@@ -256,11 +256,11 @@ function fresh(d) {
     return;
   }
   $("view").innerHTML = `<div class="panel">
-    <h3>Not played yet</h3><p class="sub">${count(d.count, "track")} in your library that you have never played, newest first, by genre. ${esc(d.note)}</p>
+    <h3>Not played yet</h3><p class="sub">${count(d.count, "track")} in your library that you have not played yet, newest first, by genre. ${esc(d.note)}</p>
     ${d.groups.map((g, i) => `<details class="group"${i === 0 ? " open" : ""} style="margin-top:10px"><summary><h2>${esc(g.genre)} <span class="n">${g.count.toLocaleString()}</span>
       <span class="note">newest ${esc(day(g.newest))}</span></h2></summary>
-      <table><thead><tr><th>Track</th><th style="width:120px">Got it</th><th class="num" style="width:64px">BPM</th>
-        <th style="width:56px">Key</th><th class="num" style="width:60px">Length</th></tr></thead>
+      <table><thead><tr><th>Track</th><th style="width:120px">Got it</th><th class="num" style="width:72px">BPM</th>
+        <th style="width:60px">Key</th><th class="num" style="width:76px">Length</th></tr></thead>
       <tbody>${g.tracks.map((t) => `<tr><td>${trackCell(t)}</td><td>${esc(day(t.got))}</td><td class="num">${bpm(t.tempo)}</td>
         <td>${esc(t.key || "")}</td><td class="num">${len(t.length)}</td></tr>`).join("")}
       ${g.more ? `<tr><td colspan="5" class="faint">and ${count(g.more, "more track")}</td></tr>` : ""}</tbody></table></details>`).join("")}</div>`;
