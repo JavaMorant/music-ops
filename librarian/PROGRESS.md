@@ -2,6 +2,41 @@
 
 Newest first. Times come from the clock.
 
+## Fri 18 Dec 2026 11:38: Sets and History built and reviewed; "nothing left behind" reviewed, in its fix round
+
+- Sets and History: `feat/librarian-sets-history` at 993b484, pushed (run `wf_342a18be-882`: two builders, one
+  review, a fix round; 1034 passed, 3 skipped, 2 expected failures). History reads Rekordbox snapshots only and counts
+  in sessions; on a copy of his database it finds 39 sessions, 592 plays and 71 empty lists, as the scout did. Sets
+  proposes from Rekordbox's own tempo and key (8,367 candidates on his copy; a 90-minute set in 1 to 5 seconds), with
+  lock, swap, remove and propose again, and writes a playlist through the two reviewed edits. The review's two
+  must-fix findings are fixed: a set is never written into a playlist Rekordbox keeps marked deleted, and a set-aside
+  copy is never proposed. The Dock icon's script is on the same branch (f279682). Screenshots:
+  `~/dev/librarian-build/out/window/sets-history/`.
+- Four rulings followed that review (`sets-history-rulings.md`, last section) and are being built now (run
+  `wf_9f5bfa6f-950`): which entry a recording is used through, when it counts as in his library, its genre (his
+  filing), and one version of a song per set read widely.
+- "Nothing left behind" (run `wf_722d8f09-e56`): the writer half and the pages are built on `feat/librarian-window`
+  (edits 8, 9 and 10 with their undo; the same-audio check; the rules on New music and Duplicates). The independent
+  review ran 48 real kill points and 15 undo states, all clean, and failed it on two findings: a cue added in
+  Rekordbox after the preview was still left behind at apply; and the engine trusted a plan's proof of "same audio"
+  without checking the bytes. Rulings written (`window-rulings.md`, "After the review of nothing left behind": the
+  engine proves the audio itself before anything moves; nothing may change after the preview). The fix round and the
+  words pass are running.
+- Ready to start when that run ends (`~/dev/librarian-build/work/ruled-merge.js`): one builder for those rulings and
+  the first-run latch (G14: no page can change anything before the first supervised run), then one builder merges the
+  Sets and History branch into the window branch. Then the lead's checks and the safety gate (Fable) on the merged
+  branch, fixes, and the merge into `main`.
+
+| Target | What | State |
+|---|---|---|
+| Sat 19 Dec | Duplicate rules (versions, non-Latin titles, length) | done, on main (17 Dec) |
+| Tue 22 Dec | Rekordbox writer, proven on copies, then one real run with him watching | on main (18 Dec); the real run waits for him and the SSD |
+| Sun 27 Dec | The window: new music in and duplicates, from a double-click | built; "nothing left behind" in its fix round; then the latch, the merge and the safety gate |
+| Wed 30 Dec | Sets written into Rekordbox; history reading safe copies | built and reviewed on test data (18 Dec); to be merged and gated with the rest |
+| Thu 31 Dec | He runs the whole loop | needs him, the SSD and the first supervised run |
+
+ETA to full completion: Thu 31 Dec 2026.
+
 ## Fri 18 Dec 2026 09:52: fix round 2 done; "nothing left behind" building; Sets and History ruled, starting next
 
 - Fix round 2 is on `feat/librarian-window` at d77dd58, pushed. The lead's own run of the suite: 982 passed, 3 skipped,
