@@ -104,15 +104,15 @@ ALLOWED: dict[tuple[str, str, str], tuple[int, str]] = {
         1,
         "copies each at-risk file INTO this run's own new backup folder; the source is untouched",
     ),
-    ("engine.py", "apply_plan", "shutil.copy2"): (
+    ("engine.py", "_apply_plan", "shutil.copy2"): (
         1,
         "copies the rekordbox XML to <run_dir>/rekordbox.orig.xml before any move; source untouched",
     ),
-    ("engine.py", "undo_run", "shutil.copy2"): (
+    ("engine.py", "_undo_run", "shutil.copy2"): (
         1,
         "undo copies the run's rekordbox XML backup to a tool-named .librarian-restore-tmp",
     ),
-    ("engine.py", "undo_run", "os.replace"): (
+    ("engine.py", "_undo_run", "os.replace"): (
         1,
         "undo puts back the rekordbox XML this run rewrote (only if journal says "
         "rewritten), from its own backup; an XML, never audio",

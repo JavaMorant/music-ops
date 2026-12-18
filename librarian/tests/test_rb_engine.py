@@ -7,6 +7,7 @@ SQL after a run, as Rekordbox does at launch, hourly and on stick plug-in.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -687,3 +688,102 @@ def test_undo_of_a_run_that_never_swapped_keeps_a_file_that_cannot_go_back(lib, 
     with pytest.raises(EngineError, match="already been undone"):
         _undo(undone, runs, live)
     assert tree_digest(lib) == after
+
+
+# --- gate step 2: one lock between processes (M2; W10) -------------------------------------------
+BUSY = "Another librarian run is updating Rekordbox right now. Wait for it to finish, then try again."
+
+
+@pytest.fixture
+def held(live):
+    """The live database's lock, held as another process holds it: on an open file
+    description of its own (flock locks conflict between descriptions)."""
+    import fcntl
+
+    path = rb_run.lock_path(live)
+    assert path.parent != live.parent and "Librarian" in path.parts  # never beside master.db
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    yield fd
+    with contextlib.suppress(OSError):
+        os.close(fd)
+
+
+def _lock_is_free(live) -> bool:
+    import fcntl
+
+    fd = os.open(rb_run.lock_path(live), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except BlockingIOError:
+        return False
+    finally:
+        os.close(fd)
+
+
+def test_apply_refuses_while_another_process_holds_the_lock(lib, live, runs, held):
+    before, live_hash = tree_digest(lib), rb_db.sha256_file(live)
+    with pytest.raises(EngineError) as exc:
+        _apply(_plan(lib), runs, live)
+    assert str(exc.value) == BUSY and not isinstance(exc.value, PartialApplyError)
+    assert tree_digest(lib) == before and rb_db.sha256_file(live) == live_hash
+    assert list_runs(runs) == []
+    os.close(held)
+    assert _apply(_plan(lib), runs, live).status == APPLIED
+    assert _lock_is_free(live)  # held only until apply returns
+
+
+def test_undo_refuses_while_another_process_holds_the_lock(lib, live, runs):
+    import fcntl
+
+    journal = _apply(_plan(lib), runs, live)
+    after_run, files = rb_db.sha256_file(live), tree_digest(lib)
+    fd = os.open(rb_run.lock_path(live), os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    try:
+        with pytest.raises(EngineError) as exc:
+            _undo(journal, runs, live)
+        assert str(exc.value) == BUSY and not isinstance(exc.value, UndoPartialError)
+    finally:
+        os.close(fd)
+    assert rb_db.sha256_file(live) == after_run and tree_digest(lib) == files
+    assert not load_journal(journal.run_dir).rekordbox_db.get("undos")
+    assert _undo(journal, runs, live).status == UNDONE
+    assert _lock_is_free(live)
+
+
+def test_settling_leaves_a_run_that_is_still_working_alone(lib, live, runs):
+    """A second command must not settle a run in flight ("not swapped: press Undo")."""
+    import fcntl
+
+    journal = _apply(_plan(lib, edits=False), runs, live)
+    journal.rekordbox_db["outcome"], journal.status = None, "applying"  # as while it works
+    write_journal(journal)
+    fd = os.open(rb_run.lock_path(live), os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    try:
+        msgs = rb_run.settle_unfinished(runs, live=live)
+        assert msgs and "running now" in msgs[0] and "Undo" not in msgs[0]
+        assert load_journal(journal.run_dir).rekordbox_db["outcome"] is None
+        assert rb_run.running_now(live) is True
+        # A file-only run elsewhere still goes ahead, and leaves that run alone too.
+        plan = Plan(library_root=lib, actions=[Action(MOVE, lib / "c.mp3", lib / "m" / "c.mp3", "x")])
+        notices: list = []
+        apply_plan(plan, lib.parent / "file-only-runs", rb_live=live, notices=notices)
+        assert any("running now" in n for n in notices)
+        assert load_journal(journal.run_dir).rekordbox_db["outcome"] is None
+    finally:
+        os.close(fd)
+    assert rb_run.running_now(live) is False
+    assert rb_run.settle_unfinished(runs, live=live)  # settled once it has finished
+    assert load_journal(journal.run_dir).rekordbox_db["outcome"] == "swapped"
+
+
+def test_the_lock_is_released_when_a_run_fails(lib, live, runs, monkeypatch):
+    monkeypatch.setattr(rb_db.DbRun, "verify", lambda self, moved=(): (_ for _ in ()).throw(
+        rb_db.RbNotSwapped("simulated")))
+    with pytest.raises(PartialApplyError):
+        _apply(_plan(lib), runs, live)
+    assert _lock_is_free(live)

@@ -14,6 +14,7 @@ of it is built around the safety invariants:
 
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
 import unicodedata
@@ -283,6 +284,18 @@ def apply_plan(plan: Plan, runs_dir: Path, *, backup: bool = True, full_backup: 
     preflight(plan)
     from . import rb_run
 
+    if plan.rekordbox_db:  # one database run at a time, between processes, until it returns
+        with rb_run.locked(rb_run.locate(rb_live)):
+            return _apply_plan(plan, runs_dir, backup=backup, full_backup=full_backup, rb_live=rb_live,
+                               rb_probes=rb_probes, notices=notices)
+    return _apply_plan(plan, runs_dir, backup=backup, full_backup=full_backup, rb_live=rb_live,
+                       rb_probes=rb_probes, notices=notices)
+
+
+def _apply_plan(plan: Plan, runs_dir: Path, *, backup: bool, full_backup: bool, rb_live, rb_probes,
+                notices) -> Journal:
+    from . import rb_run
+
     found = rb_run.settle_before(runs_dir, plan.library_root, live=rb_live)  # W10, before any run
     if notices is not None:
         notices.extend(found)
@@ -451,6 +464,23 @@ def undo_run(run_id: str, runs_dir: Path, *, library_root: Path | None = None,
     if not (run_dir / "journal.json").exists():
         raise EngineError(f"no run found with id {run_id} under {runs_dir}")
 
+    from . import rb_run
+
+    lock = contextlib.nullcontext()
+    if load_journal(run_dir).rekordbox_db is not None:
+        try:
+            live_db = rb_run.locate(rb_live)
+        except EngineError:  # no library: nothing of Rekordbox's can be touched (settling says so)
+            live_db = None
+        if live_db is not None:  # one database run at a time, between processes, until it returns
+            lock = rb_run.locked(live_db)
+    with lock:
+        return _undo_run(run_id, runs_dir, run_dir, library_root=library_root, rb_live=rb_live,
+                         rb_probes=rb_probes, notices=notices)
+
+
+def _undo_run(run_id: str, runs_dir: Path, run_dir: Path, *, library_root, rb_live, rb_probes,
+              notices) -> Journal:
     from . import rb_run, rb_undo
 
     found = rb_run.settle_unfinished(runs_dir, live=rb_live)  # W10, before any undo

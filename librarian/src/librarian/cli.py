@@ -741,14 +741,25 @@ def runs(
     if not journals:
         typer.echo(f"No runs recorded under {rd}.")
         return
+    busy = None
     for j in journals:
         n = len(j.actions)
         marker = "✓" if j.status == APPLIED else ("↺" if j.status == "undone" else "…")
         db = ""
         if j.rekordbox_db is not None:
-            db = f"  rekordbox: {j.rekordbox_db.get('outcome') or 'unsettled'}"
-            last = (j.rekordbox_db.get("undos") or [{}])[-1].get("outcome")
-            db += f", undo {last}" if last else ""
+            last_undo = (j.rekordbox_db.get("undos") or [{}])[-1]
+            unsettled = j.rekordbox_db.get("outcome") is None or (
+                j.rekordbox_db.get("undos") and last_undo.get("outcome") is None)
+            if unsettled and busy is None:
+                from . import rb_run
+
+                busy = rb_run.running_now()  # another command holds the library's lock
+            if unsettled and busy:
+                db = "  rekordbox: running now"
+            else:
+                db = f"  rekordbox: {j.rekordbox_db.get('outcome') or 'unsettled'}"
+                last = last_undo.get("outcome")
+                db += f", undo {last}" if last else ""
         typer.echo(f"{marker} {j.run_id}  {j.status:8}  {n} actions  {j.library_root}{db}")
 
 

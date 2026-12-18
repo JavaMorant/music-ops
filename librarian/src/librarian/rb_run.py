@@ -14,11 +14,17 @@ swap (``DbApply.finish``).
 
 from __future__ import annotations
 
+import contextlib
+import fcntl
+import hashlib
+import os
+import threading
 import time
+import unicodedata
 from pathlib import Path
 
 from . import rb_db, rb_undo
-from .journal import APPLIED, DONE, REVERTED, UNDONE, Journal, list_runs, write_journal
+from .journal import APPLIED, DONE, REVERTED, UNDONE, Journal, list_runs, load_journal, write_journal
 from .paths import db_runs_dir
 from .rb_db import OUT_NOT_SWAPPED, OUT_SWAPPED, OUT_UNDO_PARTIAL, DbRun, Relink, fold
 from .rb_probes import Probes, real_probes
@@ -38,6 +44,76 @@ def locate(live: Path | None) -> Path:
     if found is None:
         raise _engine_error("No Rekordbox library was found on this Mac, so nothing was changed.")
     return found
+
+
+BUSY = "Another librarian run is updating Rekordbox right now. Wait for it to finish, then try again."
+_HELD = threading.local()  # lock paths this thread holds (apply settles inside its own lock)
+
+
+def lock_path(live_db: Path) -> Path:
+    """The one lock file for a live database (W10 and the swap's safety): on the internal
+    disk, in the tool's own folder, named from the database's real path; never beside it."""
+    real = unicodedata.normalize("NFC", os.path.realpath(live_db)).casefold()
+    name = "rekordbox-" + hashlib.sha256(real.encode()).hexdigest()[:16] + ".lock"
+    return Path.home() / "Library" / "Application Support" / "Librarian" / "locks" / name
+
+
+class Busy(Exception):
+    """Another process holds the live database's lock."""
+
+
+@contextlib.contextmanager
+def db_lock(live_db: Path):
+    """One exclusive, non-blocking flock for the live database, held until the block ends.
+    Raises Busy when another process (or thread) holds it; re-entrant in this thread."""
+    path = lock_path(live_db)
+    held = getattr(_HELD, "paths", None)
+    if held is None:
+        held = _HELD.paths = set()
+    if path in held:
+        yield
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(fd)
+        raise Busy(BUSY) from None
+    held.add(path)
+    try:
+        yield
+    finally:
+        held.discard(path)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
+
+
+@contextlib.contextmanager
+def locked(live_db: Path):
+    """``db_lock`` for apply and undo: a held lock is the plain refusal."""
+    stack = contextlib.ExitStack()
+    try:
+        stack.enter_context(db_lock(live_db))
+    except Busy:
+        raise _engine_error(BUSY) from None
+    with stack:
+        yield
+
+
+def running_now(live: Path | None = None) -> bool:
+    """True while another librarian command holds the live database's lock."""
+    try:
+        live_db = locate(live)
+    except Exception:
+        return False
+    try:
+        with db_lock(live_db):
+            return False
+    except Busy:
+        return True
 
 
 def plan_edits(plan) -> list:
@@ -167,6 +243,21 @@ def settle_unfinished(runs_dir: Path, *, live: Path | None = None) -> list[str]:
         except Exception as exc:  # never a refusal for good: report it and carry on
             messages.append(f"Run {journal.run_id} is unfinished and could not be settled: {exc}")
             continue
+        try:
+            with db_lock(live_db):  # never a run that another command is still working on
+                messages += _settle_one(journal.run_dir, live_db)
+        except Busy:
+            messages.append(f"Run {journal.run_id} is running now in another librarian command; "
+                            "it was left alone. Wait for it to finish.")
+    return messages
+
+
+def _settle_one(run_dir: Path, live_db: Path) -> list[str]:
+    """Settle one journal, read again under the lock (it may have finished meanwhile)."""
+    messages: list[str] = []
+    journal = load_journal(run_dir)
+    open_ = [s for s in _sections(journal) if s.get("outcome") is None]
+    if open_:
         for s in open_:
             if s.get("live_db") and fold(s["live_db"]) != fold(live_db):
                 messages.append(f"Run {journal.run_id} belongs to another Rekordbox library "

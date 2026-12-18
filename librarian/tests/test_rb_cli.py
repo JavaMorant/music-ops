@@ -172,3 +172,36 @@ def test_apply_and_undo_say_what_settling_found(live, lib, plan_file, tmp_path):
     r = runner.invoke(app, ["undo", second, "--library", str(lib)])
     assert r.exit_code == 0, r.output
     assert f"Run {second}: The swap happened; recorded as applied." in r.output
+
+
+def test_a_second_window_while_a_run_is_working(live, lib, plan_file):
+    """Gate must-fix 2: while another process holds the live database's lock, `runs`
+    shows that run as running now and does not settle it; apply and undo refuse."""
+    import fcntl
+
+    from librarian.journal import load_journal
+
+    r = runner.invoke(app, ["apply", str(plan_file)])
+    assert r.exit_code == 0, r.output
+    run_id = _unfinish_last_run(lib)  # as it looks while its process still works
+    fd = os.open(rb_run.lock_path(live), os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    busy = "Another librarian run is updating Rekordbox right now. Wait for it to finish, then try again."
+    try:
+        r = runner.invoke(app, ["runs", "--library", str(lib)])
+        assert r.exit_code == 0 and "rekordbox: running now" in r.output
+        assert "press Undo" not in r.output and "Nothing was swapped" not in r.output
+        assert load_journal(db_runs_dir(lib) / run_id).rekordbox_db["outcome"] is None
+        r = runner.invoke(app, ["undo", run_id, "--library", str(lib)])
+        assert r.exit_code == 1 and busy in r.output
+        second = Plan(library_root=lib, actions=[], rekordbox_db=True,
+                      rb_edits=[edit_to_dict(CreatePlaylist("Second"))])
+        p2 = plan_file.with_name("plan2.json")
+        p2.write_text(json.dumps(second.to_dict()))
+        r = runner.invoke(app, ["apply", str(p2)])
+        assert r.exit_code == 1 and busy in r.output
+    finally:
+        os.close(fd)
+    assert load_journal(db_runs_dir(lib) / run_id).rekordbox_db["outcome"] is None
+    r = runner.invoke(app, ["runs", "--library", str(lib)])
+    assert "rekordbox: swapped" in r.output and "running now" not in r.output
