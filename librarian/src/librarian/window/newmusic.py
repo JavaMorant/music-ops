@@ -31,6 +31,7 @@ from ..paths import AUDIO_EXTS, collision_free, norm_key
 from .libindex import Genres, LibraryIndex, file_info, genre_folder, song_key
 from .clearing import BLOCK, CLEAR_BLOCK, TAKE, decide
 from .metacache import is_cloud_only
+from .words import plain_reason
 
 # --- what each file is (N2) ---------------------------------------------------------------------
 TRACK_EXTS = frozenset({".mp3", ".m4a", ".wav", ".aif", ".aiff", ".flac"})
@@ -533,7 +534,8 @@ def scan_new_music(*, sources: list[Path], library: Path, holding: Path | None, 
                     None)
         if review:
             r.group, r.library_match, r.lib_copy = POSSIBLE, str(review[0].path), review[0]
-            r.reason = f"Maybe the same as {review[0].path.name} in your library: {_plain_review(review[1])}."
+            r.reason = (f"Maybe the same as {review[0].path.name} in your library: "
+                        f"{_plain_review(review[1], mine, _length(review[0].info))}.")
         elif twin is not None:  # N3b: the same length, a name that differs by a word: his eye
             r.group, r.library_match, r.lib_copy = POSSIBLE, str(twin.path), twin
             r.reason = (f"Maybe the same as {twin.path.name} in your library: the same length, but the names "
@@ -584,8 +586,9 @@ def scan_new_music(*, sources: list[Path], library: Path, holding: Path | None, 
     return scan
 
 
-def _plain_review(reason: str) -> str:
-    return reason.removeprefix("possible duplicate: ")
+def _plain_review(reason: str, mine: float | None = None, theirs: float | None = None) -> str:
+    """The rules' reason in plain words: "this one is 7 seconds longer" (G10)."""
+    return plain_reason(reason, first=("your library copy", theirs), second=("this one", mine))
 
 
 # --- where it goes (N5) -----------------------------------------------------------------------------

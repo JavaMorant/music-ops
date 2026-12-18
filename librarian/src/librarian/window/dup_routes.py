@@ -24,6 +24,7 @@ from . import filing, setaside
 from .duplicates import DupError, choose_keeper, preview, scan_duplicates, tick_copy, tick_pair
 from .jobs import JobBusy
 from .nm_routes import ensure_index
+from .words import size_words
 
 _LOCK = threading.Lock()  # one change to the last scan at a time
 
@@ -40,13 +41,6 @@ def scan_job(ctx, *, rebuild: bool = False):
     return run
 
 
-def _size(n: int) -> str:
-    for unit, div in (("GB", 1 << 30), ("MB", 1 << 20), ("KB", 1 << 10)):
-        if n >= div:
-            return f"{n / div:.1f} {unit}"
-    return f"{n} bytes"
-
-
 def home_card(ctx) -> dict:
     """Home's Duplicates card: the last scan's counts."""
     scan = ctx.duplicates
@@ -58,7 +52,7 @@ def home_card(ctx) -> dict:
         msg = "No duplicates found."
     elif c["ticked"]:
         msg = (f"{c['ticked']} cop{'y' if c['ticked'] == 1 else 'ies'} ticked to set aside (never deleted), "
-               f"freeing {_size(c['freed'])}.")
+               f"freeing {size_words(c['freed'])}.")
     else:
         msg = "Nothing is ticked to set aside."
     return {"ready": True, "scanned": True, "finished": scan.finished, "counts": c, "message": msg}
@@ -151,7 +145,7 @@ def install_duplicates(app: FastAPI, ctx) -> None:
             view = {"id": pid, "scan_id": scan.id, "count": n, "size": total,
                     "items": [i.to_dict(scan) for i in items], "problems": problems,
                     "message": (f"{n} file{'s' if n != 1 else ''} would be set aside (never deleted), freeing "
-                                f"{_size(total)}." if n
+                                f"{size_words(total)}." if n
                                 else "Nothing is ticked. Tick the copies to set aside, then build the preview again."),
                     "apply": filing.apply_view(n, filing.guard_now(ctx), doing="setting aside")}
             # Kept until a tick changes or the next scan: a reopened page shows it again,

@@ -34,6 +34,7 @@ from .clearing import cues_behind, staying_entry
 from .metacache import is_cloud_only
 from .rbfacts import cues_lacking
 from .rbfacts import key as rb_key
+from .words import plain_reason
 
 APPLY_LATER = "Build the preview, then set the ticked copies aside from it."
 LINE_BOTH = "Its playlist places, plays, rating, My Tags and history move to the copy that stays."
@@ -217,26 +218,16 @@ def with_facts(info: FileInfo, meta: dict, rb: dict | None, facts_known: bool) -
 
 
 SAME_REASON = "The same recording: same artist, title and version, and the lengths match."
-_WORDS = [  # the duplicate rules' reasons, in G10 words
-    ("differs only by a credit/original-mix/year qualifier",
-     'the titles differ only by a credit, "original mix" or a year'),
-    ("audio vs video container", "one of them is a video file"),
-    ("AcoustID recordings differ or are unknown", "the audio fingerprints differ or are unknown"),
-    ("no artist and different filenames", "no artist tag, and the file names differ"),
-    ("generic title and different file sizes", "a very common title, and the file sizes differ"),
-    ("not provably the same", "not provably the same"),
-]
-
-
-def _plain(reason: str) -> str:
-    """The rules' reason for a doubtful pair, in plain words."""
-    bits = []
-    for b in reason.removeprefix("possible duplicate: ").split("; "):
-        if b.startswith("length unknown"):
-            b = "a length could not be read"
-        b = dict(_WORDS).get(b, b)
-        bits.append(b)
-    r = "; ".join(bits)
+def _plain(reason: str, first: DupFile | None = None, second: DupFile | None = None,
+           among=()) -> str:
+    """The rules' reason for a doubtful pair, in plain words; a length difference says
+    which of the two files is longer, and by how many seconds (``first``, ``second``)."""
+    def named(f: DupFile | None):
+        if f is None:
+            return None
+        twin = any(o is not f and o.name.casefold() == f.name.casefold() for o in among)
+        return (f"{f.name} (in {f.folder})" if twin else f.name), f.meta.get("length_s")
+    r = plain_reason(reason, first=named(first), second=named(second))
     return r[:1].upper() + r[1:]
 
 
@@ -318,7 +309,8 @@ def scan_duplicates(index, facts, *, progress: Callable[[int, int, str], None] =
                 b = fid(track[str(r.file.path)], r.file)
                 left[(a, b)] = _cues_left(facts, files[a].path, files[b].path)
                 left[(b, a)] = _cues_left(facts, files[b].path, files[a].path)
-                pairs.append(Pair(f"p{len(pairs) + 1}", a, b, _plain(r.reason)))
+                pairs.append(Pair(f"p{len(pairs) + 1}", a, b,
+                                  _plain(r.reason, files[a], files[b], (files[a], files[b]))))
     progress(len(buckets), len(buckets), "Done")
     return DupScan(id=uuid4().hex[:10], library=library, files=files, groups=groups, pairs=pairs,
                    twins=two_entries_one_file(facts, library), facts_known=known, compared=compared,

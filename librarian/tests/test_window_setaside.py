@@ -69,7 +69,8 @@ def test_a_whole_set_aside_run_and_its_undo_with_rekordbox(tmp_path, home, lib, 
     run_id = r["run_id"]
     assert r["ok"] and r["undo"] and r["set_aside"] == 2 and r["freed"] == sizes
     assert r["headline"] == f"Set aside 2 files (never deleted), freeing {setaside.size_words(sizes)}."
-    assert r["where"].startswith(f"They are in the set-aside folder ({lib / '_quarantine'})")
+    assert r["where"].startswith("They are in your library's set-aside folder, the folder \"_quarantine\" at the "
+                                  "top of your library.") and str(lib) not in r["where"]
     assert r["rekordbox"] == ("Rekordbox was updated: its entry followed it into the set-aside folder, so nothing "
                               "points at a missing file; playlist places moved to the copy that stays: 1 (1 of them "
                               "was already there, so the extra entry was taken out); plays and ratings merged: 1.")

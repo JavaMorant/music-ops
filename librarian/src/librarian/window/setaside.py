@@ -29,6 +29,7 @@ from .duplicates import problems
 from .clearing import follow_counts, missing_todo, moved_words
 from .filing import _plural, guard_now, plain_cause
 from .metacache import is_cloud_only
+from .words import size_words
 
 CANNOT_STOP = ("Setting aside cannot be stopped once it has started changing things. It finishes by itself, and "
                "you can undo it afterwards.")
@@ -36,13 +37,6 @@ NO_REKORDBOX = "No Rekordbox library was found on this Mac: only the files were 
 RB_UNREADABLE = ("Rekordbox's library could not be read just now, so the app cannot tell which copies it knows. "
                  "Nothing was set aside. Press Refresh on the Home page, then try again.")
 LEFT_ALONE_SHOWN = 200
-
-
-def size_words(n: int) -> str:
-    for unit, div in (("GB", 1 << 30), ("MB", 1 << 20), ("KB", 1 << 10)):
-        if n >= div:
-            return f"{n / div:.1f} {unit}"
-    return f"{n} bytes"
 
 
 def _bad_file(path: Path) -> str | None:
@@ -138,8 +132,9 @@ def describe_setaside(j, *, rekordbox: bool, both: set, left: list[dict], notice
     freed = sum(sizes.get(str(e.action.src), 0) for e in done)
     headline = (f"Set aside {_plural(len(done), 'file')} (never deleted), freeing {size_words(freed)}."
                 if done else "Nothing was set aside.")
-    where = (f"{'It is' if len(done) == 1 else 'They are'} in the set-aside folder ({library / QUARANTINE_DIRNAME}). "
-             "Empty it yourself in Finder when you are happy with the copies that stay.") if done else ""
+    where = (f"{'It is' if len(done) == 1 else 'They are'} in your library's set-aside folder, the folder "
+             f'"{QUARANTINE_DIRNAME}" at the top of your library. Empty it yourself in Finder when you are happy '
+             "with the copies that stay.") if done else ""
     outside = [e for e in done if str(e.action.src) not in both]
     notes = list(notices)
     if rekordbox and outside:

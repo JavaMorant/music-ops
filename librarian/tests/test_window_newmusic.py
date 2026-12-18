@@ -233,7 +233,8 @@ def test_same_review_and_another_version(tmp_path, home, lib, live):
     assert have["group"] == HAVE and not have["ticked"] and not have["tickable"]
     assert have["library_match"].endswith("House/Kaya Bloom - Night Drive.mp3")
     assert "exact version" in have["reason"]
-    assert maybe["group"] == POSSIBLE and not maybe["ticked"] and "length differs by" in maybe["reason"]
+    assert maybe["group"] == POSSIBLE and not maybe["ticked"] and maybe["reason"] == (
+        "Maybe the same as Kaya Bloom - Night Drive.mp3 in your library: this one is 7 seconds longer.")
     assert maybe["library_match"].endswith("Kaya Bloom - Night Drive.mp3")
     assert ext["group"] == NEW and "another version of this song" in ext["another_version"]
     # N4b: the library's copy of the song (another version) decides the genre first

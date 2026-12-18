@@ -110,7 +110,7 @@ def test_scan_finds_true_copies_a_doubtful_pair_and_two_entries_one_file(tmp_pat
     assert scan["counts"]["freed"] == sum(scan["files"][f]["size"] for f in g["ticked"]) > 0
     # the doubtful pair: un-ticked, with a plain reason
     p = scan["pairs"][0]
-    assert p["ticked"] is None and p["reason"].startswith("Length differs by 5.5s")
+    assert p["ticked"] is None and p["reason"] == "Tumi Vale - Sunday.mp3 (in House) is 5.5 seconds longer"
     assert {scan["files"][p["a"]]["folder"], scan["files"][p["b"]]["folder"]} == {"Amapiano", "House"}
     # versions are never grouped
     names = {scan["files"][f]["name"] for g in scan["groups"] for f in g["files"]}
@@ -392,9 +392,21 @@ def test_home_card_navigation_and_page(tmp_path, home, lib, live):
 
 
 def test_reasons_are_plain_words():
-    assert D._plain("possible duplicate: length differs by 5.5s") == "Length differs by 5.5s"
+    assert D._plain("possible duplicate: length differs by 5.5s") == "The lengths differ by 5.5 seconds"
+    assert D._plain("possible duplicate: length differs by 7.0s") == "The lengths differ by 7 seconds"
     assert D._plain("possible duplicate: differs only by a credit/original-mix/year qualifier; audio vs video container") \
         == 'The titles differ only by a credit, "original mix" or a year; one of them is a video file'
     assert D._plain("possible duplicate: length unknown (unknown vs 200.0s)") == "A length could not be read"
     assert D._plain("possible duplicate: generic title and different file sizes; no artist and different filenames") \
         == "A very common title, and the file sizes differ; no artist tag, and the file names differ"
+
+
+def test_one_size_format_and_seconds_words():
+    from librarian.window.words import seconds_words, size_words
+
+    assert [size_words(n) for n in (0, 900, 845_517, 8_600_000, 3 << 30)] == \
+        ["0 bytes", "900 bytes", "826 KB", "8.2 MB", "3.0 GB"]
+    assert size_words(1024 * 825 + 512) == "826 KB"  # halves round up, as the page's script does
+    assert [seconds_words(x) for x in (7.0, 1.0, 5.5, -2.0)] == ["7 seconds", "1 second", "5.5 seconds", "2 seconds"]
+    page = (Path(D.__file__).parent.parent / "web" / "duplicates.html").read_text()
+    assert "toFixed(0)} KB" in page and "toFixed(1)} MB" in page  # the page writes sizes the same way
