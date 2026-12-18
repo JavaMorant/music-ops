@@ -328,8 +328,11 @@ def _settle_one(run_dir: Path, live_db: Path) -> list[str]:
             st = rb_undo.settle_interrupted(s, live_db, run_id=journal.run_id)
             s["settled_message"] = st.message
             if s.get("kind") == "undo" and st.applied:
+                from .engine import finish_settled_undo
+
                 _mark_put_back(journal, (s.get("undo_plan") or {}).get("files_back", []))
                 journal.status = UNDONE
+                finish_settled_undo(journal, s.get("undo_plan") or {})  # its words, as for a finished undo (U2)
             elif s.get("kind") != "undo" and st.applied:
                 journal.status = APPLIED
             messages.append(f"Run {journal.run_id}: {st.message}")

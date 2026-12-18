@@ -1073,6 +1073,19 @@ def _undo_run(run_id: str, runs_dir: Path, run_dir: Path, *, library_root, rb_li
     return journal
 
 
+def finish_settled_undo(journal: Journal, undo_plan: dict) -> None:
+    """An undo of a database run whose swap happened but whose process died before it could
+    say so, settled from the hashes (W10): its notes and its report (U2) come from what it
+    recorded, exactly as for an undo that finished in one go. Nothing moves here."""
+    for line in undo_plan.get("left_alone") or []:
+        if line not in journal.undo_notes:
+            journal.undo_notes.append(line)
+    by_place = {_norm(Path(p)): code for p, code in undo_plan.get("kept_why") or [] if code}
+    reasons = {i: by_place[_norm(e.action.dest)] for i, e in enumerate(journal.actions)
+               if _norm(e.action.dest) in by_place}
+    journal.undo_report = _undo_report(journal, reasons, undo_plan, lambda e: e.status == DONE)
+
+
 def _undo_report(journal: Journal, reasons: dict[int, str], db_report: dict | None, applied) -> dict:
     """What the undo that finishes a run did, for the words after it (window ruling U2):
     every file the run had moved, whether it is back and, when not, one plain reason
