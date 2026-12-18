@@ -5,7 +5,7 @@ folder, the folders new music lands in, the holding folder and the port. On the
 first start it is written with detected defaults: the library folder is the
 folder most Rekordbox tracks live under (from a snapshot); with no Rekordbox
 library it stays unset and the folder picker asks. Nothing here defaults to
-``~/DJ``.
+the old personal DJ folder in the home folder.
 """
 
 from __future__ import annotations

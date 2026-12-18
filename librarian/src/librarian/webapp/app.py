@@ -247,7 +247,7 @@ def create_app(config: AppConfig, window=None) -> FastAPI:
                 # which must never be offered as a working root.
                 if v.is_dir() and not v.name.startswith(".") and not v.is_symlink():
                     add(v, "usb", v.name)
-        for p in (home / "Music",):  # no ~/DJ defaults (G2)
+        for p in (home / "Music",):  # no personal DJ-folder defaults (G2)
             add(p, "folder")
         return {"current": cur, "roots": out}
 
