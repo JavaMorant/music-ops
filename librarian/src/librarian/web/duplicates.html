@@ -333,7 +333,7 @@ async function checkAgain() {
 
 async function applyPreview() {
   const p = shownPreview;
-  if (!p || !confirm(`Set ${plural(p.count, "file")} aside? They move into your library's set-aside folder; nothing is deleted, and you can undo it.`)) return;
+  if (!p || !confirm(`Set ${plural(p.count, "file")} aside? ${p.count === 1 ? "It moves" : "They move"} into your library's set-aside folder; nothing is deleted, and you can undo it.`)) return;
   say("", "");
   try { await post("/api/duplicates/apply", { preview_id: p.id }); clearPreview(); watchJob(); }
   catch (e) { say("bad", e.message); }

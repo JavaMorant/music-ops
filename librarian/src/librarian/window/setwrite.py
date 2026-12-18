@@ -263,7 +263,7 @@ def _write(ctx, store, cache, draft_id: str, h) -> dict:
     added = sum(1 for r in recs if r["type"] == "playlist_add" and not r.get("skipped"))
     merged = not created.get("created")  # S7: two sets are never merged; the check before the run missed it
     headline = (f'Written into Rekordbox: the playlist "{d.name}" {place["short"]}, with '
-                f'{_plural(added, "track")} in the order of the set.')
+                f'{_plural(added, "track")} in the order of the set. Open Rekordbox to play it.')
     if (j.rekordbox_db or {}).get("post_swap"):
         notices.append(POST_SWAP_WARNING)
     written = {"run_id": j.run_id, "playlist": d.name, "playlist_id": created.get("playlist_id"),
@@ -318,12 +318,11 @@ def set_run_words(j, what: str, rb: str | None, status: str) -> tuple[str, str |
             f'{_plural(len(added), "track")}.')
     db = j.rekordbox_db
     last = (db.get("undos") or [{}])[-1]
-    if j.status == "undone" and last.get("outcome") == "swapped":
-        status = "Undone."
+    if j.status == "undone" and last.get("outcome") == "swapped":  # the shape of every undone run's words
         out, already = _undo_counts(j)
-        rb = (f'Undo took {_plural(out, "track")} back out of the playlist "{name}"'
-              + (f" ({already} {'was' if already == 1 else 'were'} already out of it)" if already else "")
-              + ("." if merged else f". {UNDO_LEAVES}"))
+        status = (f'Undone: {_plural(out, "track")} taken back out of the playlist "{name}"'
+                  + (f" ({already} {'was' if already == 1 else 'were'} already out of it)" if already else "") + ".")
+        rb = None if merged else UNDO_LEAVES
     elif db.get("outcome") == "swapped" and rb:
         rb = (f'Rekordbox was updated: the playlist "{name}" was made {place}, with its tracks in order.'
               if not merged else
@@ -373,17 +372,19 @@ def _playlist_now(j, playlist_id) -> tuple[bool, int] | None:
         return None
 
 
-def set_undo_words(j, msg: str, notes: list) -> tuple[str, list]:
+def set_undo_words(j, msg: str, notes: list, tone: str = "ok") -> tuple[str, list, str]:
     """What Undo says for a set written into Rekordbox (U2: from what the undo recorded and
-    what is in Rekordbox now), else ``msg`` and ``notes`` as given."""
+    what is in Rekordbox now), and its colour: green when every track of the set was taken
+    back out, amber when the playlist or some of its tracks were no longer there. Any other
+    run: ``msg``, ``notes`` and ``tone`` as given."""
     found = _set_records(j)
     if found is None:
-        return msg, notes
+        return msg, notes, tone
     made, _added = found
     name = made.get("name", "")
     last = ((j.rekordbox_db or {}).get("undos") or [{}])[-1]
     if last.get("outcome") != "swapped":
-        return msg, notes
+        return msg, notes, tone
     out, already = _undo_counts(j)
     msg = f'Undone: {_plural(out, "track")} taken back out of the playlist "{name}" in Rekordbox.'
     if already:
@@ -400,7 +401,8 @@ def set_undo_words(j, msg: str, notes: list) -> tuple[str, list]:
                 "Rekordbox.")
     else:
         msg += " The playlist itself stays, empty: delete it in Rekordbox if you want (right-click it, then Delete)."
-    return msg, []
+    gone = now is not None and not now[0]
+    return msg, [], "warm" if already or gone else "ok"
 
 
 def written_state(ctx, d) -> dict | None:

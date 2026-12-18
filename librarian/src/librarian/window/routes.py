@@ -507,8 +507,8 @@ def install(app: FastAPI, ctx: WindowContext) -> None:
                 pass
         from .setwrite import set_undo_words  # Sets (S7): what Undo did to a written set
 
-        msg, set_notes = set_undo_words(j, view["message"], view["notes"])  # any other run: as given
-        view = {**view, "headline": msg, "message": msg, "notes": set_notes}
+        msg, set_notes, tone = set_undo_words(j, view["message"], view["notes"], view["tone"])  # any other run: as given
+        view = {**view, "headline": msg, "message": msg, "notes": set_notes, "tone": tone}
         return {"run_id": j.run_id, "status": j.status, **view}
 
     # -- Quit (G9) ------------------------------------------------------------------------

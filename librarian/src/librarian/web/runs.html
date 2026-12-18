@@ -14,7 +14,7 @@
 </header>
 <main>
   <h1>Runs</h1>
-  <p class="lede">Every change the librarian applied, newest first. The newest one can be undone: its files go back where they were, and when the run changed Rekordbox, Rekordbox goes back with it.</p>
+  <p class="lede">Every change the librarian applied, newest first. The newest one can be undone: any files it moved go back where they were, and what it changed in Rekordbox is put back.</p>
   <div id="msg"></div>
   <div id="settled"></div>
   <div class="panel" id="runsPanel"><ul class="runs" id="runs"><li class="muted">Reading…</li></ul></div>
@@ -88,7 +88,7 @@ async function load() {
   d.runs.forEach((r) => shown.set(r.run_id, r));
   $("runs").innerHTML = d.runs.map((r) => `<li>
       <span class="when">${esc(r.when) || "&nbsp;"}</span>
-      <span class="body"><div class="row" style="gap:8px">${badge(r)}<span class="what">${esc(r.what)}</span></div>
+      <span class="body"><div class="first">${badge(r)}<span class="what">${esc(r.what)}</span></div>
         <div class="muted">${esc(r.status_words)}${r.rekordbox ? " " + esc(r.rekordbox) : ""}</div>${undoReasons(r)}
         <div class="id">${esc(r.run_id)}</div></span>
       ${!r.undoable ? "" : r.undo_refusal ? `<span class="refusal">${esc(r.undo_refusal)}</span>`

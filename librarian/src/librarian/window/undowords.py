@@ -315,12 +315,30 @@ def runs_words(j) -> str:
     return headline(j, rekordbox=False)
 
 
+def run_changed_rekordbox(j) -> bool:
+    """Did the run change anything in Rekordbox? Swapped, with at least one edit that changed
+    a row (a relink that found no entry, a genre already set, an entry already in its playlist
+    or a playlist that was there already change nothing)."""
+    from ..rb_edits import is_noop
+
+    section = j.rekordbox_db or {}
+    if section.get("outcome") != "swapped":
+        return False
+    for r in section.get("edits") or []:
+        try:
+            if r.get("type") == "merge_stats" or not is_noop(r):  # merged plays change a row
+                return True
+        except (KeyError, TypeError):
+            return True
+    return False
+
+
 def rekordbox_after_undo(j) -> str | None:
     rep = report_of(j)
     if rep["rekordbox"]["reversed"]:
         return ("Rekordbox was put back for the files that went back." if rep["stayed"] and rep["back"]
                 else "Rekordbox was put back too.")
-    if rep["rekordbox"]["changed_by_run"]:
+    if rep["rekordbox"]["changed_by_run"] and run_changed_rekordbox(j):  # said only of a run that had
         return "Rekordbox was not changed by the undo."
     return None
 

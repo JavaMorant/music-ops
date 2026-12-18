@@ -354,6 +354,7 @@ def file_job(ctx, scan, items, lock, clears=(), preview_id: str | None = None):
             result = _file(ctx, scan, items, h, clears)
         finally:
             lock.release()
+        result["asked"] = "both" if items and clears else "clear" if clears else "file"  # its heading
         ctx.newmusic_result = result
         if result.get("run_id"):  # files changed: read the library and the Downloads again
             h.progress(0, 0, "Looking again")

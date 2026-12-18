@@ -109,7 +109,7 @@
   <section class="panel group" id="setPanel" hidden>
     <h2>The set <span class="n" id="setCount"></span><span class="note" id="setWhen"></span></h2>
     <p class="totals" id="totals"></p>
-    <table><thead><tr><th style="width:40px">#</th><th>Track</th><th class="num" style="width:66px">Tempo</th>
+    <table><thead><tr><th style="width:40px">#</th><th>Track</th><th class="num" style="width:66px">BPM</th>
       <th style="width:50px">Key</th><th class="c-genre">Genre</th><th class="num" style="width:66px">Length</th>
       <th class="num" style="width:56px">Plays</th><th class="c-why">Why it follows</th><th class="c-tools"></th></tr></thead>
       <tbody id="rows"></tbody></table>
@@ -365,18 +365,22 @@ async function writeCheck() {
   written();
 }
 
+// Right after a write the result is said once (its banner, with Undo beside the run); the
+// written-state line is for when the page is opened again later, with no banner.
 function written() {
   const ws = draft.written_state, result = shownResult;
   let html = "";
+  const undoBtn = ws && ws.status === "applied" && ws.undo_here ? `<button class="secondary small" id="undoSet">Undo this set</button>` : "";
   if (result) {
     const kind = result.ok ? "ok" : "warm";
     html += `<div class="banner ${kind}" style="margin:12px 0 0"><div>${esc(result.ok ? result.headline : result.message)}${
       (result.notes || []).map((n) => `<div class="reason">${esc(n)}</div>`).join("")}</div></div>`;
-  }
-  if (ws) {
-    const undo = ws.status === "applied" && ws.undo_here ? `<button class="secondary small" id="undoSet">Undo this set</button>` : "";
+    if (ws && result.run_id === ws.run_id) {
+      html += `<div class="row" style="margin-top:10px"><span class="spacer"></span>${undoBtn}<span class="faint mono">${esc(ws.run_id)}</span></div>`;
+    }
+  } else if (ws) {
     html += `<div class="row" style="margin-top:12px"><span class="muted" style="flex:1">${esc(ws.words)}${
-      ws.undo_words ? `<div class="faint">${esc(ws.undo_words)} <a href="/runs.html" style="color:var(--accent)">Open Runs</a></div>` : ""}</span>${undo}
+      ws.undo_words ? `<div class="faint">${esc(ws.undo_words)} <a href="/runs.html" style="color:var(--accent)">Open Runs</a></div>` : ""}</span>${undoBtn}
       <span class="faint mono">${esc(ws.run_id)}</span></div>`;
   }
   $("result").innerHTML = html;
@@ -395,7 +399,7 @@ async function undo(runId, question) {
   if (!confirm(question || "Take this set back out of Rekordbox? The tracks it added come out of the playlist; no file moves. Undo never deletes the playlist itself: delete it in Rekordbox if you want.")) return;
   try {
     const r = await send("POST", "/api/window/undo", { run_id: runId });
-    say(/no longer in Rekordbox|already out of it/.test(r.message) ? "warm" : "ok", [r.message, ...(r.notes || [])].join(" "));
+    say(r.tone === "ok" ? "ok" : "warm", [r.message, ...(r.notes || [])].join(" "));  // the colour is the server's
   } catch (e) { say("bad", e.message); }
   load(draft.id);
 }

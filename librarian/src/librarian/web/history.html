@@ -163,7 +163,7 @@ function most(d) {
   $("view").innerHTML = `<div class="panel">
     <h3>Most played</h3><p class="sub">Times played in ${esc(windowWords())}, then Rekordbox's own play count for the track. ${rows.length < 50 ? "Every track played in them is listed." : `The top ${rows.length} are shown.`}</p>
     <table><thead><tr><th style="width:36px">#</th><th>Track</th><th class="num" style="width:120px">Played</th>
-      <th class="num" style="width:84px">Sessions</th><th class="num" style="width:110px">Play count</th>
+      <th class="num" style="width:84px">Sessions</th><th class="num" style="width:110px">Plays</th>
       <th style="width:150px">Genre</th><th class="num" style="width:72px">BPM</th><th style="width:60px">Key</th></tr></thead>
     <tbody>${rows.map((t, i) => `<tr><td class="faint">${i + 1}</td><td>${trackCell(t)}</td>
       <td class="num">${t.plays}<span class="mini" style="width:${Math.max(3, Math.round(40 * t.plays / top))}px"></span></td>

@@ -194,7 +194,7 @@ def test_write_into_the_sets_folder_show_it_on_runs_and_undo(tmp_path, lib, live
     j = _job(client, ctx, client.post(f"/api/sets/{v['id']}/write"))
     res = j.result
     assert res["ok"] and res["headline"] == ('Written into Rekordbox: the playlist "Friday" in your Sets folder, with '
-                                             '10 tracks in the order of the set.')
+                                             '10 tracks in the order of the set. Open Rekordbox to play it.')
     pid, parent, entries = _playlist(live, "Friday")
     assert parent == "600" and entries == ids
     runs = client.get("/api/window/runs").json()["runs"]
@@ -218,9 +218,8 @@ def test_write_into_the_sets_folder_show_it_on_runs_and_undo(tmp_path, lib, live
     pid2, parent2, entries2 = _playlist(live, "Friday")
     assert pid2 == pid and parent2 == "600" and entries2 == []
     row = client.get("/api/window/runs").json()["runs"][0]
-    assert row["status"] == "undone" and row["rekordbox"] == ('Undo took 10 tracks back out of the playlist "Friday". '
-                                                             + W.UNDO_LEAVES)
-    assert row["status_words"] == "Undone."
+    assert row["status"] == "undone" and row["rekordbox"] == W.UNDO_LEAVES  # the shape of other runs' words
+    assert row["status_words"] == 'Undone: 10 tracks taken back out of the playlist "Friday".'
     assert row["what"] == 'Wrote the set "Friday" into Rekordbox: a playlist in your Sets folder with 10 tracks.'
     assert row["undo_question"] is None and row["undo_lines"] == [] and not row["undoable"]
     ws = client.get(f"/api/sets/{v['id']}").json()["written_state"]
@@ -379,6 +378,7 @@ def test_the_undo_words_are_true_when_he_changed_the_playlist_in_rekordbox(tmp_p
     assert _playlist(live, "Friday")[2] == ["36"]
     assert "empty" not in u["message"] and "9 tracks taken back out" in u["message"], u
     assert "1 track you added" in u["message"] and "1 track was already out of it" in u["message"]
+    assert u["tone"] == "warm"  # some of its tracks were no longer there: amber, from the server
     row = client.get("/api/window/runs").json()["runs"][0]
     assert "empty" not in row["rekordbox"]
     ws = client.get(f"/api/sets/{v['id']}").json()["written_state"]
@@ -394,6 +394,7 @@ def test_the_undo_words_say_so_when_he_deleted_the_playlist(tmp_path, lib, live)
                                c.execute("DELETE FROM djmdPlaylist WHERE ID = ?", (pid,))))
     u = client.post("/api/window/undo", json={"run_id": res["run_id"]}).json()
     assert "stays" not in u["message"] and "no longer in Rekordbox" in u["message"], u
+    assert u["tone"] == "warm"
 
 
 # --- the old door and the page (P3, G10) --------------------------------------------------------------
