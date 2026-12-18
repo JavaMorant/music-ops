@@ -12,12 +12,15 @@ from pathlib import Path
 # re-encode, no delete); the kind only records intent for the review table and the
 # report. COPY_IN (window ruling N6) is the one action that crosses volumes: a file
 # from outside the library is copied in, flushed, checked by SHA-256, and only then
-# is the original moved into ``<holding>/<run id>/`` (never deleted).
+# is the original moved into ``<holding>/<run id>/`` (never deleted). HOLD (window
+# ruling N8) moves a file from outside the library that he already has in it into the
+# holding folder: a plain move on one drive, the same kind filing uses for originals.
 MOVE = "move"            # rename / relocate a track within the library
 QUARANTINE = "quarantine"  # set a duplicate or reject aside (never deleted)
 COPY_IN = "copy_in"      # file new music: copy in, check, then the original to holding
+HOLD = "hold"            # clear a copy he already has: into the holding folder (never deleted)
 
-ACTION_KINDS = (MOVE, QUARANTINE, COPY_IN)
+ACTION_KINDS = (MOVE, QUARANTINE, COPY_IN, HOLD)
 
 
 @dataclass(frozen=True)
@@ -26,8 +29,9 @@ class Action:
 
     Paths are absolute. ``src`` and ``dest`` must differ. The engine guarantees
     this never overwrites an existing file, so an Action never destroys data.
-    ``holding`` (COPY_IN only, and required there) is the holding folder: the
-    original goes into ``<holding>/<run id>/`` once its copy is proved.
+    ``holding`` (COPY_IN and HOLD only, and required there) is the holding folder: a
+    copy-in's original goes into ``<holding>/<run id>/`` once its copy is proved; a
+    HOLD's ``dest`` lies inside it.
     """
 
     kind: str
@@ -41,8 +45,8 @@ class Action:
             raise ValueError(f"unknown action kind: {self.kind!r}")
         if self.src == self.dest:
             raise ValueError(f"action src and dest are identical: {self.src}")
-        if (self.kind == COPY_IN) != (self.holding is not None):
-            raise ValueError("a copy-in action, and only a copy-in action, names a holding folder")
+        if (self.kind in (COPY_IN, HOLD)) != (self.holding is not None):
+            raise ValueError("a copy-in or hold action, and only those, names a holding folder")
 
     def to_dict(self) -> dict:
         d = {

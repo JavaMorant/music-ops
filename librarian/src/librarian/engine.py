@@ -42,7 +42,7 @@ from .journal import (
     new_run_id,
     write_journal,
 )
-from .model import COPY_IN, WRITABLE_TAGS, Plan
+from .model import COPY_IN, HOLD, WRITABLE_TAGS, Plan
 from .rb_db import RbSwapError
 
 
@@ -201,15 +201,47 @@ def _preflight_copy_in(action, root: Path) -> None:
         raise EngineError(f"A file is already at {dest}. Scan again to choose another name; nothing was changed.")
     if not dest.parent.is_dir() and not _within(root, _nearest_existing(dest.parent)):
         raise EngineError(LIBRARY_AWAY)
-    holding = Path(action.holding)
+    why = _holding_refusal(Path(action.holding), root)
+    if why:
+        raise EngineError(why)
+
+
+def _holding_refusal(holding: Path, root: Path) -> str | None:
     parts = holding.parts
     away = len(parts) > 2 and parts[1] == "Volumes" and not os.path.isdir(os.path.join(*parts[:3]))
     if not holding.is_absolute() or away:
-        raise EngineError(f"The holding folder ({holding}) cannot be reached: if it is on a drive, plug that "
-                          "drive in. Nothing was changed.")
+        return (f"The holding folder ({holding}) cannot be reached: if it is on a drive, plug that drive in. "
+                "Nothing was changed.")
     if _within(root, holding):
-        raise EngineError(f"The holding folder ({holding}) is inside your library; choose one outside it. "
+        return f"The holding folder ({holding}) is inside your library; choose one outside it. Nothing was changed."
+    return None
+
+
+def _preflight_hold(action, root: Path) -> None:
+    """A hold's own checks (window ruling N8): a plain file on this Mac, outside the
+    library, moved into the holding folder on the same drive, onto nothing."""
+    src, dest, holding = action.src, action.dest, Path(action.holding)
+    try:
+        st = os.lstat(src)
+    except OSError:
+        raise EngineError(f"{src.name} is no longer at {src.parent}. Scan again; nothing was changed.") from None
+    if _is_cloud_only(st):
+        raise EngineError(f"{src.name} is in iCloud, not on this Mac, so it is not cleared. Nothing was changed.")
+    if not stat.S_ISREG(st.st_mode):
+        raise EngineError(f"{src} is not a plain file (a folder or a link), so it is not cleared. Nothing was changed.")
+    if _within(root, src):
+        raise EngineError(f"{src} is inside your library: only files outside it are cleared. Nothing was changed.")
+    why = _holding_refusal(holding, root)
+    if why:
+        raise EngineError(why)
+    if not _within(holding, dest) or _norm(dest) == _norm(holding):
+        raise EngineError(f"The place chosen for {src.name} ({dest}) is outside the holding folder {holding}. "
                           "Nothing was changed.")
+    if os.path.lexists(dest):
+        raise EngineError(f"A file is already at {dest}. Scan again; nothing was changed.")
+    if not _same_device(src, dest):
+        raise EngineError(f"The holding folder ({holding}) is on another drive than {src.parent}, so {src.name} "
+                          "cannot be moved there. Nothing was changed.")
 
 
 # --- COPY-IN (window ruling N6) ----------------------------------------------------------
@@ -451,6 +483,13 @@ def preflight(plan: Plan) -> None:
                 raise EngineError(f"two actions target the same destination {dest}: {seen_dests[key]} and {src}")
             seen_dests[key] = src
             continue
+        if action.kind == HOLD:
+            _preflight_hold(action, root)
+            key = _norm(dest)
+            if key in seen_dests:
+                raise EngineError(f"two actions target the same destination {dest}: {seen_dests[key]} and {src}")
+            seen_dests[key] = src
+            continue
         if not src.exists():
             raise EngineError(f"planned source does not exist: {src}")
         # Containment: never move into or out of anywhere but the library root.
@@ -528,7 +567,7 @@ def _backup_sources(plan: Plan, run_dir: Path, full: bool) -> dict:
 
 def apply_plan(plan: Plan, runs_dir: Path, *, backup: bool = True, full_backup: bool = False,
                rb_live: Path | None = None, rb_probes=None, notices: list | None = None,
-               progress=None) -> Journal:
+               progress=None, run_id: str | None = None) -> Journal:
     """Execute a reviewed plan, journaling every step. Returns the Journal.
 
     ``backup`` (default on) copies every file the plan touches into the run's
@@ -542,21 +581,25 @@ def apply_plan(plan: Plan, runs_dir: Path, *, backup: bool = True, full_backup: 
     library is located from Rekordbox's own settings and the real probes are used.
     ``notices``, when given, receives a plain sentence per unfinished run settled first
     (W10: say plainly what was found). ``progress(done, total, label)``, when given, is
-    called before each file.
+    called before each file. ``run_id``, when given, is the run's id (a caller that
+    names places after it, such as a hold into ``<holding>/<run id>/``); it must be new.
     """
+    if run_id is not None and (not run_id or "/" in run_id or "\\" in run_id or run_id in (".", "..")
+                               or (runs_dir / run_id).exists()):
+        raise EngineError(f"invalid or used run id: {run_id!r}")
     preflight(plan)
     from . import rb_run
 
     if plan.rekordbox_db:  # one database run at a time, between processes, until it returns
         with rb_run.locked(rb_run.locate(rb_live)):
             return _apply_plan(plan, runs_dir, backup=backup, full_backup=full_backup, rb_live=rb_live,
-                               rb_probes=rb_probes, notices=notices, progress=progress)
+                               rb_probes=rb_probes, notices=notices, progress=progress, run_id=run_id)
     return _apply_plan(plan, runs_dir, backup=backup, full_backup=full_backup, rb_live=rb_live,
-                       rb_probes=rb_probes, notices=notices, progress=progress)
+                       rb_probes=rb_probes, notices=notices, progress=progress, run_id=run_id)
 
 
 def _apply_plan(plan: Plan, runs_dir: Path, *, backup: bool, full_backup: bool, rb_live, rb_probes,
-                notices, progress=None) -> Journal:
+                notices, progress=None, run_id: str | None = None) -> Journal:
     from . import rb_run
 
     found = rb_run.settle_before(runs_dir, plan.library_root, live=rb_live)  # W10, before any run
@@ -566,7 +609,7 @@ def _apply_plan(plan: Plan, runs_dir: Path, *, backup: bool, full_backup: bool, 
     if plan.rekordbox_db or plan.rb_edits:  # DbApply refuses edits without the flag
         db = rb_run.DbApply(plan, runs_dir, live=rb_live, probes=rb_probes)
 
-    run_id = new_run_id()
+    run_id = run_id or new_run_id()
     run_dir = runs_dir / run_id
     journal = Journal(
         run_id=run_id,
@@ -805,6 +848,10 @@ def _undo_run(run_id: str, runs_dir: Path, run_dir: Path, *, library_root, rb_li
             if not _within(root, entry.action.dest) or (held and _norm(Path(held).parent) != _norm(hold_dir)):
                 raise EngineError(f"refusing undo: a copy-in escapes the library root {root} or its holding "
                                   f"folder: {entry.action.dest}")
+        elif _applied(entry) and entry.action.kind == HOLD:
+            # A hold's file lives outside the library: it went into the holding folder.
+            if not entry.action.holding or not _within(Path(entry.action.holding), entry.action.dest):
+                raise EngineError(f"refusing undo: a cleared file is not in its holding folder: {entry.action.dest}")
         elif _applied(entry):
             if not _within(root, entry.action.src) or not _within(root, entry.action.dest):
                 raise EngineError(
@@ -825,13 +872,14 @@ def _undo_run(run_id: str, runs_dir: Path, run_dir: Path, *, library_root, rb_li
     copy_backs = {i: _copy_back(e) for i, e in enumerate(journal.actions)
                   if e.action.kind == COPY_IN and _applied(e)}
     by_dest = {(_norm(journal.actions[i].action.dest), _norm(journal.actions[i].action.src)): i for i in copy_backs}
+    holds = {(_norm(e.action.dest), _norm(e.action.src)) for e in journal.actions if e.action.kind == HOLD}
 
     db_report = None
     if journal.rekordbox_db is not None:
         def move_back(files_back) -> list:
             for frm, to in files_back:
-                if (_norm(Path(frm)), _norm(Path(to))) in by_dest:
-                    continue  # a copy-in: checked above
+                if (_norm(Path(frm)), _norm(Path(to))) in by_dest or (_norm(Path(frm)), _norm(Path(to))) in holds:
+                    continue  # a copy-in or a hold: checked above
                 if not _within(root, Path(frm)) or not _within(root, Path(to)):
                     raise EngineError(f"refusing undo: a move escapes library root {root}: {frm}")
             moved = []
