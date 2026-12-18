@@ -116,10 +116,15 @@ def describe_run(j) -> dict:
     if aside:
         parts.append(f"set aside {aside} file{'s' if aside != 1 else ''} (never deleted)")
     if back:
-        parts.append(f"{back} put back")
-    if not parts:
+        parts.append(f"{back} file{'s' if back != 1 else ''} put back")
+    pending = sum(1 for a in j.actions if a.status == "pending")
+    if pending and j.status == "applying":
+        parts.append(f"{pending} change{'s' if pending != 1 else ''} not confirmed: {'they' if pending != 1 else 'it'} "
+                     "may have been made before the run stopped")
+    if not parts and j.status != "applying":
         parts.append(f"{len(j.actions)} planned change{'s' if len(j.actions) != 1 else ''}, none made")
-    what = "; ".join(parts).capitalize() + "."
+    what = "; ".join(parts)
+    what = (what[0].upper() + what[1:] + ".") if what else "Nothing was changed."
     db = j.rekordbox_db
     rb = None
     if db is not None:
@@ -153,12 +158,15 @@ def list_window_runs(ctx: WindowContext, *, settle: bool = True) -> dict:
     broken: list = []
     journals = list_runs(runs_dir, broken=broken) if runs_dir.is_dir() else []
     rows = [describe_run(j) for j in journals]
+    # Undo is offered on the newest run not yet undone, and only on it (G8; database
+    # runs are undone newest first, W13).
     newest = next((r for r in rows if r["status"] != UNDONE), None)
-    if newest is not None and rows and rows[0] is newest:
+    if newest is not None:
         newest["undoable"] = True
     for b in broken:
         rows.append({"run_id": Path(b.path).parent.name, "status": "broken", "when": "",
-                     "status_words": "This run's record cannot be read.", "what": b.message,
+                     "status_words": "Nothing was changed by looking at it. Ask for help before undoing anything.",
+                     "what": "This run's record cannot be read.",
                      "rekordbox": None, "unfinished": False, "broken": True, "undoable": False})
     msg = "No runs yet. Changes you apply will be listed here, newest first." if not rows else ""
     return {"state": "ready", "message": msg, "runs": rows, "settled": settled,

@@ -824,6 +824,7 @@ def app_cmd(
     no_browser: Annotated[bool, typer.Option("--no-browser", help="Do not open the browser")] = False,
     home: Annotated[Optional[Path], typer.Option("--home", hidden=True, help="Home folder for the settings (tests)")] = None,
     idle_minutes: Annotated[float, typer.Option("--idle-minutes", hidden=True, help="Stop after this many idle minutes")] = 120.0,
+    rekordbox_db: Annotated[Optional[Path], typer.Option("--rekordbox-db", hidden=True, help="A test Rekordbox database (tests and driven runs)")] = None,
 ) -> None:
     """Open the librarian window: start it (unless it is already running) and open Home in the browser."""
     try:
@@ -833,7 +834,8 @@ def app_cmd(
         raise typer.Exit(1)
     try:
         run_app((home or Path.home()).absolute(), port=port, open_browser=not no_browser,
-                idle_seconds=idle_minutes * 60, check_every=min(30.0, max(1.0, idle_minutes * 60 / 4)))
+                idle_seconds=idle_minutes * 60, check_every=min(30.0, max(1.0, idle_minutes * 60 / 4)),
+                rb_live=rekordbox_db.absolute() if rekordbox_db else None)
     except AppError as exc:
         typer.secho(str(exc), fg="red", err=True)
         raise typer.Exit(1)
