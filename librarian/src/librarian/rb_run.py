@@ -48,6 +48,10 @@ def plan_edits(plan) -> list:
 
     if plan.rb_edits and not plan.rekordbox_db:
         raise _engine_error("The plan lists Rekordbox edits but does not ask to update Rekordbox.")
+    if plan.rekordbox_db and plan.tag_edits:
+        # A logical undo may leave a file where it is (W13); its tag repair would then be
+        # restored at a path the file is not at, after the swap. Kept apart instead.
+        raise _engine_error("Tag repairs go in their own run, not in a run that updates Rekordbox.")
     # (A chain of moves, one onto a place another empties, is refused by the engine's
     # preflight already: a destination must be free when the plan is applied.)
     srcs = {fold(a.src) for a in plan.actions}

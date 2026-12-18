@@ -443,3 +443,15 @@ def test_a_file_only_run_elsewhere_settles_the_librarys_database_runs_first(lib,
     write_journal(settled)
     undo_run(file_run.run_id, other, rb_live=live)
     assert load_journal(journal.run_dir).rekordbox_db["outcome"] == "swapped"
+
+
+def test_tag_repairs_are_refused_in_a_database_run(lib, live, runs):
+    from librarian.model import TagEdit
+
+    before, live_hash = tree_digest(lib), rb_db.sha256_file(live)
+    plan = _plan(lib, edits=False)
+    plan.tag_edits = [TagEdit(lib / "c.mp3", {"genre": "Gqom"})]
+    with pytest.raises(EngineError, match="Tag repairs go in their own run"):
+        rb_run.DbApply(plan, runs, live=live, probes=fake_probes())  # (preflight would need real audio)
+    assert tree_digest(lib) == before and rb_db.sha256_file(live) == live_hash
+    assert list_runs(runs) == []
