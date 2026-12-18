@@ -184,3 +184,30 @@ def test_a_writer_refusal_in_the_rehearsal_files_nothing_and_says_what_to_do(tmp
     assert (home / "Downloads" / "new.mp3").exists() and not (lib / "House" / "Ana Sol - Brand New.mp3").exists()
     assert client.get("/api/window/runs").json()["runs"] == []
     assert client.get("/api/newmusic").json()["preview"]["id"] == p["id"]  # he can fix it and file again
+
+
+def test_an_undo_after_he_emptied_the_holding_folder_keeps_the_filed_tracks_and_says_so(tmp_path, home, lib, live):
+    """The originals are gone (he emptied the holding folder, as the result allows), so the
+    library copies stay, their rows keep their genre and playlist place, and the words say
+    so: not 'the originals are back', not 'everything was put back'."""
+    import shutil
+
+    client, ctx, p = _ready_to_file(tmp_path, home, lib, live)
+    r = _file(client, p["id"])
+    run_id = r["run_id"]
+    new_dest = lib / "House" / "Ana Sol - Brand New.mp3"
+    created = next(cid for cid, (fp, _g) in _db_rows(live).items() if fp == str(new_dest))
+    shutil.rmtree(ctx.settings.holding / run_id)
+    u = client.post("/api/window/undo", json={"run_id": run_id})
+    assert u.status_code == 200, u.text
+    u = u.json()
+    assert "taken back out" not in u["message"] and "back where" not in u["message"], u["message"]
+    assert "2 filed tracks stay in your library" in u["message"], u["message"]
+    assert "pointing at" not in u["message"], u["message"]
+    assert new_dest.exists() and (lib / "House" / "Rio Lane - Harbour.mp3").exists()
+    rows = _db_rows(live)
+    assert rows[created] == (str(new_dest), "House") and created in _entries(live)  # genre and place kept
+    _idle(client)
+    run = client.get("/api/window/runs").json()["runs"][0]
+    assert "Everything it moved was put back" not in run["status_words"], run
+    assert "stayed where" in run["status_words"], run

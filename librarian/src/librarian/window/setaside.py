@@ -254,8 +254,12 @@ def describe_undo(j) -> dict:
     """The words for an undone set-aside run."""
     aside = [e for e in j.actions if e.action.kind == QUARANTINE]
     back = [e for e in aside if e.status == REVERTED]
+    stay = [e for e in aside if e.status == DONE]  # left where it is: see the notes
     msg = (f"Undone: {_plural(len(back), 'set-aside copy', 'set-aside copies')} "
            f"{'is' if len(back) == 1 else 'are'} back where {'it was' if len(back) == 1 else 'they were'}.")
+    if stay:
+        msg += (f" {_plural(len(stay), 'set-aside copy', 'set-aside copies')} could not be put back: see below "
+                "why.")
     last = ((j.rekordbox_db or {}).get("undos") or [{}])[-1]
     if last.get("outcome") == "swapped":
         places = sum(1 for r in last.get("reversals", []) if r["type"] in ("repoint_back", "entry_reinsert"))

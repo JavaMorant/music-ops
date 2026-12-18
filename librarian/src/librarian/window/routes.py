@@ -129,6 +129,16 @@ _DB_WORDS = {
 }
 
 
+def _status_words(j) -> str:
+    """The run's state; an undone run that had to leave files where they are says so."""
+    if j.status == "undone":
+        stayed = sum(1 for a in j.actions if a.status == "done")
+        if stayed:
+            return (f"Undone. {stayed} file{'s' if stayed != 1 else ''} stayed where "
+                    f"{'they were' if stayed != 1 else 'it was'} (the undo said why); the rest was put back.")
+    return _STATUS_WORDS.get(j.status, j.status)
+
+
 def describe_run(j) -> dict:
     moved = sum(1 for a in j.actions if a.action.kind == "move" and a.status == "done")
     aside = sum(1 for a in j.actions if a.action.kind == "quarantine" and a.status == "done")
@@ -166,7 +176,7 @@ def describe_run(j) -> dict:
                 rb = f"{rb} {more}"
     created = _when(j.created) or j.created
     return {"run_id": j.run_id, "status": j.status, "when": created,
-            "status_words": _STATUS_WORDS.get(j.status, j.status), "what": what, "rekordbox": rb,
+            "status_words": _status_words(j), "what": what, "rekordbox": rb,
             "unfinished": j.status == "applying" or bool(db and db.get("outcome") is None),
             "broken": False, "undoable": False, "undo_refusal": None}
 

@@ -321,25 +321,36 @@ def _file(ctx, scan, items, h, clears=()) -> dict:
 
 
 def describe_undo(j) -> dict:
-    """The words for an undone filing run (Runs page and the New music page)."""
-    copied = [e for e in j.actions if e.action.kind == COPY_IN]
+    """The words for an undone filing run (Runs page and the New music page). A file the
+    undo had to leave where it is (its original gone, or its old place taken) is counted
+    apart, and the notes below say why for each."""
+    copied = [e for e in j.actions if e.action.kind == COPY_IN and e.status in (DONE, REVERTED)]
     back = [e for e in copied if e.status == REVERTED]
-    held = [e for e in j.actions if e.action.kind == HOLD and e.status == REVERTED]
+    stay = [e for e in copied if e.status == DONE]
+    clears = [e for e in j.actions if e.action.kind == HOLD and e.status in (DONE, REVERTED)]
+    held = [e for e in clears if e.status == REVERTED]
+    still = [e for e in clears if e.status == DONE]
     undone = sorted({str(Path(e.copy["undone"]).parent) for e in back if (e.copy or {}).get("undone")})
     msg = "Undone:"
-    if back or not held:
+    if back or not (held or stay or still):
         msg += (f" {_plural(len(back), 'filed track')} taken back out of your library. "
                 f"{'The original is' if len(back) == 1 else 'The originals are'} back where "
                 f"{'it was' if len(back) == 1 else 'they were'}")
         if undone:
             msg += f"; the library {'copy is' if len(back) == 1 else 'copies are'} in the run's undone folder (never deleted)"
         msg += "."
+    if stay:
+        msg += (f" {_plural(len(stay), 'filed track')} {'stays' if len(stay) == 1 else 'stay'} in your library, as "
+                f"{'it is' if len(stay) == 1 else 'they are'}: see below why.")
     if held:
         msg += (f" {_plural(len(held), 'cleared copy', 'cleared copies')} {'is' if len(held) == 1 else 'are'} back "
                 f"where {'it was' if len(held) == 1 else 'they were'}.")
+    if still:
+        msg += (f" {_plural(len(still), 'cleared copy', 'cleared copies')} could not be put back: see below why.")
     last = ((j.rekordbox_db or {}).get("undos") or [{}])[-1]
     if last.get("outcome") == "swapped":
-        msg += " Rekordbox was put back too."
+        msg += (" Rekordbox was put back too." if not (stay or still)
+                else " Rekordbox was put back too, apart from the tracks that stay as they are.")
     plan = last.get("undo_plan") or {}
     added = len(plan.get("remove_in_rekordbox") or [])
     if added:
