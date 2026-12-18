@@ -155,6 +155,20 @@ def test_a_rekordbox_session_since_rating_changed_and_plays_lowered_are_left_alo
     assert "Play count of track 10 left alone" in notes and "Rating of track 10 left alone" in notes
 
 
+def test_a_going_row_deleted_in_rekordbox_since_leaves_its_plays_with_the_row_that_stays(lib, live):
+    """W13a as amended (18 Dec 09:44): every copy comes back, but he deleted copy B's entry
+    (1 play, rating 5) in Rekordbox meanwhile. Its play stays with the row that stays
+    (it no longer vanishes): only A's 7 and C's 4 are taken off, 14 - 11 = 3; the rating
+    stays 5, the highest of his own 1 and the part that stays."""
+    j = _set_aside(lib, live)
+    sql(live, "DELETE FROM djmdContent WHERE ID = '30'")
+    u = _undo(j, lib, live)
+    assert u.status == UNDONE and _stats(live) == (3, 5)
+    assert all((lib / COPIES[k][0]).exists() for k in "ABC")
+    assert any("Track 30 was deleted in Rekordbox since the run, so its plays stay with track 10" in n
+               for n in u.undo_notes), u.undo_notes
+
+
 def _strip_parts(run_dir: Path) -> None:
     """An older run's journal: edit 7's record without "parts"."""
     p = run_dir / "journal.json"

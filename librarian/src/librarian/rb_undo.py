@@ -428,16 +428,24 @@ class _Planner:
         """W13a: edit 7 reversed per copy. The plays of the going rows whose file is being
         put back are taken off the row that stays (when it still has at least that many);
         its rating goes back to the highest of its own old rating and the ratings of the
-        going rows that are not coming back, only when he has not changed it since. The
-        rows that are not coming back leave their part with the row that stays."""
-        back = [p for p in r["parts"] if str(p["id"]) not in staying]
+        going rows whose part stays, only when he has not changed it since. The rows that
+        are not coming back, and the rows he has deleted in Rekordbox since (W13a as
+        amended), leave their part with the row that stays."""
+        gone = set()
+        for p in r["parts"]:
+            if str(p["id"]) not in staying and _one(q, "SELECT ID FROM djmdContent WHERE ID = :i",
+                                                    {"i": p["id"]}) is None:
+                gone.add(str(p["id"]))
+                plan.left_alone.append(f"Track {p['id']} was deleted in Rekordbox since the run, so its plays stay "
+                                       f"with track {r['keeper_id']}.")
+        back = [p for p in r["parts"] if str(p["id"]) not in staying and str(p["id"]) not in gone]
         if not back:
             return
         cur = _one(q, "SELECT DJPlayCount, Rating FROM djmdContent WHERE ID = :i", {"i": r["keeper_id"]})
         if cur is None:
             plan.left_alone.append(f"Track {r['keeper_id']} was deleted since the run.")
             return
-        stays = [p for p in r["parts"] if str(p["id"]) in staying]
+        stays = [p for p in r["parts"] if str(p["id"]) in staying or str(p["id"]) in gone]
         want = sum(int(p["plays"] or 0) for p in back)
         plays = want if int(cur[0] or 0) >= want else 0
         target = max([int(r["old_rating"] or 0)] + [int(p["rating"] or 0) for p in stays])
