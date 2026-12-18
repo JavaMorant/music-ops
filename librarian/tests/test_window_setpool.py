@@ -198,3 +198,16 @@ def test_each_place_is_a_cancel_point():
     with pytest.raises(Stop):
         build_set(pool.candidates, GigSpec(minutes=30), pool.follows, step=step)
     assert seen[0] == (0, 10) and seen[-1] == (5, 10)
+
+
+def test_a_genre_that_runs_out_leaves_its_places_out_and_the_rest_still_comes():
+    es = [_e(i, LIB / "Amapiano" / f"a{i}.mp3", f"A{i}", artist=f"A{i}") for i in range(1, 3)]
+    es += [_e(i, LIB / "House" / f"h{i}.mp3", f"H{i}", artist=f"H{i}") for i in range(3, 13)]
+    facts = _facts(GENRE_TREE)
+    genres = SP.his_set_genres(facts, "DJ Library", LIB, [e.path for e in es])[0]
+    pool = SP.build_pool(_pf(es), facts, library=LIB, genres=genres)
+    plan = build_set(pool.candidates, GigSpec(minutes=24, journey=[("Amapiano", 0.5), ("House", 0.5)]),
+                     pool.follows, must=["12"])
+    got = [next(iter(s.candidate.genres)) for s in plan.slots]
+    assert got == ["Amapiano", "Amapiano", "House", "House", "House", "House"] and not plan.unmatched
+    assert "12" in _ids(plan)

@@ -212,8 +212,7 @@ def build_set(pool, spec: GigSpec, follows: dict | None = None,
     used_global: set = set().union(*(_taken(a) for a in anchor_cands)) if anchor_cands else set()
     artists_global: list[str] = []
     i = 0
-    truncated = False
-    while i < n and not truncated:
+    while i < n:
         if step is not None:
             step(i, n)
         if i in anchors:
@@ -230,6 +229,7 @@ def build_set(pool, spec: GigSpec, follows: dict | None = None,
         end_anchor = anchors.get(j)                    # steer into this (if any)
         prev_fixed = chosen[-1][1] if chosen else None
         states = [_State((), frozenset(used_global), tuple(artists_global[-6:]), 0.0)]
+        filled: list[int] = []                         # the places of this run that got a track
         for pos, idx in enumerate(seg):
             if step is not None and pos:
                 step(idx, n)
@@ -253,17 +253,19 @@ def build_set(pool, spec: GigSpec, follows: dict | None = None,
                     arts = (st.artists + (c.artist.lower(),))[-6:] if c.artist else st.artists
                     nxt.append(_State(st.seq + (c,), st.used | _taken(c), arts, st.score + s))
             if not nxt:
-                truncated = True                       # pool exhausted — end the set here
-                break
+                # Nothing fits this place (its genre ran out, or the pool did): leave the
+                # place out and carry on, so later genres and must-plays still get theirs.
+                continue
             nxt.sort(key=lambda st: st.score, reverse=True)
             states = nxt[:max(1, beam_width)]
+            filled.append(idx)
         if states and states[0].seq:
-            for off, c in enumerate(states[0].seq):
-                chosen.append((seg[0] + off, c, None))
+            for idx, c in zip(filled, states[0].seq):
+                chosen.append((idx, c, None))
                 used_global |= _taken(c)
                 if c.artist:
                     artists_global.append(c.artist.lower())
-        i = j if not truncated else n
+        i = j
 
     # --- annotation pass: reasons + alternates in each slot's REAL context
     slots: list[Slot] = []
@@ -271,8 +273,8 @@ def build_set(pool, spec: GigSpec, follows: dict | None = None,
     prev = None
     recent: list[str] = []
     clock = 0.0
-    # Truncation (pool exhaustion) can leave later anchors unplaced — surface any
-    # matched opener/must-play that never made it into the set, never drop it silently.
+    # A fixed place that was not filled — surface any matched opener/must-play that
+    # never made it into the set, never drop it silently.
     placed = {ident(c) for _, c, _ in chosen}
     for a_idx, a_cand in anchors.items():
         if ident(a_cand) not in placed and a_cand not in unmatched:
