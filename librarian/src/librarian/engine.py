@@ -28,6 +28,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from . import rekordbox, tags
+from .audioid import audio_identity
 from .journal import (
     APPLIED,
     APPLYING,
@@ -298,12 +299,10 @@ def _shown_name(path: Path) -> str:
 
 def _audio_refusal(action) -> str | None:
     """W14.10 and window ruling L7, checked by the engine itself: before anything of the
-    run is made, the audio of both files is worked out again (the same ``audio_identity``
-    the window compares with) and must be the proof's, field by field. So a proof written
+    run is made, the audio of both files is worked out again from their bytes (the core's
+    ``audio_identity``, the one the window compares with) and must be the proof's, field by field. So a proof written
     by hand or taken from a stale cache never moves the entry he uses, with its cues, onto
     other audio. Its sentence, or None."""
-    from .window.audioid import audio_identity
-
     src = action.src
     for path, k in ((src, "src"), (Path(action.library_copy), "library_copy")):
         ident = audio_identity(path)

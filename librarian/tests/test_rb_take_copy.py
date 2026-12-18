@@ -354,12 +354,14 @@ def test_a_refused_proof_changes_nothing(tmp_path, lib, dl, holding, runs, live,
 
 
 def test_a_proof_that_lies_about_the_audio_is_refused_and_changes_nothing(lib, dl, holding, runs, live):
-    """W14.10: only the same audio at the same place. A plan made by hand (``librarian apply``
-    takes any plan file) whose proof gives the library copy A's hash, with its true size and
-    time, while the library copy holds other audio of the same size: the engine works the
-    audio out itself and refuses, with nothing changed."""
+    """W14.10 and W14.10a: only the same audio at the same place. A plan made by hand
+    (``librarian apply`` takes any plan file) whose proof gives the library copy A's hash,
+    with its true size and time, while the library copy holds other audio of the same size
+    (both are real MPEG audio the engine can read): the engine works the audio out itself
+    and refuses, with nothing changed, no run folder and no backup left."""
     rid = new_run_id()
     b = make_file(lib / "House" / NAME, OTHER_SAME_SIZE)
+    assert len(OTHER_SAME_SIZE) == len(AUDIO) and OTHER_SAME_SIZE != AUDIO
     plan = _plan(dl, lib, holding, rid)
     plan.actions[0].proof["library_copy"]["sha256"] = plan.actions[0].proof["src"]["sha256"]
     before, files = rb_db.sha256_file(live), sorted(p.name for p in dl.iterdir())
@@ -367,6 +369,23 @@ def test_a_proof_that_lies_about_the_audio_is_refused_and_changes_nothing(lib, d
         _apply(plan, runs, live, rid)
     assert rb_db.sha256_file(live) == before and sorted(p.name for p in dl.iterdir()) == files
     assert b.read_bytes() == OTHER_SAME_SIZE and list_runs(runs) == [] and not (runs / rid).exists()
+    assert not runs.exists() or not list(runs.iterdir())  # no run folder, no backup of any kind
+    assert not holding.exists()
+    assert sorted(p.name for p in live.parent.iterdir()) == sorted(["master.db", "masterPlaylists6.xml"])
+
+
+def test_the_engine_proves_the_audio_with_the_core_not_the_window():
+    """W14.10a: ``audio_identity`` lives in the core; the window keeps a thin import of the
+    very same function, and the engine imports nothing from the window package."""
+    import inspect
+
+    from librarian import audioid, engine
+    from librarian.window import audioid as window_audioid
+
+    assert window_audioid.audio_identity is audioid.audio_identity and window_audioid.same_audio is audioid.same_audio
+    assert engine.audio_identity is audioid.audio_identity
+    assert "window" not in "".join(line for line in inspect.getsource(engine).splitlines(True)
+                                   if line.lstrip().startswith(("import ", "from ")))
 
 
 def test_a_file_whose_audio_cannot_be_worked_out_is_refused(lib, dl, holding, runs, live):

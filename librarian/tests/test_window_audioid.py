@@ -18,8 +18,8 @@ from mutagen.easyid3 import EasyID3
 from mutagen.id3 import COMM, ID3
 
 from librarian.model import PROOF_FIELDS
-from librarian.window import audioid
-from librarian.window.audioid import audio_identity, mpeg_frame_length, same_audio
+from librarian import audioid  # the core (W14.10a); the window imports it by name
+from librarian.audioid import audio_identity, mpeg_frame_length, same_audio
 from librarian.window.metacache import SF_DATALESS, MetaCache
 
 FRAME = bytes([0xFF, 0xE3, 0x18, 0xC4]) + bytes(68)  # MPEG-2.5 Layer III, 8 kbps, 8 kHz: 72 bytes
