@@ -420,8 +420,13 @@ class _Edits:
             c.DJPlayCount = old_plays + added
         if merged != old_rating:
             c.Rating = merged
+        # W13a: each going row's part, as it was, so an undo takes back only the parts of
+        # the copies that come back.
+        parts = [{"id": d, "plays": int(r.DJPlayCount or 0), "rating": int(r.Rating or 0)}
+                 for d, r in zip(dropped, rows)]
         rec = {"type": "merge_stats", "dropped_id": dropped[0], "dropped_ids": dropped, "keeper_id": k["id"],
-               "plays_added": added, "old_plays": old_plays, "old_rating": old_rating, "merged_rating": merged}
+               "plays_added": added, "old_plays": old_plays, "old_rating": old_rating, "merged_rating": merged,
+               "parts": parts}
         if k["choice"]:
             rec["keeper_choice"] = k["choice"]
         return [rec]

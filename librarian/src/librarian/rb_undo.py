@@ -229,6 +229,14 @@ def plan_undo(section: dict, q, copy_ins: dict | None = None) -> UndoPlan:
             for name, value in parts[i].to_dict().items():
                 getattr(plan, name).extend(value)
             continue
+        if r["type"] == "merge_stats" and r.get("parts") is not None:  # W13a: per copy
+            for stays in dict.fromkeys(staying[str(p["id"])] for p in r["parts"] if str(p["id"]) in staying):
+                if stays not in told:
+                    told.add(stays)
+                    plan.left_alone.append(f"{stays} is not being put back, so its playlist places, plays and "
+                                           "rating stay with your library copy.")
+            _Planner.merge_parts(plan, q, r, staying)
+            continue
         stays = _stays_with(r, staying, kept_new)
         if stays is not None:
             if stays not in told and r["type"] in ("repoint", "merge_stats"):
@@ -383,6 +391,35 @@ class _Planner:
             plan.left_alone.append(f"Play count of track {r['keeper_id']} left alone: it is lower than "
                                    "what the run added.")
         if rating is None and r["old_rating"] != r["merged_rating"]:
+            plan.left_alone.append(f"Rating of track {r['keeper_id']} left alone: changed since the run.")
+
+    @staticmethod
+    def merge_parts(plan: UndoPlan, q, r: dict, staying: dict[str, str]) -> None:
+        """W13a: edit 7 reversed per copy. The plays of the going rows whose file is being
+        put back are taken off the row that stays (when it still has at least that many);
+        its rating goes back to the highest of its own old rating and the ratings of the
+        going rows that are not coming back, only when he has not changed it since. The
+        rows that are not coming back leave their part with the row that stays."""
+        back = [p for p in r["parts"] if str(p["id"]) not in staying]
+        if not back:
+            return
+        cur = _one(q, "SELECT DJPlayCount, Rating FROM djmdContent WHERE ID = :i", {"i": r["keeper_id"]})
+        if cur is None:
+            plan.left_alone.append(f"Track {r['keeper_id']} was deleted since the run.")
+            return
+        stays = [p for p in r["parts"] if str(p["id"]) in staying]
+        want = sum(int(p["plays"] or 0) for p in back)
+        plays = want if int(cur[0] or 0) >= want else 0
+        target = max([int(r["old_rating"] or 0)] + [int(p["rating"] or 0) for p in stays])
+        untouched = cur[1] == r["merged_rating"]
+        rating = target if untouched and target != r["merged_rating"] else None
+        if plays or rating is not None:
+            plan.reversals.append({"type": "stats_back", "track_id": r["keeper_id"], "plays_subtract": plays,
+                                   "rating_from": r["merged_rating"], "rating_to": rating})
+        if not plays and want:
+            plan.left_alone.append(f"Play count of track {r['keeper_id']} left alone: it is lower than "
+                                   "what the run added.")
+        if not untouched and target != r["merged_rating"]:
             plan.left_alone.append(f"Rating of track {r['keeper_id']} left alone: changed since the run.")
 
     @staticmethod
