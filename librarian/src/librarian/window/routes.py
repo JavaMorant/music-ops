@@ -22,6 +22,8 @@ from ..paths import AUDIO_EXTS, db_runs_dir
 from . import settings as settings_mod
 from .jobs import JobBusy, JobRunner
 from .metacache import CACHE_NAME, MetaCache, is_cloud_only
+from .dup_routes import home_card as dup_home_card
+from .dup_routes import install_duplicates
 from .nm_routes import home_card as nm_home_card
 from .nm_routes import install_newmusic
 from .rbfacts import RbFacts
@@ -50,6 +52,8 @@ class WindowContext:
     index: object = None  # libindex.LibraryIndex: the library's files and their Rekordbox facts
     newmusic: object = None  # newmusic.Scan: the last New music scan
     newmusic_preview: dict | None = None  # the last preview: {"id", "scan_id", "items": [PreviewItem]}
+    duplicates: object = None  # duplicates.DupScan: the last Duplicates scan
+    duplicates_preview: dict | None = None  # the last preview: {"id", "scan_id", "items": [AsideItem]}
     _cache: MetaCache | None = None
 
     @classmethod
@@ -90,6 +94,7 @@ class WindowContext:
         self.settings.library = Path(path)
         self.library_check = None
         self.index = self.newmusic = self.newmusic_preview = None
+        self.duplicates = self.duplicates_preview = None
         if self._cache is not None:
             try:
                 self._cache.close()
@@ -316,7 +321,7 @@ def install(app: FastAPI, ctx: WindowContext) -> None:
                         "check": ctx.library_check},
             "rekordbox": ctx.facts.status(),
             "new_music": nm_home_card(ctx),
-            "duplicates": {"ready": False, "message": "Coming next: true copies set aside (never deleted)."},
+            "duplicates": dup_home_card(ctx),
             "runs": runs["runs"][:3],
             "runs_message": (runs["message"] if lib_state == "ready" else RUNS_AWAY if lib_state == "away" else lib_msg),
             "job": job.to_dict() if job else None,
@@ -324,6 +329,7 @@ def install(app: FastAPI, ctx: WindowContext) -> None:
         }
 
     install_newmusic(app, ctx)  # New music (N1 to N5, up to the preview)
+    install_duplicates(app, ctx)  # Duplicates (D1 to D3, up to the preview)
 
     # -- Rekordbox --------------------------------------------------------------------
     @app.get("/api/rekordbox")

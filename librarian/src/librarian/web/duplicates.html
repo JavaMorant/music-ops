@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>librarian · Duplicates</title>
+<link rel="stylesheet" href="/window.css" />
+</head>
+<body data-ws-prompt="off">
+<header>
+  <span class="brand">librarian</span>
+  <nav class="tabs" id="nav" data-active="dupes"></nav>
+  <span class="spacer"></span>
+</header>
+<main>
+  <h1>Duplicates</h1>
+  <p class="lede">True copies of the same recording in your library, with the copy that stays. Intros, edits, remixes and other versions are never counted as copies. Ticked copies are set aside (never deleted), and nothing moves until you apply.</p>
+  <div id="msg"></div>
+  <div id="job"></div>
+  <div class="panel" id="top"><div class="muted">Reading…</div></div>
+  <div id="preview"></div>
+  <div id="groups"></div>
+  <div class="applybar" id="bar" hidden>
+    <span id="barCount" class="muted"></span>
+    <span class="spacer"></span>
+    <span class="faint">Setting aside arrives with the next update.</span>
+    <button class="secondary" id="previewBtn">Build preview</button>
+  </div>
+</main>
+<script src="/nav.js"></script>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) =>
+  ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;" }[c]));
+const PAGE = 100;  // group lines shown at a time: a large library never builds thousands of rows at once
+let page = null, poll = null;
+const open = new Set();
+const shown = { groups: PAGE, pairs: PAGE, twins: PAGE };
+
+async function api(path, opts) {
+  let r;
+  try { r = await fetch(path, opts); }
+  catch (e) { throw new Error("Librarian is not running (it stops after two idle hours or when you quit it). Open it again from the Dock."); }
+  let body = null;
+  try { body = await r.json(); } catch (e) {}
+  if (!r.ok) throw new Error((body && body.detail) || "Librarian did not answer. Reload the page.");
+  return body;
+}
+const post = (path, body) => api(path, { method: "POST", headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(body || {}) });
+function say(kind, text) { $("msg").innerHTML = text ? `<div class="banner ${kind}">${esc(text)}</div>` : ""; }
+function plural(n, one, many) { return `${Number(n).toLocaleString()} ${n === 1 ? one : (many || one + "s")}`; }
+function mins(s) {
+  if (!s) return "–";
+  const t = Math.round(s);
+  return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`;
+}
+function size(n) {
+  if (n >= 1 << 30) return `${(n / (1 << 30)).toFixed(1)} GB`;
+  if (n >= 1 << 20) return `${(n / (1 << 20)).toFixed(1)} MB`;
+  if (n >= 1 << 10) return `${Math.round(n / (1 << 10))} KB`;
+  return `${n} bytes`;
+}
+function when(ts) {
+  return ts ? new Date(ts * 1000).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
+}
+function num(v) { return v == null ? "–" : String(v); }
+function stars(v) {
+  if (v == null) return '<span class="faint">–</span>';
+  if (!v) return '<span class="faint">none</span>';
+  return `<span class="stars">${"★".repeat(v)}</span><span class="faint">${"★".repeat(Math.max(0, 5 - v))}</span>`;
+}
+function fmt(f) { return `${esc(f.format)}${f.lossless ? "" : f.bitrate ? ` · ${f.bitrate}k` : ""}`; }
+const F = (id) => page.scan.files[id];
+
+// --- the top panel: the summary line and Scan --------------------------------------------------------
+function topPanel() {
+  const away = page.state !== "ready";
+  const scan = page.scan;
+  const last = scan ? `Last scan ${esc(when(scan.finished))}: ${plural(scan.counts.compared, "file")} compared.` : "Not scanned yet.";
+  $("top").innerHTML = `<div class="row">
+      <div style="flex:1;min-width:260px">
+        <div>Looks through every track in your library, with what Rekordbox knows about each copy.</div>
+        ${away ? "" : `<div class="muted">${last}</div>`}
+      </div>
+      <button id="scanBtn" ${away ? `disabled title="${esc(page.message)}"` : ""}>${scan ? "Scan again" : "Scan"}</button>
+    </div>
+    ${away ? `<div class="banner warm" style="margin:12px 0 0">${esc(page.message)}</div>` : ""}
+    ${scan ? countsLine(scan) : ""}`;
+  $("scanBtn").onclick = startScan;
+}
+
+function countsLine(scan) {
+  const c = scan.counts;
+  const bits = [[c.groups, c.groups === 1 ? "group of true copies" : "groups of true copies"],
+    [c.ticked, c.ticked === 1 ? "copy to set aside" : "copies to set aside"],
+    [size(c.freed), "would be freed"],
+    [c.pairs, c.pairs === 1 ? "pair to check" : "pairs to check"],
+    [c.twins, c.twins === 1 ? "file with two Rekordbox entries" : "files with two Rekordbox entries"]];
+  const cloud = c.cloud ? `<div class="faint" style="margin-top:8px">${plural(c.cloud, "file")} in iCloud, not on this Mac, ${c.cloud === 1 ? "was" : "were"} not compared.</div>` : "";
+  const rb = scan.facts_known ? "" : '<div class="faint" style="margin-top:8px">No Rekordbox library on this Mac, so cues, playlists, plays and ratings are not known.</div>';
+  return `<div class="counts" style="margin-top:12px">${bits.map(([n, l]) => `<span><b>${esc(n)}</b>${esc(l)}</span>`).join("")}</div>${cloud}${rb}`;
+}
+
+// --- true copies -----------------------------------------------------------------------------------
+function fileCells(f) {
+  const tags = f.artist || f.title ? `<div class="muted">${esc(f.artist || "?")} – ${esc(f.title || "?")}</div>` : "";
+  const rb = f.in_collection === true ? '<span class="badge dim">in Collection</span>'
+    : f.in_collection === false ? '<span class="faint">not in Collection</span>' : "";
+  return `<td><div class="fname">${esc(f.name)}</div>${tags}</td>
+    <td class="muted">${esc(f.folder)}<div>${rb}</div></td><td>${mins(f.length_s)}</td><td>${fmt(f)}</td><td>${size(f.size)}</td>
+    <td>${num(f.cues)}</td><td>${num(f.playlists)}</td><td>${num(f.plays)}</td><td>${stars(f.rating)}</td>`;
+}
+const FILE_HEAD = `<th>Track</th><th style="width:132px">Folder</th><th style="width:56px">Length</th>
+  <th style="width:84px">Format</th><th style="width:70px">Size</th><th style="width:46px">Cues</th>
+  <th style="width:50px">Lists</th><th style="width:50px">Plays</th><th style="width:74px">Rating</th>`;
+
+function groupLine(g) {
+  const keep = F(g.keep);
+  const n = g.files.length - 1;
+  const t = g.ticked.length;
+  return `<summary><span class="caret"></span><span class="gname">${esc(keep.name)}</span>
+      <span class="gfacts">${esc(keep.folder)} · ${plural(n, "other copy", "other copies")} · ${t ? `${t} ticked, frees ${size(g.freed)}` : "nothing ticked"}</span></summary>`;
+}
+
+function groupBody(g) {
+  const rows = g.files.map((id) => {
+    const f = F(id), keep = id === g.keep;
+    const left = keep ? '<span class="badge ok" title="The copy that stays">stays</span>'
+      : `<input type="checkbox" data-gtick="${esc(g.id)}" data-file="${esc(id)}" ${g.ticked.includes(id) ? "checked" : ""} title="Set this copy aside (never deleted)">`;
+    const act = keep ? (id === g.suggested ? '<span class="faint">best copy</span>' : '<span class="faint">your choice</span>')
+      : `<button class="secondary small" data-keep="${esc(g.id)}" data-file="${esc(id)}">Keep this</button>`;
+    return `<tr class="${keep ? "keeprow" : ""}"><td>${left}</td>${fileCells(f)}<td>${act}</td></tr>`;
+  }).join("");
+  return `<div class="gbody">${g.reason ? `<div class="reason" style="margin-bottom:8px">${esc(g.reason)}.</div>` : ""}
+    <table><thead><tr><th style="width:58px"></th>${FILE_HEAD}<th style="width:96px"></th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+
+function groupHtml(g) {
+  return `<details class="dgroup" data-g="${esc(g.id)}" ${open.has(g.id) ? "open" : ""}>${groupLine(g)}${open.has(g.id) ? groupBody(g) : ""}</details>`;
+}
+
+// --- check these (doubtful pairs) ----------------------------------------------------------------------
+function pairSide(p, id) {
+  const f = F(id);
+  const facts = [["Folder", esc(f.folder)], ["Length", mins(f.length_s)], ["Format", fmt(f)], ["Size", size(f.size)],
+    ["Cues", num(f.cues)], ["Playlists", num(f.playlists)], ["Plays", num(f.plays)], ["Rating", stars(f.rating)],
+    ["Rekordbox", f.in_collection === true ? "in your Collection" : f.in_collection === false ? "not in your Collection" : "–"]];
+  return `<div class="side ${p.ticked === id ? "aside" : ""}">
+      <div class="fname">${esc(f.name)}</div>
+      ${f.artist || f.title ? `<div class="muted">${esc(f.artist || "?")} – ${esc(f.title || "?")}</div>` : ""}
+      <dl>${facts.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>
+      <label class="setaside"><input type="checkbox" data-ptick="${esc(p.id)}" data-file="${esc(id)}" ${p.ticked === id ? "checked" : ""}> Set this one aside (never deleted)</label>
+    </div>`;
+}
+
+function pairHtml(p) {
+  const a = F(p.a), b = F(p.b);
+  const tick = p.ticked ? `<span class="badge warm">${esc(F(p.ticked).name)} ticked</span>` : "";
+  return `<details class="dgroup" data-p="${esc(p.id)}" ${open.has(p.id) ? "open" : ""}><summary><span class="caret"></span>
+      <span class="gname">${esc(a.name)} <span class="faint">and</span> ${esc(b.name)}</span>
+      <span class="gfacts">${esc(p.reason)}</span>${tick}</summary>
+      ${open.has(p.id) ? `<div class="gbody"><div class="reason warm" style="margin-bottom:10px">Maybe the same recording: ${esc(p.reason)}. Play both before ticking one.</div>
+        <div class="sides">${pairSide(p, p.a)}${pairSide(p, p.b)}</div></div>` : ""}</details>`;
+}
+
+// --- two Rekordbox entries, one file -------------------------------------------------------------------
+function twinRows(list) {
+  return `<table><thead><tr><th>File</th><th style="width:210px">Folder</th><th style="width:330px">Rekordbox entries</th></tr></thead><tbody>${
+    list.map((t) => `<tr><td class="fname">${esc(t.name)}</td><td class="muted">${esc(t.folder)}</td>
+      <td class="muted">${t.entries.length} entries: ${t.entries.map((e) => `${plural(e.plays || 0, "play")}, ${plural(e.cues || 0, "cue")}, ${plural(e.playlists || 0, "playlist")}`).join(" · ")}</td></tr>`).join("")}</tbody></table>`;
+}
+
+function more(kind, total) {
+  if (total <= shown[kind]) return "";
+  return `<div class="row" style="margin-top:10px"><button class="secondary small" data-more="${kind}">Show ${Math.min(PAGE, total - shown[kind])} more</button>
+    <span class="faint">${shown[kind]} of ${total} shown</span></div>`;
+}
+
+function groups() {
+  const scan = page.scan;
+  if (!scan) { $("groups").innerHTML = ""; $("bar").hidden = true; return; }
+  const c = scan.counts;
+  const parts = [];
+  parts.push(`<section class="panel group" id="copies"><h2>True copies <span class="n">${scan.groups.length}</span>
+      <span class="note">the copy that stays first; ticked copies are set aside (never deleted). Click a group to open it.</span></h2>
+      ${scan.groups.length ? `<div id="glist">${scan.groups.slice(0, shown.groups).map(groupHtml).join("")}</div>${more("groups", scan.groups.length)}`
+        : '<div class="muted">No true copies were found.</div>'}</section>`);
+  parts.push(`<section class="panel group" id="pairs"><h2>Check these <span class="n">${scan.pairs.length}</span>
+      <span class="note">maybe the same recording, maybe not: nothing is ticked. Open a pair to compare.</span></h2>
+      ${scan.pairs.length ? `<div id="plist">${scan.pairs.slice(0, shown.pairs).map(pairHtml).join("")}</div>${more("pairs", scan.pairs.length)}`
+        : '<div class="muted">Nothing doubtful was found.</div>'}</section>`);
+  if (scan.twins.length || scan.facts_known) {
+    parts.push(`<details class="panel group" id="twins" ${open.has("twins") ? "open" : ""}><summary><h2>Two Rekordbox entries, one file <span class="n">${scan.twins.length}</span>
+        <span class="note">for your information for now: nothing here can be changed from this page</span></h2></summary>
+        <div class="muted" style="margin-bottom:8px">Rekordbox has two or more entries pointing at each of these files. This list is for your information for now; nothing on this page changes them.</div>
+        ${scan.twins.length ? twinRows(scan.twins.slice(0, shown.twins)) + more("twins", scan.twins.length) : '<div class="muted">None.</div>'}</details>`);
+  }
+  $("groups").innerHTML = parts.join("");
+  wire($("groups"));
+  $("bar").hidden = !(scan.groups.length || scan.pairs.length);
+  $("barCount").textContent = `${plural(c.ticked, "copy", "copies")} ticked to set aside · frees ${size(c.freed)}`;
+}
+
+function wire(root) {
+  root.querySelectorAll("details.dgroup").forEach((d) => {
+    d.ontoggle = () => {
+      const id = d.dataset.g || d.dataset.p;
+      if (d.open === open.has(id)) return;
+      if (d.open) open.add(id); else open.delete(id);
+      redraw(id);
+    };
+  });
+  const tw = root.querySelector("#twins");
+  if (tw) tw.ontoggle = () => { if (tw.open) open.add("twins"); else open.delete("twins"); };
+  root.querySelectorAll("[data-gtick]").forEach((el) => { el.onchange = () => change(`/api/duplicates/groups/${el.dataset.gtick}/tick`, { file_id: el.dataset.file, ticked: el.checked }, el.dataset.gtick); });
+  root.querySelectorAll("[data-keep]").forEach((el) => { el.onclick = () => change(`/api/duplicates/groups/${el.dataset.keep}/keep`, { file_id: el.dataset.file }, el.dataset.keep); });
+  root.querySelectorAll("[data-ptick]").forEach((el) => { el.onchange = () => change(`/api/duplicates/pairs/${el.dataset.ptick}/tick`, { file_id: el.dataset.file, ticked: el.checked }, el.dataset.ptick); });
+  root.querySelectorAll("[data-more]").forEach((el) => { el.onclick = () => { shown[el.dataset.more] += PAGE; groups(); }; });
+}
+
+// Only the one group (or pair) that changed is drawn again.
+function redraw(id) {
+  const el = document.querySelector(`details.dgroup[data-g="${id}"], details.dgroup[data-p="${id}"]`);
+  if (!el) return;
+  const g = page.scan.groups.find((x) => x.id === id);
+  const p = g ? null : page.scan.pairs.find((x) => x.id === id);
+  const tmp = document.createElement("div");
+  tmp.innerHTML = g ? groupHtml(g) : pairHtml(p);
+  const fresh = tmp.firstElementChild;
+  wire(tmp);
+  el.replaceWith(fresh);
+}
+
+async function change(path, body, id) {
+  try {
+    const r = await post(path, body);
+    if (r.group) { const i = page.scan.groups.findIndex((x) => x.id === r.group.id); page.scan.groups[i] = r.group; }
+    if (r.pair) { const i = page.scan.pairs.findIndex((x) => x.id === r.pair.id); page.scan.pairs[i] = r.pair; }
+    page.scan.counts = r.counts;
+    say("", "");
+    clearPreview(); redraw(id); summary();
+  } catch (e) { say("bad", e.message); redraw(id); }
+}
+
+function summary() {
+  topPanel();
+  const c = page.scan.counts;
+  $("barCount").textContent = `${plural(c.ticked, "copy", "copies")} ticked to set aside · frees ${size(c.freed)}`;
+}
+
+// --- the preview -------------------------------------------------------------------------------------
+function clearPreview() { $("preview").innerHTML = ""; }
+
+async function buildPreview() {
+  try { showPreview(await post("/api/duplicates/preview"), true); } catch (e) { say("bad", e.message); }
+}
+
+function showPreview(p, scroll) {
+  const probs = p.problems.length ? `<div class="banner warm"><div>${p.problems.map(esc).join("<br>")}</div></div>` : "";
+  const table = p.items.length ? `<table><thead><tr><th>Set aside (never deleted)</th><th style="width:28px"></th>
+      <th>The copy that stays</th><th style="width:76px">Size</th><th style="width:250px">Rekordbox</th></tr></thead><tbody>${p.items.map((i) => `<tr>
+      <td><div class="fname">${esc(i.file.name)}</div><div class="faint">${esc(i.file.folder)}</div></td><td class="arrow">→</td>
+      <td><div class="fname">${esc(i.keep.name)}</div><div class="faint">${esc(i.keep.folder)}</div></td>
+      <td>${size(i.size)}</td><td class="reason">${esc(i.rekordbox)}</td></tr>`).join("")}
+      <tr class="total"><td colspan="3">Total</td><td>${size(p.size)}</td><td></td></tr></tbody></table>` : "";
+  $("preview").innerHTML = `<section class="panel group" id="previewPanel"><h2>Preview <span class="n">${p.count}</span>
+      <span class="note">${esc(p.message)}</span></h2>${probs}${table}
+      <div class="row" style="margin-top:14px"><button disabled title="${esc(p.apply.message)}">Set aside ${plural(p.count, "file")}</button>
+      <span class="muted">${esc(p.apply.message)}</span></div></section>`;
+  if (scroll) $("previewPanel").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+// --- the scan job ------------------------------------------------------------------------------------
+function jobStrip(j) {
+  if (!j || (j.state !== "running" && j.state !== "queued")) { $("job").innerHTML = ""; return false; }
+  const p = j.progress, pct = p.total ? Math.round(100 * p.done / p.total) : 0;
+  $("job").innerHTML = `<div class="panel"><div class="row"><b>${esc(j.title)}</b>
+      <span class="muted">${esc(p.label)}${p.total ? ` · ${p.done} of ${p.total}` : ""}</span><span class="spacer"></span>
+      ${j.cancellable ? `<button class="secondary small" id="jobCancel" ${j.cancel_asked ? "disabled" : ""}>${j.cancel_asked ? "Stopping…" : "Cancel"}</button>` : ""}</div>
+      <div class="bar" style="margin-top:10px"><span style="width:${pct}%"></span></div></div>`;
+  if ($("jobCancel")) $("jobCancel").onclick = async () => {
+    try { await api(`/api/jobs/${j.id}/cancel`, { method: "POST" }); } catch (e) { say("bad", e.message); }
+  };
+  return true;
+}
+
+async function watchJob() {
+  clearTimeout(poll);
+  try {
+    const { job } = await api("/api/jobs/current");
+    if (jobStrip(job)) { if ($("scanBtn")) $("scanBtn").disabled = true; poll = setTimeout(watchJob, 400); return; }
+    if (job && job.kind === "scan-duplicates") {
+      if (job.state === "failed") say("bad", `The scan stopped: ${job.error}`);
+      if (job.state === "cancelled") say("warm", "Scan cancelled. Nothing was changed.");
+    }
+    await load();
+  } catch (e) { say("bad", e.message); }
+}
+
+async function startScan() {
+  say("", ""); clearPreview(); open.clear();
+  try { await api("/api/duplicates/scan", { method: "POST" }); watchJob(); }
+  catch (e) { say("bad", e.message); }
+}
+
+async function load() {
+  try { page = await api("/api/duplicates"); } catch (e) { say("bad", e.message); return; }
+  // ?open=g1,p1 opens those groups (a link from elsewhere, and the screenshots)
+  const want = new URLSearchParams(location.search).get("open");
+  if (want) want.split(",").forEach((x) => open.add(x));
+  topPanel(); groups();
+  if (page.preview) showPreview(page.preview, false);
+}
+
+$("previewBtn").onclick = buildPreview;
+load().then(watchJob);
+</script>
+</body>
+</html>
