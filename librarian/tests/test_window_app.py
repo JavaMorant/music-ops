@@ -375,3 +375,43 @@ def test_bundle_script_when_the_command_says_nothing_still_names_the_log(tmp_pat
     args = (rec / "osascript-args").read_text().splitlines()
     assert args[0] == "[-]" and args[1] == "[Librarian could not start.]"
     assert args[2].endswith("/Library/Logs/Librarian/app.log]")
+
+
+# --- G15a: `librarian serve` is closed ------------------------------------------------------------
+SERVE_CLOSED = ("librarian serve has been replaced by the Librarian app. Use the Dock icon, or run: "
+                "librarian app")
+
+
+@pytest.mark.parametrize("args", [
+    ["serve"], ["serve", "{lib}"], ["serve", "{lib}", "--port", "8793"],
+    ["serve", "{lib}", "--rekordbox-xml", "{lib}/x.xml", "--runs-dir", "{lib}/runs"], ["serve", "--help-me"],
+])
+def test_librarian_serve_prints_the_sentence_and_starts_nothing(tmp_path, monkeypatch, args):
+    """The old command prints the ruling's sentence, exits non-zero and starts nothing: no
+    server, no web app, no browser, whatever it is given."""
+    import uvicorn
+
+    from librarian.webapp import app as webapp_app
+    from librarian.webapp import server as webapp_server
+
+    started = []
+    monkeypatch.setattr(uvicorn, "run", lambda *a, **k: started.append("uvicorn.run"))
+    monkeypatch.setattr(uvicorn.Server, "run", lambda *a, **k: started.append("uvicorn.Server.run"))
+    monkeypatch.setattr(webapp_server, "serve", lambda *a, **k: started.append("webapp.server.serve"))
+    monkeypatch.setattr(webapp_app, "create_app", lambda *a, **k: started.append("create_app"))
+    monkeypatch.setattr(launcher.webbrowser, "open", lambda *a, **k: started.append("browser"))
+    lib = tmp_path / "Library"
+    lib.mkdir()
+    before = sorted(p.name for p in tmp_path.rglob("*"))
+    r = CliRunner().invoke(cli, [a.replace("{lib}", str(lib)) for a in args])
+    assert r.exit_code != 0 and r.exit_code == 1, (r.exit_code, r.output)
+    assert SERVE_CLOSED in r.output and r.output.strip().count("\n") == 0, r.output
+    assert started == [] and sorted(p.name for p in tmp_path.rglob("*")) == before
+
+
+def test_the_dock_icon_and_the_launcher_never_name_serve():
+    """What starts the window runs `librarian app` (G9a), never the old command."""
+    script = launcher.bundle_script(launcher.launcher_command("/usr/bin/python3"))
+    assert "serve" not in script and " app --background" in script
+    assert "serve" not in " ".join(launcher.server_command(Path("/h"), 8791))
+    assert "serve" not in " ".join(launcher.launcher_command("/usr/bin/python3"))
