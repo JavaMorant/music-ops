@@ -265,19 +265,28 @@ def snapshot(live_db: Path, *, tries: int = 3) -> Snapshot:
     live_db = Path(live_db)
     for _ in range(tries):
         folder = Path(tempfile.mkdtemp(prefix=SNAP_PREFIX))
-        before = _stat_sig(live_db)
-        for suffix in ("", "-wal", "-shm"):
-            src = live_db.with_name(live_db.name + suffix)
-            if src.exists():
-                _copy_plain(src, folder / src.name)
-                os.chmod(folder / src.name, 0o600)
-        if _stat_sig(live_db) == before:
-            snap = Snapshot(folder, folder / live_db.name)
-            if snap.query("PRAGMA integrity_check")[0][0] == "ok":
-                return snap
-            snap.close()
-        else:
-            shutil.rmtree(folder, ignore_errors=True)
+        snap, ok = None, False
+        try:  # a copy that cannot be made, opened or checked leaves nothing behind
+            before = _stat_sig(live_db)
+            for suffix in ("", "-wal", "-shm"):
+                src = live_db.with_name(live_db.name + suffix)
+                if src.exists():
+                    _copy_plain(src, folder / src.name)
+                    os.chmod(folder / src.name, 0o600)
+            if _stat_sig(live_db) == before:
+                snap = Snapshot(folder, folder / live_db.name)
+                ok = snap.query("PRAGMA integrity_check")[0][0] == "ok"
+                if ok:
+                    return snap
+        except RbError:  # the tool's own internal refusal: never hidden
+            raise
+        except Exception:  # unreadable, torn or missing: try again, then the plain error below
+            pass
+        finally:
+            if not ok:
+                if snap is not None:
+                    snap.close()
+                shutil.rmtree(folder, ignore_errors=True)
     raise RbError("Could not take a clean copy of your Rekordbox library (it kept changing "
                   "or the copy failed its check). Try again in a minute.")
 

@@ -565,3 +565,22 @@ def test_test_cleanup_removes_only_this_processs_scratch_copies(live, run_dir):
         assert other.is_dir() and not mine.exists()
     finally:
         other.rmdir()
+
+
+# --- gate step 2, should-fix 3: a snapshot that cannot be opened leaves nothing behind -------------
+@pytest.mark.parametrize("what", ["not-a-database", "plain-sqlite-garbage", "missing"])
+def test_a_snapshot_that_cannot_be_opened_removes_its_copy_and_says_so(tmp_path, monkeypatch, what):
+    import tempfile
+
+    bad = tmp_path / "rb" / "master.db"
+    bad.parent.mkdir()
+    if what == "not-a-database":
+        bad.write_bytes(os.urandom(64 * 1024))
+    elif what == "plain-sqlite-garbage":
+        bad.write_bytes(b"SQLite format 3\x00" + os.urandom(64 * 1024))
+    made, real = [], tempfile.mkdtemp
+    monkeypatch.setattr(rb_db.tempfile, "mkdtemp",
+                        lambda *a, **k: made.append(real(*a, **k)) or made[-1])
+    with pytest.raises(rb_db.RbError, match="Could not take a clean copy of your Rekordbox library"):
+        rb_db.snapshot(bad)
+    assert made and not [d for d in made if os.path.exists(d)]
