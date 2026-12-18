@@ -207,7 +207,10 @@ def title_from_stem(stem: str) -> str:
 # --- qualifier vocabulary -------------------------------------------------
 # Noise: ignored. Keep this list short and explicit (each entry is tested).
 NOISE_PHRASES = tuple(_SOURCE_TOKENS) + (
-    "free download", "free dl", "320kbps", "320", "kbps", "mp3", "wav", "flac")
+    "free download", "free dl", "320kbps", "320", "kbps", "mp3", "wav", "flac",
+    # Record-pool names (window ruling N3a): only those found at least three times
+    # in his own Collection. Different pools' edits stay apart by the length rule.
+    "djcity", "bpm supreme", "muzik junkies")
 _NOISE_RE = re.compile(r"\b(?:\d{2,3}\s?kbps|"
                        + "|".join(re.escape(t) for t in sorted(NOISE_PHRASES, key=len,
                                                                reverse=True))

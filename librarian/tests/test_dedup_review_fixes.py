@@ -141,8 +141,35 @@ def test_every_noise_phrase_is_covered_by_a_test():
     covered = {"official music video", "official video", "music video", "lyric video",
                "lyrics video", "lyrics", "lyric", "official audio", "audio", "visualizer",
                "visualiser", "hd", "hq", "4k", "full song", "full version", "official",
-               "free download", "free dl", "320kbps", "320", "kbps", "mp3", "wav", "flac"}
+               "free download", "free dl", "320kbps", "320", "kbps", "mp3", "wav", "flac",
+               # N3a: record-pool names found at least three times in his Collection
+               # (counted on a copy, 18 Dec 2026: djcity 13, bpm supreme 4, muzik junkies 8)
+               "djcity", "bpm supreme", "muzik junkies"}
     assert set(V.NOISE_PHRASES) == covered
+
+
+# ---- N3a: record-pool names inside a qualifier are noise (window rulings, 18 Dec 2026)
+
+@pytest.mark.parametrize("pooled,plain", [
+    ("Song (DJcity Intro Dirty)", "Song (Intro Dirty)"),
+    ("Song (BPM Supreme Clean)", "Song (Clean)"),
+    ("Song (Muzik Junkies Edit)", "Song (Edit)"),
+    ("Song (DJcity)", "Song"),
+])
+def test_pool_names_in_a_qualifier_are_ignored(pooled, plain):
+    assert V.signature(pooled) == V.signature(plain)
+    assert len(drops(plan_groups([fi(pooled, name="a"), fi(plain, name="b")]))) == 1
+
+
+def test_pool_edits_whose_lengths_differ_by_more_than_two_seconds_stay_apart():
+    """Two pools' edits of one song: same words once the pool names go, but lengths
+    2.5 s apart are never "same" (at most review); 20 s apart they are different."""
+    a = fi("Song (DJcity Intro Dirty)", name="a", length=200.0)
+    b = fi("Song (BPM Supreme Intro Dirty)", name="b", length=202.5)
+    c = fi("Song (Muzik Junkies Intro Dirty)", name="c", length=222.0)
+    assert drops(plan_groups([a, b])) == [] and len(reviews(plan_groups([a, b]))) == 1
+    groups = plan_groups([a, c])
+    assert drops(groups) == [] and reviews(groups) == []
 
 
 # ---- should-fix: source words are noise only as a trailing qualifier
