@@ -942,15 +942,25 @@ def app_cmd(
 def app_bundle(
     folder: Annotated[Path, typer.Argument(help="Folder to write Librarian.app into")],
 ) -> None:
-    """Write a minimal Librarian.app (double-click opens the window) into FOLDER."""
-    from .window.launcher import AppError, write_app_bundle
+    """Write a minimal Librarian.app (double-click opens the window) into FOLDER, and say
+    which folder's code the icon will run and that folder's commit."""
+    from .window import launcher
 
+    command = launcher.launcher_command()
     try:
-        bundle = write_app_bundle(folder)
-    except AppError as exc:
+        bundle = launcher.write_app_bundle(folder, command=command)
+    except launcher.AppError as exc:
         typer.secho(str(exc), fg="red", err=True)
         raise typer.Exit(1)
     typer.echo(f"Wrote {bundle}. Drag it to the Dock; a double-click opens Librarian.")
+    code, commit = launcher.code_folder(command)
+    if code is None:
+        typer.echo("Could not tell which folder's code the icon will run: start the icon once and read "
+                   "~/Library/Logs/Librarian/app.log.")
+        return
+    typer.echo(f"The icon runs the code in {code}")
+    typer.echo(f"That folder's commit: {commit}" if commit
+               else "That folder is not in a git checkout, so it has no commit to show.")
 
 
 if __name__ == "__main__":

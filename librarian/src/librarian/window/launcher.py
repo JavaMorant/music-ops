@@ -250,6 +250,37 @@ def launcher_command(python: str | None = None) -> list[str]:
     return [python or sys.executable, "-m", "librarian.cli", "app", "--background"]
 
 
+_PROBE = "import os, librarian; print(os.path.dirname(os.path.abspath(librarian.__file__)))"
+
+
+def code_folder(command: list[str]) -> tuple[str | None, str | None]:
+    """Which code the icon will run (after the second safety gate: the icon runs a pinned
+    checkout): the folder of the librarian package that ``command``'s Python imports when
+    started as the icon starts it (from the top folder, with no PYTHONPATH from a shell;
+    a PYTHONPATH the command itself sets is kept), and that folder's git commit, or None
+    for either when it cannot be told. Nothing is started but that Python's import."""
+    try:
+        cut = command.index("-m")
+    except ValueError:
+        return None, None
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PYTHON") and k != "PWD"}
+    try:
+        out = subprocess.run([*command[:cut], "-c", _PROBE], cwd="/", env=env, capture_output=True, text=True,
+                             timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return None, None
+    lines = out.stdout.strip().splitlines()
+    if out.returncode != 0 or not lines or not os.path.isabs(lines[-1].strip()):
+        return None, None
+    folder = lines[-1].strip()
+    try:
+        git = subprocess.run(["git", "-C", folder, "rev-parse", "HEAD"], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return folder, None
+    commit = git.stdout.strip()
+    return folder, (commit if git.returncode == 0 and commit else None)
+
+
 # The dialog's text comes in as osascript's arguments (data), never spliced into the
 # AppleScript, so quotes and apostrophes in the sentence cannot break it.
 _DIALOG = """on run argv

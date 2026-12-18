@@ -115,7 +115,9 @@ def test_app_bundle_files(tmp_path):
     assert launcher.launcher_command("/x/python")[-4:] == ["-m", "librarian.cli", "app", "--background"]
 
 
-def test_cli_commands(tmp_path):
+def test_cli_commands(tmp_path, monkeypatch):
+    # (which code the icon runs is asked of its Python in test_app_bundle_prints_the_code_folder_and_its_commit)
+    monkeypatch.setattr(launcher, "code_folder", lambda command: ("/x/librarian", "0" * 40))
     r = CliRunner().invoke(cli, ["app-bundle", str(tmp_path)])
     assert r.exit_code == 0 and (tmp_path / "Librarian.app" / "Contents" / "Info.plist").is_file()
     script = (tmp_path / "Librarian.app" / "Contents" / "MacOS" / "Librarian").read_text()
@@ -415,3 +417,74 @@ def test_the_dock_icon_and_the_launcher_never_name_serve():
     assert "serve" not in script and " app --background" in script
     assert "serve" not in " ".join(launcher.server_command(Path("/h"), 8791))
     assert "serve" not in " ".join(launcher.launcher_command("/usr/bin/python3"))
+
+
+# --- which code the icon runs (after the second safety gate: the icon runs a pinned checkout) -------
+def _code_tree(tmp_path: Path, *, git: bool) -> Path:
+    """A made-up source tree holding a librarian package, as a git checkout with one commit."""
+    pkg = tmp_path / "pinned" / "librarian" / "src" / "librarian"
+    pkg.mkdir(parents=True)
+    (pkg / "__init__.py").write_text("")
+    if git:
+        top = tmp_path / "pinned"
+        for args in (["init", "-q"], ["add", "-A"],
+                     ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "x"]):
+            subprocess.run(["git", "-C", str(top), *args], check=True, capture_output=True)
+    return pkg
+
+
+def _icon_python(tmp_path: Path, pkg: Path) -> Path:
+    """A stand-in for the icon's Python: it answers the probe with ``pkg`` only when it is
+    asked as the icon would start it (no PYTHONPATH from a shell, from the top folder)."""
+    return _stub(tmp_path / "bin" / "python-stand-in",
+                 'if [ -z "$PYTHONPATH" ] && [ "$PWD" = / ] && [ "$1" = -c ]; then echo ' + shlex.quote(str(pkg))
+                 + '; else echo "asked the wrong way" >&2; exit 3; fi\n')
+
+
+def test_code_folder_asks_the_icons_python_as_the_icon_starts_it(tmp_path, monkeypatch):
+    (tmp_path / "bin").mkdir()
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
+    monkeypatch.setenv("PYTHONPATH", "/somewhere/else")  # a shell's, which the icon does not have
+    pkg = _code_tree(tmp_path, git=True)
+    py = _icon_python(tmp_path, pkg)
+    head = subprocess.run(["git", "-C", str(pkg), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    assert launcher.code_folder([str(py), "-m", "librarian.cli", "app", "--background"]) == (str(pkg), head)
+    # a command that sets its own source tree keeps it (as the runbook's pinned line does)
+    env_cmd = ["/usr/bin/env", "PYTHONPATH=", str(py), "-m", "librarian.cli", "app", "--background"]
+    assert launcher.code_folder(env_cmd) == (str(pkg), head)
+
+
+def test_code_folder_when_the_folder_is_no_checkout_or_the_python_cannot_answer(tmp_path, monkeypatch):
+    (tmp_path / "bin").mkdir()
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
+    pkg = _code_tree(tmp_path, git=False)
+    py = _icon_python(tmp_path, pkg)
+    assert launcher.code_folder([str(py), "-m", "librarian.cli", "app", "--background"]) == (str(pkg), None)
+    bad = _stub(tmp_path / "bin" / "broken", "exit 1\n")
+    assert launcher.code_folder([str(bad), "-m", "librarian.cli", "app", "--background"]) == (None, None)
+    assert launcher.code_folder([str(tmp_path / "bin" / "missing"), "-m", "librarian.cli", "app"]) == (None, None)
+
+
+def test_app_bundle_prints_the_code_folder_and_its_commit(tmp_path, monkeypatch):
+    (tmp_path / "bin").mkdir()
+    out = tmp_path / "out"
+    out.mkdir()
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
+    pkg = _code_tree(tmp_path, git=True)
+    py = _icon_python(tmp_path, pkg)
+    head = subprocess.run(["git", "-C", str(pkg), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    monkeypatch.setattr(launcher, "launcher_command",
+                        lambda python=None: [str(py), "-m", "librarian.cli", "app", "--background"])
+    r = CliRunner().invoke(cli, ["app-bundle", str(out)])
+    assert r.exit_code == 0, r.output
+    assert f"The icon runs the code in {pkg}" in r.output
+    assert f"That folder's commit: {head}" in r.output
+    assert shlex.quote(str(py)) + " -m librarian.cli app --background" in (
+        out / "Librarian.app" / "Contents" / "MacOS" / "Librarian").read_text()
+    # no checkout: said so, and the bundle is still written
+    (out / "Librarian.app").rename(tmp_path / "old.app")
+    pkg2 = _code_tree(tmp_path / "other", git=False)
+    _icon_python(tmp_path, pkg2)
+    r = CliRunner().invoke(cli, ["app-bundle", str(out)])
+    assert r.exit_code == 0 and f"The icon runs the code in {pkg2}" in r.output
+    assert "That folder is not in a git checkout, so it has no commit to show." in r.output
