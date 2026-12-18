@@ -47,8 +47,40 @@ class Track:
     path: str | None
 
 
+def _sql_time(value):
+    """Rekordbox's stored time text ('2026-12-17 10:00:00.000 +00:00') as a naive datetime."""
+    try:
+        return datetime.strptime(str(value)[:19], "%Y-%m-%d %H:%M:%S")
+    except (TypeError, ValueError):
+        return datetime.min
+
+
+def _load_sql(q):
+    """``_load`` with plain SQL over a snapshot (``rb_db.snapshot(...).query``): the web
+    app's reader never opens the live database (ruling W1)."""
+    tracks: dict = {}
+    for cid, art, title, genre, path in q(
+            "SELECT c.ID, a.Name, c.Title, g.Name, c.FolderPath FROM djmdContent c "
+            "LEFT JOIN djmdArtist a ON a.ID = c.ArtistID LEFT JOIN djmdGenre g ON g.ID = c.GenreID"):
+        tracks[cid] = Track(cid, (art or "").strip(), (title or "").strip(), (genre or "").strip(), path)
+    by_hist: dict = defaultdict(list)
+    for hid, cid in q("SELECT HistoryID, ContentID FROM djmdSongHistory"):
+        by_hist[hid].append(cid)
+    sessions = []
+    for hid, name, created in q("SELECT ID, Name, created_at FROM djmdHistory"):
+        name = name or ""
+        if not name.upper().startswith("HISTORY") or hid not in by_hist:
+            continue
+        sessions.append((_session_date(name, _sql_time(created)), name, by_hist[hid]))
+    sessions.sort(key=lambda s: s[0], reverse=True)
+    return tracks, sessions
+
+
 def _load(db):
-    """Pull the collection + dated HISTORY sessions out of rekordbox."""
+    """Pull the collection + dated HISTORY sessions out of rekordbox. ``db`` is a
+    snapshot (plain SQL) or, for the old run_*.py drivers, a pyrekordbox database."""
+    if not hasattr(db, "get_content"):
+        return _load_sql(db.query)
     from pyrekordbox.db6 import tables
 
     tracks: dict[int, Track] = {}

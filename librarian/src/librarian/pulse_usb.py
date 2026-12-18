@@ -9,12 +9,20 @@ The OPUS-QUAD only writes DL+, so for an Opus DJ that file IS the history. We
 read both and merge by track (artist+title), since sets get split across them.
 Histories carry play *order* but no timestamps, so per-track timing isn't
 derivable — sequence-based insight (transitions, openers, genre flow) is.
+
+A stick's database files are never opened in place (ruling W1): ``stick_copy``
+copies them into a private temp folder with plain reads, and rekordcrate and
+sqlcipher only ever run on that copy (opening on the stick left ``._`` files on it).
 """
 from __future__ import annotations
 
 import collections
+import contextlib
+import os
 import re
+import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 RC = str(Path.home() / ".cargo" / "bin" / "rekordcrate")
@@ -47,9 +55,41 @@ def find_usbs():
     return out
 
 
+# --- copies: nothing on a stick is opened by a database program -------------
+@contextlib.contextmanager
+def stick_copy(db_file: Path):
+    """Copy a stick's database file (with its -wal/-shm when present) into a private
+    temp folder with plain reads; yield the copy's path; remove the folder after."""
+    db_file = Path(db_file)
+    folder = Path(tempfile.mkdtemp(prefix="librarian-stick-"))
+    try:
+        for suffix in ("", "-wal", "-shm"):
+            src = db_file.with_name(db_file.name + suffix)
+            if src.is_file():
+                shutil.copyfile(src, folder / src.name)
+        yield folder / db_file.name
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def _assert_copy(path: Path) -> None:
+    """The stick readers below run only on a ``stick_copy``."""
+    tmp = os.path.realpath(tempfile.gettempdir()) + os.sep
+    if not os.path.realpath(path).startswith(tmp):
+        raise RuntimeError(f"internal: a stick database must be copied before it is read: {path}")
+
+
+def rekordcrate_dump(pdb_copy: Path, *, timeout: int | None = None) -> str:
+    """rekordcrate's dump of a COPIED export.pdb."""
+    _assert_copy(pdb_copy)
+    return subprocess.run([RC, "dump-pdb", str(pdb_copy)], capture_output=True, text=True,
+                          timeout=timeout).stdout
+
+
 # --- Device Library (export.pdb, via rekordcrate) -------------------------
 def _pdb_sessions(pdb: Path):
-    return _parse_pdb_text(subprocess.run([RC, "dump-pdb", str(pdb)], capture_output=True, text=True).stdout)
+    with stick_copy(pdb) as copy:
+        return _parse_pdb_text(rekordcrate_dump(copy))
 
 
 def _parse_pdb_text(txt: str):
@@ -99,6 +139,7 @@ def dlplus_available() -> bool:
 
 
 def _sqlcipher(db_path: Path, sql: str):
+    _assert_copy(db_path)
     inp = (f"PRAGMA key='{DLPLUS_KEY}';\nPRAGMA cipher_compatibility=4;\n"
            f".mode list\n.separator '{_SEP}'\n{sql}\n")
     out = subprocess.run([SQLCIPHER, str(db_path)], input=inp,
@@ -164,7 +205,8 @@ def read_stick(vol: Path):
         live += s
         meta.update(m)
     if (rb / "exportLibrary.db").exists() and dlplus_available():
-        s, m = _dlplus_sessions(rb / "exportLibrary.db")
+        with stick_copy(rb / "exportLibrary.db") as copy:
+            s, m = _dlplus_sessions(copy)
         live += s
         meta.update(m)
     from . import history_archive
@@ -182,7 +224,8 @@ def _loaded_count(vol: Path) -> int:
     rb = vol / "PIONEER" / "rekordbox"
     if (rb / "exportLibrary.db").exists() and dlplus_available():
         try:
-            r = _sqlcipher(rb / "exportLibrary.db", "SELECT count(*) FROM content;")
+            with stick_copy(rb / "exportLibrary.db") as copy:
+                r = _sqlcipher(copy, "SELECT count(*) FROM content;")
             if r and r[0] and r[0][0].strip().isdigit():
                 return int(r[0][0])
         except Exception:

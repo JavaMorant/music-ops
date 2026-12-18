@@ -104,15 +104,15 @@ ALLOWED: dict[tuple[str, str, str], tuple[int, str]] = {
         1,
         "copies each at-risk file INTO this run's own new backup folder; the source is untouched",
     ),
-    ("engine.py", "apply_plan", "shutil.copy2"): (
+    ("engine.py", "_apply_plan", "shutil.copy2"): (
         1,
         "copies the rekordbox XML to <run_dir>/rekordbox.orig.xml before any move; source untouched",
     ),
-    ("engine.py", "undo_run", "shutil.copy2"): (
+    ("engine.py", "_undo_run", "shutil.copy2"): (
         1,
         "undo copies the run's rekordbox XML backup to a tool-named .librarian-restore-tmp",
     ),
-    ("engine.py", "undo_run", "os.replace"): (
+    ("engine.py", "_undo_run", "os.replace"): (
         1,
         "undo puts back the rekordbox XML this run rewrote (only if journal says "
         "rewritten), from its own backup; an XML, never audio",
@@ -134,6 +134,61 @@ ALLOWED: dict[tuple[str, str, str], tuple[int, str]] = {
         1,
         "copies rekordbox master.db* files OUT to a backup folder the caller names; "
         "reads the database, never writes it; no audio",
+    ),
+    # Rekordbox database writer (rulings W1-W13), read 18 Dec 2026.
+    ("rb_db.py", "write_json_durable", "os.replace"): (
+        1,
+        "atomic write of a journal from its own '<name>.<pid>.tmp'; refuses any target "
+        "not ending in .json, so never audio and never master.db",
+    ),
+    ("rb_db.py", "Snapshot.close", "shutil.rmtree"): (
+        1,
+        "removes the snapshot's own mkdtemp folder (librarian-rb-snap-*), which only "
+        "holds the tool's private copy of the database",
+    ),
+    ("rb_db.py", "snapshot", "shutil.rmtree"): (
+        1,
+        "removes a just-made mkdtemp folder (librarian-rb-snap-*) whose copy was taken "
+        "while the live file moved; only the tool's own copy",
+    ),
+    ("rb_db.py", "make_scratch", "shutil.rmtree"): (
+        1,
+        "removes the just-made scratch mkdtemp folder when its copy fails the hash; "
+        "only the tool's own copy of the backup",
+    ),
+    ("rb_db.py", "sweep_stale", "shutil.rmtree"): (
+        1,
+        "removes only folders named with the tool's own scratch/snapshot prefixes, directly in "
+        "its own temp folder, more than a day old (copies a killed run left); never audio",
+    ),
+    ("rb_db.py", "DbRun.close", "shutil.rmtree"): (
+        1,
+        "removes the scratch folder, which is only ever set by make_scratch (a "
+        "mkdtemp folder under the temp dir)",
+    ),
+    ("rb_db.py", "swap", ".unlink()"): (
+        1,
+        "removes the swap's own uuid-named '.librarian-swap-*.tmp' file it wrote when "
+        "the run stops before the swap; never master.db",
+    ),
+    ("rb_db.py", "swap", "os.replace"): (
+        1,
+        "THE W8 SWAP itself: the verified scratch copy (as the swap temp file) replaces "
+        "master.db, after backup + hash proof and the final guard + re-hash",
+    ),
+    ("rb_undo.py", "settle_interrupted", ".unlink()"): (
+        1,
+        "removes a leftover swap temp file (W10) only when it sits in master.db's "
+        "folder and its name starts '.librarian-swap-'; never master.db or audio",
+    ),
+    ("pulse_usb.py", "stick_copy", "shutil.copyfile"): (
+        1,
+        "copies a stick's database file INTO a fresh mkdtemp folder (W1 stick reads on "
+        "copies); the stick is only read",
+    ),
+    ("pulse_usb.py", "stick_copy", "shutil.rmtree"): (
+        1,
+        "removes the stick copy's own mkdtemp folder (librarian-stick-*) after reading",
     ),
     ("webapp/app.py", "_stream_to", ".unlink()"): (
         2,

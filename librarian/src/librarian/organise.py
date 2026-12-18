@@ -228,14 +228,15 @@ def read_usb_ratings(mount: Path) -> dict:
     Empty if no pdb / rekordcrate unavailable."""
     import re
     import subprocess
+
+    from . import pulse_usb
     mount = Path(mount)
     pdb = mount / "PIONEER" / "rekordbox" / "export.pdb"
-    rc = Path.home() / ".cargo" / "bin" / "rekordcrate"
-    if not pdb.exists() or not rc.exists():
+    if not pdb.exists() or not pulse_usb.available():
         return {}
-    try:
-        txt = subprocess.run([str(rc), "dump-pdb", str(pdb)],
-                             capture_output=True, text=True, timeout=300).stdout
+    try:  # read a copy, never the stick's own file (ruling W1)
+        with pulse_usb.stick_copy(pdb) as copy:
+            txt = pulse_usb.rekordcrate_dump(copy, timeout=300)
     except (OSError, subprocess.SubprocessError):
         return {}
     out: dict = {}

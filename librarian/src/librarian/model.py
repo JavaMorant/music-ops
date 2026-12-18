@@ -161,6 +161,14 @@ class Plan:
     rekordbox_playlist: str | None = None
     # In-place tag repairs (artist/title/genre). None for move-only plans.
     tag_edits: list[TagEdit] | None = None
+    # Rekordbox's own database (rulings W9, W14). When ``rekordbox_db`` is set the
+    # run updates master.db through ``rb_db``: every file an action moves takes all
+    # of its rows with it (relinks are derived from the actions, quarantine moves
+    # included, never listed here), and ``rb_edits`` holds the explicit edits as
+    # ``rb_edits.edit_to_dict`` records: genre, playlist_add, playlist_create,
+    # track_add. They are applied after the relinks, in order.
+    rekordbox_db: bool = False
+    rb_edits: list[dict] | None = None
 
     def to_dict(self) -> dict:
         return {
@@ -178,6 +186,8 @@ class Plan:
                 else None
             ),
             "rekordbox_playlist": self.rekordbox_playlist,
+            "rekordbox_db": self.rekordbox_db,
+            "rb_edits": [dict(e) for e in self.rb_edits] if self.rb_edits else None,
             "actions": [a.to_dict() for a in self.actions],
         }
 
@@ -198,4 +208,6 @@ class Plan:
             ),
             rekordbox_playlist=data.get("rekordbox_playlist"),
             tag_edits=[TagEdit.from_dict(t) for t in tag_edits] if tag_edits else None,
+            rekordbox_db=bool(data.get("rekordbox_db", False)),
+            rb_edits=[dict(e) for e in data["rb_edits"]] if data.get("rb_edits") else None,
         )

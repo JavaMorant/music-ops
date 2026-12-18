@@ -2,10 +2,9 @@
 seamlessly sync the .m3u crates/genres into rekordbox playlists, and auto-rate
 tracks by how often you actually play them off your sticks.
 
-SAFETY: rekordbox MUST be closed. pyrekordbox writes the live SQLite DB, and a
-running rekordbox will conflict and can corrupt it. Every apply path refuses to
-run while rekordbox is open and backs the DB up first. dry_run (default) only
-reads + plans.
+RETIRED WRITERS: every apply path (dry_run=False) is refused by ``_guard`` before
+anything is used or changed; Rekordbox is updated only through a librarian run
+(``rb_db``, ruling W1). dry_run (default) only reads + plans.
 """
 from __future__ import annotations
 
@@ -27,19 +26,23 @@ def rekordbox_running() -> bool:
     return bool(r.stdout.strip())
 
 
-def backup_db(dst: Path) -> Path:
+def backup_db(dst: Path, src_dir: Path | None = None) -> Path:
     dst.mkdir(parents=True, exist_ok=True)
-    for f in RB_DIR.glob("master.db*"):
+    for f in (src_dir or RB_DIR).glob("master.db*"):
         shutil.copy2(f, dst / f.name)
     return dst
 
 
-def _guard(dry_run: bool, backup_to: Path | None):
-    if dry_run:
-        return
-    if rekordbox_running():
-        raise RekordboxOpenError("rekordbox is running — quit it before writing to the database")
-    backup_db(backup_to or (Path.home() / "DJ" / "_rb-db-backup"))
+RETIRED = "Direct writes to Rekordbox are retired: Rekordbox is updated only through a librarian run."
+
+
+def _guard(dry_run: bool, backup_to: Path | None = None, *, live_db: Path | None = None, probes=None):
+    """The old direct writers are retired (ruling W1): every write to Rekordbox's
+    database goes through ``rb_db`` (a librarian run). A non-dry call is refused here,
+    first thing, before the database is used, a stick is read or a backup is made. A
+    dry run checks nothing and writes nothing."""
+    if not dry_run:
+        raise RekordboxOpenError(RETIRED)
 
 
 def _norm(s):
@@ -77,6 +80,7 @@ def sync_playlists(db, playlists_dir: Path, *, dry_run: bool = True,
     """Mirror every .m3u in ``playlists_dir`` into a rekordbox playlist (under one
     folder), matched to the collection by file path. Idempotent — re-running
     replaces the playlists, so it stays in sync."""
+    _guard(dry_run, backup_to)  # retired: refuses every write before anything is used
     by_path, _ = _index(db)
     plans = []
     for m3u in sorted(playlists_dir.glob("*.m3u")):
@@ -86,7 +90,6 @@ def sync_playlists(db, playlists_dir: Path, *, dry_run: bool = True,
         plans.append({"name": m3u.stem, "tracks": len(paths), "matched": len(cids), "_cids": cids})
 
     if not dry_run:
-        _guard(dry_run, backup_to)
         folder = _get_or_create_folder(db, folder_name)
         for p in plans:
             for ex in _find_playlists(db, p["name"]):
@@ -123,9 +126,8 @@ def auto_rate(db, *, dry_run: bool = True, plays: collections.Counter | None = N
     """Rate every collection track by how often you play it off your sticks
     (>=5 plays=5★, 3-4=4★, 2=3★, 1=2★, unplayed=1★ when rate_all). Matches USB
     plays to the collection by artist+title; combines DL + DL+ history."""
+    _guard(dry_run, backup_to)  # retired: refuses every write before anything is used
     plays = plays if plays is not None else usb_play_counts()
-    if not dry_run:
-        _guard(dry_run, backup_to)  # confirm rekordbox closed + back up BEFORE any write
     changes = collections.Counter()
     examples = []
     for c in db.get_content():
@@ -176,9 +178,8 @@ def usb_track_stats(recent_n: int = 50):
 def stamp_comments(db, *, dry_run: bool = True, backup_to: Path | None = None) -> dict:
     """Write play stats into each track's Comment ('▶ 13× · 13 sets'), so it shows
     on the CDJ. Matched by title (combined DL + DL+ plays)."""
+    _guard(dry_run, backup_to)  # retired: refuses every write before anything is used
     plays, sets, _ = usb_track_stats()
-    if not dry_run:
-        _guard(dry_run, backup_to)
     n, examples = 0, []
     for c in db.get_content():
         k = _norm(getattr(c, "Title", "") or "")
@@ -210,11 +211,10 @@ def colour_by_status(db, *, dry_run: bool = True, backup_to: Path | None = None,
                      recent_n: int = 50) -> dict:
     """Colour tracks by play status: recently-played = Red, played-but-cold = Blue,
     never-played = Green."""
+    _guard(dry_run, backup_to)  # retired: refuses every write before anything is used
     plays, _sets, recent = usb_track_stats(recent_n)
     cols = _color_ids(db)
     pick = {"hot": cols.get("red"), "cold": cols.get("blue"), "untouched": cols.get("green")}
-    if not dry_run:
-        _guard(dry_run, backup_to)
     counts = collections.Counter()
     for c in db.get_content():
         k = _norm(getattr(c, "Title", "") or "")
@@ -251,6 +251,7 @@ def build_analytics_crates(db, *, dry_run: bool = True, backup_to: Path | None =
     Both crates are rating-gated by ``min_rating`` (default 1 = exclude 0-star):
     a track you never rated is not a floor-filler no matter how often it played.
     """
+    _guard(dry_run, backup_to)  # retired: refuses every write before anything is used
     plays, sets, recent = usb_track_stats(recent_n)
     _by_path, by_title = _index(db)
     crates = {
@@ -263,7 +264,6 @@ def build_analytics_crates(db, *, dry_run: bool = True, backup_to: Path | None =
         plans.append({"name": name, "tracks": len(cids), "_cids": cids})
 
     if not dry_run:
-        _guard(dry_run, backup_to)
         folder = _get_or_create_folder(db, "pulse crates")
         for p in plans:
             for ex in _find_playlists(db, p["name"]):
