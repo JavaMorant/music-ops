@@ -85,10 +85,13 @@ def test_landing_is_home_and_the_pages_share_one_navigation(tmp_path, lib):
     assert '["new", "/newmusic.html"' in nav and '["dupes", "/duplicates.html"' in nav
     assert "/index.html" not in nav and '"/"' not in nav and "dedupe.html" not in nav
     assert "Quit Librarian" in nav
-    for page in ("/home.html", "/runs.html", "/pulse.html", "/sets.html", "/newmusic.html", "/duplicates.html"):
+    for page in ("/home.html", "/runs.html", "/pulse.html", "/sets.html", "/history.html", "/newmusic.html",
+                 "/duplicates.html"):
         text = client.get(page).text
         assert '<nav class="tabs" id="nav"' in text and '<script src="/nav.js"></script>' in text
         assert "cdn" not in text.lower() and "https://" not in text  # nothing from the internet
+    # Home names every button that changes something: File, Set aside and the Sets page's write (G10)
+    assert "(File, or Set aside) or write a set into Rekordbox" in client.get("/home.html").text
     pulse = client.get("/pulse.html").text
     for dead in ("Add music", "Organise (plan)", "Fold in", "ingFolder", "orgRun", "/api/organise\""):
         assert dead not in pulse
