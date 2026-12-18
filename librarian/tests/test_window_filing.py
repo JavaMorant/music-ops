@@ -59,9 +59,10 @@ def test_a_whole_filing_run_and_its_undo_with_rekordbox(tmp_path, home, lib, liv
     new_dest, harbour_dest = lib / "House" / "Ana Sol - Brand New.mp3", lib / "House" / "Rio Lane - Harbour.mp3"
     # N7: how many, where, the originals, Rekordbox, what was left alone, Undo
     assert r["ok"] and r["headline"] == "Filed 2 tracks: 2 into House." and r["undo"]
-    assert "holding folder" in r["originals"][0] and run_id in r["originals"][0]
-    assert r["rekordbox"].startswith("Rekordbox was updated: 1 track already in your Collection followed its "
-                                     "file; 1 new track was added to your Collection")
+    assert r["originals"][0].startswith(f"The originals are in the holding folder (~/Music/Librarian holding/{run_id})")
+    assert r["rekordbox"] == ("Rekordbox was updated: 1 track already in your Collection followed its file; 1 new "
+                              "track was added to your Collection, with its genre and at the end of its genre "
+                              "playlist.")
     assert r["left_alone"] == [{"name": "Short Sting.mp3", "why": "Shorter than 90 seconds: left alone."}]
     # the files: copies in the library, originals in the holding folder, nothing deleted
     hold = ctx.settings.holding / run_id
@@ -88,6 +89,8 @@ def test_a_whole_filing_run_and_its_undo_with_rekordbox(tmp_path, home, lib, liv
     u = u.json()
     assert u["message"].startswith("Undone: 2 filed tracks taken back out of your library.")
     assert "Rekordbox was put back too." in u["message"] and u["notes"] == []
+    assert "The track this filing added to your Rekordbox Collection stays there, pointing at its original" \
+        in u["message"]
     assert new_src.exists() and harbour_src.exists() and not new_dest.exists() and not harbour_dest.exists()
     undone = ctx.runs_dir() / run_id / "undone" / "House"
     assert (undone / "Ana Sol - Brand New.mp3").exists() and (undone / "Rio Lane - Harbour.mp3").exists()
@@ -100,7 +103,9 @@ def test_a_whole_filing_run_and_its_undo_with_rekordbox(tmp_path, home, lib, liv
     names = {x["name"] for g in state["scan"]["groups"] for x in g["rows"]}
     assert {"new.mp3", "Rio Lane - Harbour.mp3"} <= names  # waiting again
     runs = client.get("/api/window/runs").json()["runs"]
-    assert runs[0]["status"] == "undone" and "2 files put back" in runs[0]["what"]
+    assert runs[0]["status"] == "undone" and runs[0]["rekordbox"] == "Rekordbox was put back too."
+    assert runs[0]["what"] == ("2 filed tracks taken back out of the library (the originals are back where they "
+                               "were).")
 
 
 def test_filing_is_refused_while_the_guard_refuses_and_nothing_changes(tmp_path, home, lib, live):
@@ -162,3 +167,20 @@ def test_the_page_offers_apply_check_again_and_undo():
                   "/api/window/undo", "cannot be stopped once it has started changing things", "never deleted"):
         assert words in page, words
     assert "https://" not in page and "quarantine" not in page.lower()
+
+
+def test_a_writer_refusal_in_the_rehearsal_files_nothing_and_says_what_to_do(tmp_path, home, lib, live):
+    from rb_testdb import ins
+    import sqlite3
+
+    c = sqlite3.connect(live)
+    ins(c, "djmdGenre", ID="99", Name="House", UUID="u-g99", rb_local_usn=9)  # a second genre named exactly House
+    c.commit()
+    c.close()
+    client, ctx, p = _ready_to_file(tmp_path, home, lib, live)
+    r = _file(client, p["id"])
+    assert not r["ok"] and r["message"].startswith("Nothing was filed and nothing was changed: Rekordbox has 2 "
+                                                   "genres named exactly 'House'. Rename or merge one")
+    assert (home / "Downloads" / "new.mp3").exists() and not (lib / "House" / "Ana Sol - Brand New.mp3").exists()
+    assert client.get("/api/window/runs").json()["runs"] == []
+    assert client.get("/api/newmusic").json()["preview"]["id"] == p["id"]  # he can fix it and file again

@@ -230,7 +230,8 @@ class _Edits:
         self.touch("genre", str(c.ID))
         found = self.db.query(self.t.DjmdGenre).filter_by(Name=e.genre).all()  # exact, no case folding
         if len(found) > 1:
-            raise RbError(f"Rekordbox has {len(found)} genres named exactly {e.genre!r}.")
+            raise RbError(f"Rekordbox has {len(found)} genres named exactly {e.genre!r}. Rename or merge one "
+                          "of them in Rekordbox, then try again.")
         g = found[0] if found else self.db.add_genre(e.genre)
         old, new = c.GenreID, str(g.ID)
         if old != new:

@@ -284,8 +284,6 @@ function showResult(r) {
   if (!r) { $("result").innerHTML = ""; return; }
   const kind = r.ok ? "ok" : r.partial ? "bad" : "warm";
   const head = r.ok ? r.headline : r.message;
-  const folders = (r.folders || []).length ? `<ul class="plain">${r.folders.map((f) =>
-      `<li><b>${f.count}</b> into <span class="mono">${esc(f.folder)}</span></li>`).join("")}</ul>` : "";
   const files = (r.files || []).length ? `<details><summary class="muted">Show each track</summary><table><thead><tr><th>Track</th><th>Filed as</th></tr></thead><tbody>${
       r.files.map((f) => `<tr><td>${esc(f.name)}</td><td class="dest"><span class="folder">${esc(f.dest_folder)}/</span>${esc(f.dest_name)}</td></tr>`).join("")}</tbody></table></details>` : "";
   const lines = [...(r.originals || []), r.rekordbox, ...(r.reasons || []), ...(r.notes || [])].filter(Boolean)
@@ -297,7 +295,7 @@ function showResult(r) {
   const undo = r.run_id && r.undo ? `<button class="secondary" id="undoFiling">Undo this filing</button>` : "";
   $("result").innerHTML = `<section class="panel group" id="resultPanel"><h2>${r.ok ? "Filed" : "Not filed"}
       <span class="note">${esc(when(r.finished))}</span></h2>
-      <div class="banner ${kind}" style="margin:0 0 10px">${esc(head)}</div>${folders}${lines}${files}${left}
+      <div class="banner ${kind}" style="margin:0 0 10px">${esc(head)}</div>${lines}${files}${left}
       <div class="row" style="margin-top:12px">${undo}<span class="spacer"></span>${r.run_id ? `<span class="faint mono">${esc(r.run_id)}</span>` : ""}</div></section>`;
   if ($("undoFiling")) $("undoFiling").onclick = () => undoFiling(r.run_id);
 }

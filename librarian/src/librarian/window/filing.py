@@ -126,16 +126,25 @@ def left_alone_rows(scan, filed: set[str]) -> list[dict]:
         if str(r.path) in filed:
             continue
         if r.group in ("new", "possible"):
-            why = r.reason if r.group == "possible" else None
-            why = why or ("No genre was chosen for it." if not r.genre else "It was not ticked.")
+            if r.group == "possible" and r.reason:
+                why = f"Not ticked (a possible duplicate). {r.reason}"
+            else:
+                why = "No genre was chosen for it." if not r.genre else "It was not ticked."
         else:
             why = r.reason or ""
         out.append({"name": r.path.name, "why": why})
     return out
 
 
+def _shown(path: Path, home: Path | None) -> str:
+    try:
+        return "~/" + str(Path(path).relative_to(home)) if home is not None else str(path)
+    except ValueError:
+        return str(path)
+
+
 def describe_filing(j, *, rekordbox: bool, known: dict, left: list[dict], notices: list[str],
-                    holding: Path) -> dict:
+                    holding: Path, home: Path | None = None) -> dict:
     """The result of a filing run, in plain words (N7)."""
     done = [e for e in j.actions if e.action.kind == COPY_IN and e.status == DONE]
     folders = Counter(e.action.dest.parent.name for e in done)
@@ -146,7 +155,7 @@ def describe_filing(j, *, rekordbox: bool, known: dict, left: list[dict], notice
     originals = []
     if held:
         originals.append(f"{'The original is' if len(held) == 1 else 'The originals are'} in the holding folder "
-                         f"({holding / j.run_id}). Empty it yourself in Finder when you are happy with the "
+                         f"({_shown(holding / j.run_id, home)}). Empty it yourself in Finder when you are happy with the "
                          "library copies.")
     if kept:
         originals.append(f"{_plural(len(kept), 'original')} stayed where {'it was' if len(kept) == 1 else 'they were'}: "
@@ -161,7 +170,8 @@ def describe_filing(j, *, rekordbox: bool, known: dict, left: list[dict], notice
             bits.append(f"{_plural(follow, 'track')} already in your Collection followed {'its file' if follow == 1 else 'their files'}")
         if added:
             bits.append(f"{_plural(added, 'new track')} {'was' if added == 1 else 'were'} added to your Collection, "
-                        "with its genre, at the end of its genre playlist")
+                        f"{'with its genre and at the end of its' if added == 1 else 'each with its genre and at the end of its'} "
+                        "genre playlist")
         rb = "Rekordbox was updated: " + "; ".join(bits) + "." if bits else "Rekordbox was not changed."
         if (j.rekordbox_db or {}).get("post_swap"):
             rb += " " + POST_SWAP_WARNING
@@ -212,6 +222,8 @@ def _file(ctx, scan, items, h) -> dict:
     rekordbox = guard["found"]
     plan = build_plan(ctx, good, known, rekordbox=rekordbox)
     h.point_of_no_return()
+    if rekordbox:
+        h.progress(0, len(good), "Backing up your Rekordbox library and preparing its changes")
     notices: list[str] = []
     try:
         j = apply_plan(plan, ctx.runs_dir(), rb_live=ctx.facts.live_db() if rekordbox else None,
@@ -229,9 +241,10 @@ def _file(ctx, scan, items, h) -> dict:
                 "message": (f"{exc.__cause__ or exc} Open the Runs page: it checks the run first, and then "
                             "offers Undo."), "notes": notices, "finished": time.time()}
     except EngineError as exc:
-        return {"ok": False, "message": f"Nothing was filed: {exc}", "notes": notices, "finished": time.time()}
+        return {"ok": False, "message": f"Nothing was filed and nothing was changed: {exc}", "notes": notices,
+                "finished": time.time()}
     return describe_filing(j, rekordbox=rekordbox, known=known, left=left, notices=notices,
-                           holding=ctx.settings.holding)
+                           holding=ctx.settings.holding, home=ctx.home)
 
 
 def describe_undo(j) -> dict:
@@ -245,6 +258,13 @@ def describe_undo(j) -> dict:
     if undone:
         msg += f"; the library {'copy is' if len(back) == 1 else 'copies are'} in the run's undone folder (never deleted)"
     msg += "."
+    plan = (((j.rekordbox_db or {}).get("undos") or [{}])[-1].get("undo_plan") or {})
+    added = len(plan.get("remove_in_rekordbox") or [])
+    if added:
+        msg += (f" {'The track' if added == 1 else f'The {added} tracks'} this filing added to your Rekordbox "
+                f"Collection {'stays' if added == 1 else 'stay'} there, pointing at "
+                f"{'its original' if added == 1 else 'their originals'} again; remove "
+                f"{'it' if added == 1 else 'them'} inside Rekordbox if you want.")
     return {"message": msg, "notes": list(j.undo_notes), "undone_folder": undone[0] if undone else None}
 
 
@@ -260,6 +280,10 @@ def describe_copy_ins(j) -> list[str]:
     if kept:
         parts.append(f"{_plural(kept, 'original')} stayed where {'it was' if kept == 1 else 'they were'} "
                      "(the holding folder is on another drive)")
+    back = sum(1 for e in j.actions if e.action.kind == COPY_IN and e.status == REVERTED)
+    if back:
+        parts.append(f"{_plural(back, 'filed track')} taken back out of the library (the originals are back "
+                     "where they were)")
     return parts
 
 

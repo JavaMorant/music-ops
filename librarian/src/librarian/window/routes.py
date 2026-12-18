@@ -131,7 +131,7 @@ _DB_WORDS = {
 def describe_run(j) -> dict:
     moved = sum(1 for a in j.actions if a.action.kind == "move" and a.status == "done")
     aside = sum(1 for a in j.actions if a.action.kind == "quarantine" and a.status == "done")
-    back = sum(1 for a in j.actions if a.status == "reverted")
+    back = sum(1 for a in j.actions if a.status == "reverted" and a.action.kind != "copy_in")
     from .filing import describe_copy_ins
 
     parts = describe_copy_ins(j)
@@ -154,6 +154,9 @@ def describe_run(j) -> dict:
     if db is not None:
         rb = db.get("settled_message") or _DB_WORDS.get(db.get("outcome") or "",
                                                          "Rekordbox: this run has not been settled yet.")
+        last = (db.get("undos") or [{}])[-1]
+        if j.status == "undone" and last.get("outcome") == "swapped":
+            rb = "Rekordbox was put back too."
     created = _when(j.created) or j.created
     return {"run_id": j.run_id, "status": j.status, "when": created,
             "status_words": _STATUS_WORDS.get(j.status, j.status), "what": what, "rekordbox": rb,
