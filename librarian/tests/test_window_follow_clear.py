@@ -233,7 +233,8 @@ def test_the_entry_he_uses_moves_onto_his_library_copy_and_undo_puts_it_back(tmp
     _idle(client)
     runs = client.get("/api/window/runs").json()["runs"]
     assert runs[0]["rekordbox"] == ("Rekordbox was updated. The Rekordbox entry you use moved onto your library copy "
-                                    "for 1 cleared copy; its spare entry went into the holding folder. Playlist places "
+                                    "for 1 cleared copy; your library copy's spare entry went into the holding "
+                                    "folder. Playlist places "
                                     "moved to your library copy: 1; plays and ratings merged: 1; My Tags moved: 1; "
                                     "history entries moved: 1.")
     u = client.post("/api/window/undo", json={"run_id": r["run_id"]}).json()
@@ -323,6 +324,28 @@ def test_a_cue_added_after_the_preview_leaves_the_copy_out_at_apply(tmp_path, ho
         "preview again to see it.")} in r["left_alone"]
     assert a.exists() and _state(live) == before
     assert not list(ctx.settings.holding.glob("*/*"))
+
+
+def test_a_clear_only_preview_and_its_confirm_say_what_happens_and_the_cues_left_once(tmp_path, home, pair):
+    """U2's confirm describes this run: a preview with only copies to clear is not called a
+    filing, the bar no longer asks for a preview once it is built, and the last question
+    says once how many cues stay with spare entries (copies he ticked himself, L4)."""
+    lib, live, a, b = pair
+    mp3(b, 240.1, artist="Ana Sol", title="Song", genre="House")  # not the same size: its entry cannot take it
+    client, ctx = _client(tmp_path, library=lib, live=live, home=home)
+    row = _rows(_scan(client))[SONG]
+    assert row["clear_kind"] == C.PLAIN and not row["clear_all"] and row["clear_warn"].startswith(C.cues_behind(1))
+    client.post(f"/api/newmusic/rows/{row['id']}/clear", json={"ticked": True})
+    p = client.post("/api/newmusic/preview").json()
+    assert p["count"] == 0 and [(x["lacking"], bool(x["warn"])) for x in p["clears"]] == [(1, True)]
+    page = client.get("/newmusic.html").text
+    for words in ('id="barHint"', "The preview is above: check it, then press the button under it.",
+                  "previewFootnote(p)", "Each copy goes straight to the holding folder (never deleted). Clearing can "
+                  "be undone.", "${cuesLeft(p)}", "with the spare ${n === 1 ? \"entry\" : \"entries\"} in the holding "
+                  "folder: cues do not move.", '<tr class="sub"><td></td><td colspan="4">${notes}</td></tr>'):
+        assert words in page, words
+    body = page[page.index("async function applyPreview()"):page.index("// --- the result of a filing")]
+    assert "Each original goes" in body and "Each copy goes" in body and "cuesLeft(p)" in body
 
 
 def test_apply_leaves_out_a_copy_whose_cues_left_behind_rose_since_the_preview(files):

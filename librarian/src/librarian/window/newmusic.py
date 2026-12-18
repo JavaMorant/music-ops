@@ -780,7 +780,7 @@ class ClearItem:
                 "src_folder": self.src.parent.name, "keep": str(self.keep),
                 "keep_name": self.keep.name, "keep_folder": self.keep.parent.name, "size": self.size,
                 "rekordbox": self.rekordbox, "known": self.rb_track_id is not None, "kind": self.kind,
-                "takes": self.kind == TAKE, "warn": self.warn}
+                "takes": self.kind == TAKE, "warn": self.warn, "lacking": self.lacking}
 
 
 def _changed(was: str, d, keep: Path, at: str) -> str:

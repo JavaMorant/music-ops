@@ -26,7 +26,7 @@
   <div class="applybar" id="bar" hidden>
     <span id="barCount" class="muted"></span>
     <span class="spacer"></span>
-    <span class="faint">Build the preview to see where each ticked track goes, then file them.</span>
+    <span class="faint" id="barHint">Build the preview to see where each ticked track goes, then file them.</span>
     <button class="secondary" id="previewBtn">Build preview</button>
   </div>
 </main>
@@ -163,15 +163,19 @@ function haveTable(rows) {
   const head = can.length ? `<input type="checkbox" id="clearAll" ${all ? "checked" : ""} title="Tick every copy to clear it from your Downloads (never deleted); a copy whose cues would stay behind is left for you to tick">` : "";
   const heldNote = held ? `<div class="banner warm" style="margin:0 0 10px">${held === 1 ? "1 copy is" : `${held} copies are`} not ticked by the box at the top: ${held === 1 ? "its" : "their"} Rekordbox ${held === 1 ? "entry has" : "entries have"} cues your library copy does not have, and cues do not move. Tick ${held === 1 ? "it" : "them"} yourself only if you do not need those cues.</div>` : "";
   return `${heldNote}<table><thead><tr><th style="width:34px">${head}</th><th>Waiting</th><th style="width:62px">Length</th><th style="width:150px">Where it is</th>
-      <th>Your library copy</th></tr></thead><tbody>${rows.map((r) => `<tr>
+      <th>Your library copy</th></tr></thead><tbody>${rows.map((r) => {
+    // The Rekordbox sentences run the full width under the file's row, not in its narrow column.
+    const notes = `${r.clear_block ? `<div class="reason warm">${esc(r.clear_block)}</div>` : ""}${
+        r.clear_warn ? `<div class="reason warm">${esc(r.clear_warn)}</div>` : ""}${
+        !r.clear_block && r.clear_line ? `<div class="reason">${esc(r.clear_line)}</div>` : r.rb_known && !r.clear_block ? '<div class="reason">In your Rekordbox Collection.</div>' : ""}`;
+    return `<tr${notes ? ' class="has-sub"' : ""}>
       <td>${r.clearable ? `<input type="checkbox" data-clear="${esc(r.id)}" ${r.clear ? "checked" : ""} title="Clear this copy into the holding folder (never deleted)">`
         : `<input type="checkbox" disabled title="${esc(r.clear_block || "")}">`}</td>
-      <td>${esc(r.name)}${r.artist || r.title ? `<div class="muted">${esc(r.artist || "?")} – ${esc(r.title || "?")}</div>` : ""}${
-        r.clear_block ? `<div class="reason warm">${esc(r.clear_block)}</div>` : ""}${
-        r.clear_warn ? `<div class="reason warm">${esc(r.clear_warn)}</div>` : ""}${
-        !r.clear_block && r.clear_line ? `<div class="reason">${esc(r.clear_line)}</div>` : r.rb_known && !r.clear_block ? '<div class="reason">In your Rekordbox Collection.</div>' : ""}</td>
+      <td>${esc(r.name)}${r.artist || r.title ? `<div class="muted">${esc(r.artist || "?")} – ${esc(r.title || "?")}</div>` : ""}</td>
       <td>${mins(r.length_s)}</td><td class="muted">${esc(r.where)}</td>
-      <td class="path">${esc((r.library_match || "").split("/").slice(-2).join("/"))}${r.better ? `<div class="reason warm">${esc(r.better)}</div>` : ""}</td></tr>`).join("")}</tbody></table>`;
+      <td class="path">${esc((r.library_match || "").split("/").slice(-2).join("/"))}${r.better ? `<div class="reason warm">${esc(r.better)}</div>` : ""}</td></tr>${
+      notes ? `<tr class="sub"><td></td><td colspan="4">${notes}</td></tr>` : ""}`;
+  }).join("")}</tbody></table>`;
 }
 
 function groups() {
@@ -260,7 +264,8 @@ async function clearAll(on) {
 }
 
 // --- the preview -------------------------------------------------------------------------------
-function clearPreview() { $("preview").innerHTML = ""; }
+const BAR_HINT = "Build the preview to see where each ticked track goes, then file them.";
+function clearPreview() { $("preview").innerHTML = ""; $("barHint").textContent = BAR_HINT; }
 
 async function buildPreview() {
   try { showPreview(await post("/api/newmusic/preview"), true); } catch (e) { say("bad", e.message); }
@@ -273,6 +278,20 @@ function applyWords(p) {
   if (!m) return `File ${plural(p.count, "track")}`;
   const clear = `clear ${m} ${m === 1 ? "copy" : "copies"}`;
   return p.count ? `File ${plural(p.count, "track")} and ${clear}` : clear[0].toUpperCase() + clear.slice(1);
+}
+
+// The cues that stay with spare entries, said once (L4): only copies he ticked himself carry them.
+function cuesLeft(p) {
+  const n = (p.clears || []).reduce((t, c) => t + (c.lacking || 0), 0);
+  return n ? ` ${n === 1 ? "1 cue stays" : `${n} cues stay`} with the spare ${n === 1 ? "entry" : "entries"} in the holding folder: cues do not move.` : "";
+}
+
+// What happens, in the preview's own terms: filing, clearing, or both.
+function previewFootnote(p) {
+  const m = (p.clears || []).length;
+  if (!p.count) return `Each copy goes straight to the holding folder (never deleted). Clearing can be undone.`;
+  return "Each track is copied into your library and checked; then its original goes to the holding folder (never deleted)."
+    + (m ? " A copy you already have goes straight to the holding folder." : "") + " Filing can be undone.";
 }
 
 function applyBar(p) {
@@ -303,7 +322,8 @@ function showPreview(p, scroll) {
   $("preview").innerHTML = `<section class="panel group" id="previewPanel"><h2>Preview <span class="n">${p.count + (p.clear_count || 0)}</span>
       <span class="note">${esc(p.message)}</span></h2>${probs}${table}${clears}
       <div id="applyBar">${applyBar(p)}</div>
-      <div class="faint" style="margin-top:8px">Each track is copied into your library and checked; then its original goes to the holding folder (never deleted). A copy you already have goes straight to the holding folder. Filing can be undone.</div></section>`;
+      <div class="faint" style="margin-top:8px">${esc(previewFootnote(p))}</div></section>`;
+  $("barHint").textContent = "The preview is above: check it, then press the button under it.";
   wireApply();
   if (scroll) $("previewPanel").scrollIntoView({ behavior: "smooth", block: "start" });
 }
@@ -327,7 +347,9 @@ async function checkAgain() {
 
 async function applyPreview() {
   const p = shownPreview;
-  if (!p || !confirm(`${applyWords(p)}? Each original goes to the holding folder; nothing is deleted, and you can undo it.`)) return;
+  if (!p) return;
+  const each = p.count ? "Each original goes" : (p.clear_count === 1 ? "It goes" : "Each copy goes");
+  if (!confirm(`${applyWords(p)}? ${each} to the holding folder; nothing is deleted, and you can undo it.${cuesLeft(p)}`)) return;
   say("", "");
   try { await post("/api/newmusic/apply", { preview_id: p.id }); clearPreview(); watchJob(); }
   catch (e) { say("bad", e.message); }

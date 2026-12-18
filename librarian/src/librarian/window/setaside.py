@@ -276,7 +276,8 @@ def describe_rekordbox_edits(j, *, keeper: str = "the copy that stays") -> str |
     took = None
     if c["took"]:
         n, s = c["took"], c["spare"]
-        spare = ("its spare entry" if s == 1 and n == 1 else _plural(s, "spare entry", "spare entries"))
+        spare = ("your library copy's spare entry" if s == 1 and n == 1
+                 else _plural(s, "spare entry", "spare entries") + " of your library copies")
         took = (f"The Rekordbox {'entry' if n == 1 else 'entries'} you use moved onto your library "
                 f"{'copy' if n == 1 else 'copies'} for {_plural(n, 'cleared copy', 'cleared copies')}"
                 + (f"; {spare} went into the holding folder" if s else "") + ".")
