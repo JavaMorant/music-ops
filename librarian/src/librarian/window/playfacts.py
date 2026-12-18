@@ -78,6 +78,9 @@ class PlayFacts:
     entries: dict[str, PlayEntry] = field(default_factory=dict)   # by entry id
     lists: list[HistoryList] = field(default_factory=list)        # every history list, empty ones too
     dropped: int = 0  # history entries left out: their track is not in the Collection
+    # Playlists and folders Rekordbox keeps marked deleted: (id, parent id, name, is a folder). The writer's
+    # edit 4 still finds such a row by its name, so a set may never take one of their names (S7).
+    deleted_playlists: list[tuple[str, str, str, bool]] = field(default_factory=list)
     _located: tuple | None = field(default=None, repr=False)
     _folded: dict = field(default_factory=dict, repr=False)
 
@@ -178,6 +181,9 @@ def load_play_facts(q, cues: dict[str, int] | None = None) -> PlayFacts:
             continue
         h.items.append(e.id)
         e.history += 1
+    for pid, parent, name, attr in q("SELECT ID, ParentID, Name, Attribute FROM djmdPlaylist "
+                                     "WHERE coalesce(rb_local_deleted, 0) != 0"):
+        pf.deleted_playlists.append((str(pid), str(parent or "root"), name or "", _int(attr) == 1))
     pf.lists = sorted(by_id.values(), key=session_order)
     return pf
 

@@ -269,6 +269,60 @@ def test_the_refusals_say_what_to_do(tmp_path, lib, live):
     assert _playlist(live, "Friday late")[0] is None  # nothing was written by any refusal
 
 
+def _deleted_playlist(live: Path, name: str, *, pid="700", parent="600", old_entry="2"):
+    """A playlist Rekordbox keeps marked deleted, with one entry of an old set in it."""
+    def fn(c):
+        ins(c, "djmdPlaylist", ID=pid, Seq=3, Name=name, Attribute=0, ParentID=parent, UUID=f"u-{pid}",
+            rb_local_usn=9, rb_local_deleted=1)
+        ins(c, "djmdSongPlaylist", ID=f"sp-{pid}", PlaylistID=pid, ContentID=old_entry, TrackNo=1,
+            UUID=f"u-sp-{pid}", rb_local_usn=9, rb_local_deleted=1)
+    _write_db(live, fn)
+
+
+def _rows_of(live: Path, pid: str) -> int:
+    with rb_db.snapshot(live) as snap:
+        return snap.query("SELECT count(*) FROM djmdSongPlaylist WHERE PlaylistID = ?", (pid,))[0][0]
+
+
+def test_a_name_held_by_a_playlist_rekordbox_marks_deleted_is_refused(tmp_path, lib, live):
+    """S7: two sets are never merged, not even into a playlist Rekordbox keeps as deleted
+    (the writer's edit 4 would find that row and add the set to it)."""
+    client, ctx = _client(tmp_path / "home", lib, live)
+    _deleted_playlist(live, "Saturday")
+    v = _proposed(client, ctx, name="Saturday")
+    w = client.get(f"/api/sets/{v['id']}/write").json()
+    assert not w["enabled"] and "Give this set another name" in w["message"], w
+    assert "deleted" in w["message"]
+    r = client.post(f"/api/sets/{v['id']}/write")
+    assert r.status_code == 409 and "another name" in r.json()["detail"]
+    assert _rows_of(live, "700") == 1  # nothing was added to the deleted row
+    client.put(f"/api/sets/{v['id']}", json={"name": "Saturday late"})
+    assert client.get(f"/api/sets/{v['id']}/write").json()["enabled"]
+
+
+def test_a_write_that_found_its_playlist_already_there_is_not_called_a_success(tmp_path, lib, live, monkeypatch):
+    """When edit 4 reports the playlist was already there (the check before the run missed
+    it), the result is not a success, and the page and Runs never say the playlist was made."""
+    client, ctx = _client(tmp_path / "home", lib, live)
+    _deleted_playlist(live, "Saturday")
+    v = _proposed(client, ctx, name="Saturday")
+    monkeypatch.setattr(W, "deleted_name_refusal", lambda *a, **k: None)
+    j = _job(client, ctx, client.post(f"/api/sets/{v['id']}/write"))
+    res = j.result
+    assert not res["ok"] and res["undo"] and res["run_id"]
+    assert "already" in res["message"] and "Undo" in res["message"]
+    ws = client.get(f"/api/sets/{v['id']}").json()["written_state"]
+    assert ws["status"] == "applied" and ws.get("merged")
+    assert "Open Rekordbox to play it" not in ws["words"] and "already" in ws["words"]
+    row = client.get("/api/window/runs").json()["runs"][0]
+    assert "was made" not in (row["rekordbox"] or "") and "already" in row["what"]
+    w = client.get(f"/api/sets/{v['id']}/write").json()
+    assert not w["enabled"]
+    u = client.post("/api/window/undo", json={"run_id": res["run_id"]}).json()
+    assert "stays, empty" not in u["message"]
+    assert _rows_of(live, "700") == 1  # Undo took the set's tracks back out; the old entry stays
+
+
 # --- the old door and the page (P3, G10) --------------------------------------------------------------
 OLD = [("post", "/api/setplan"), ("get", "/api/setplan/sp-12345678"), ("post", "/api/setplan/sp-12345678/reroll"),
        ("get", "/api/setplan/sp-12345678/export?fmt=xml")]

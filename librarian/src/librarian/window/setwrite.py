@@ -29,6 +29,8 @@ SETS_FOLDER = "Sets"
 LATCH = "Changes are switched off until the first supervised run has been done. Previews work as normal."
 NO_REKORDBOX = "No Rekordbox library was found on this Mac, so a set cannot be written into it."
 READY = "Rekordbox is closed: the set can be written."
+MERGED = ('A playlist named "{name}" was already in Rekordbox, so the set\'s tracks went into it with what it held. '
+          "Press Undo to take them back out, then give this set another name.")
 CANNOT_STOP = ("Writing a set cannot be stopped once it has started changing things. It finishes by itself, and "
                "you can undo it afterwards.")
 
@@ -82,6 +84,22 @@ def name_refusal(facts, parent: str, name: str) -> str | None:
             what = "folder" if p.folder else "playlist"
             return (f'A {what} named "{p.name}" is already {place} in Rekordbox. Give this set another name: '
                     "two sets are never merged into one playlist.")
+    return None
+
+
+def deleted_name_refusal(facts, parent: str, name: str) -> str | None:
+    """S7, for rows Rekordbox keeps marked deleted: the writer's edit 4 finds a playlist by
+    its place and name whether it is marked deleted or not, so writing under such a name
+    would add the set to that hidden playlist and what it held. Refused like a taken name."""
+    pf = getattr(facts, "play", None) if facts is not None else None
+    if facts is None or pf is None:
+        return ("What Rekordbox knows about your playlists could not be read just now. Press Refresh on the Home "
+                "page, then try again.")
+    place = "in your Sets folder" if parent != "root" else "at the top level of your playlists"
+    for _pid, p_parent, p_name, _folder in pf.deleted_playlists:
+        if p_parent == parent and _same_name(p_name, name):
+            return (f'Rekordbox still keeps a deleted playlist named "{p_name}" {place}, out of sight. Give this '
+                    "set another name: two sets are never merged into one playlist.")
     return None
 
 
@@ -168,6 +186,12 @@ def write_view(ctx, d, pool, *, guard: dict | None = None) -> dict:
             f'The empty playlist "{d.name}" that Undo left is still in Rekordbox. Delete it there, then reload this '
             "page; or give this set another name." if st == "undone" else
             f'This set is in Rekordbox already, as "{d.name}". To write it again, give it another name.')
+    if not out["name_refusal"]:
+        out["name_refusal"] = deleted_name_refusal(facts, place["parent"], d.name)
+    if d.written and d.written.get("merged") and _same_name(d.written.get("playlist", ""), d.name):
+        st = (written_state(ctx, d) or {}).get("status")
+        if st != "undone":
+            out["name_refusal"] = MERGED.format(name=d.name)
     if out["name_refusal"]:
         out["message"] = out["name_refusal"]
         return out
@@ -245,20 +269,21 @@ def _write(ctx, store, cache, draft_id: str, h) -> dict:
     recs = (j.rekordbox_db or {}).get("edits") or []
     created = next((r for r in recs if r["type"] == "playlist_create"), {})
     added = sum(1 for r in recs if r["type"] == "playlist_add" and not r.get("skipped"))
+    merged = not created.get("created")  # S7: two sets are never merged; the check before the run missed it
     headline = (f'Written into Rekordbox: the playlist "{d.name}" {place["short"]}, with '
                 f'{_plural(added, "track")} in the order of the set.')
-    if created and not created.get("created"):
-        headline = (f'A playlist named "{d.name}" was already there, so the tracks were added to it. Press Undo to '
-                    "take them back out.")
     if (j.rekordbox_db or {}).get("post_swap"):
         notices.append(POST_SWAP_WARNING)
     written = {"run_id": j.run_id, "playlist": d.name, "playlist_id": created.get("playlist_id"),
-               "where": place["short"], "tracks": added, "at": time.time()}
+               "where": place["short"], "tracks": added, "at": time.time(), "merged": merged}
     with store.lock:
         live = store.get(draft_id)
         if live is not None:
             live.written = written
             store.save(live)
+    if merged:
+        return {"ok": False, "run_id": j.run_id, "message": MERGED.format(name=d.name), "notes": notices,
+                "written": written, "undo": True, "finished": time.time()}
     return {"ok": True, "run_id": j.run_id, "headline": headline, "notes": notices, "written": written,
             "undo": True, "finished": time.time()}
 
@@ -294,7 +319,11 @@ def set_run_words(j, what: str, rb: str | None, status: str) -> tuple[str, str |
     made, added = found
     name, place = made.get("name", ""), ("in your Sets folder" if made.get("parent_id") not in (None, "root")
                                          else "at the top level of your playlists")
-    what = f'Wrote the set "{name}" into Rekordbox: a playlist {place} with {_plural(len(added), "track")}.'
+    merged = not made.get("created")
+    what = (f'Wrote the set "{name}" into Rekordbox: a playlist {place} with {_plural(len(added), "track")}.'
+            if not merged else
+            f'Added the set "{name}" to a playlist of that name that was already in Rekordbox ({place}): '
+            f'{_plural(len(added), "track")}.')
     db = j.rekordbox_db
     last = (db.get("undos") or [{}])[-1]
     if j.status == "undone" and last.get("outcome") == "swapped":
@@ -304,7 +333,10 @@ def set_run_words(j, what: str, rb: str | None, status: str) -> tuple[str, str |
               + (f" ({already} you had already taken out yourself)" if already else "")
               + f'; the playlist "{name}" stays in Rekordbox, empty: delete it there if you want.')
     elif db.get("outcome") == "swapped" and rb:
-        rb = f'Rekordbox was updated: the playlist "{name}" was made {place}, with its tracks in order.'
+        rb = (f'Rekordbox was updated: the playlist "{name}" was made {place}, with its tracks in order.'
+              if not merged else
+              f'Rekordbox was updated: the tracks went into the playlist "{name}" that was already there, after '
+              "what it held. Undo takes them back out.")
     return what, rb, status
 
 
@@ -340,7 +372,9 @@ def written_state(ctx, d) -> dict | None:
             status = load_journal(runs / w["run_id"]).status
         except Exception:
             status = None
-    if status == "undone":
+    if status not in (None, "undone") and w.get("merged"):
+        words = MERGED.format(name=w["playlist"])
+    elif status == "undone":
         words = (f'Taken back out of Rekordbox by Undo. The playlist "{w["playlist"]}" stays there, empty: delete it '
                  "in Rekordbox if you want.")
     elif status is None:
@@ -352,4 +386,4 @@ def written_state(ctx, d) -> dict | None:
 
 
 __all__ = ["write_view", "write_job", "set_run_words", "set_undo_words", "written_state", "where",
-           "name_refusal", "file_problems", "guard_now", "first_run_passed", "LATCH", "CANNOT_STOP"]
+           "name_refusal", "deleted_name_refusal", "file_problems", "guard_now", "first_run_passed", "LATCH", "CANNOT_STOP"]
