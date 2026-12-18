@@ -26,9 +26,11 @@ does the artist identity. An MBID may only split: two files whose MBIDs differ
 (or only one of which has one) are at most review. It never stands in for the
 artist, the core title, the signature or the length.
 
-Keep selection within a group: rating → lossless → audio-only over video →
-bitrate → size → original name over a "(1)"/" copy" name → not in a
-raw-download folder → path. Drops are NEVER deleted — the engine routes them to
+Keep selection within a group: in Rekordbox's Collection → has cues → rating →
+in more playlists → has artist and title tags (the Rekordbox facts are optional
+and count as "no" when unknown) → lossless → audio-only over video → bitrate →
+size → original name over a "(1)"/" copy" name → not in a raw-download folder →
+path. Drops are NEVER deleted — the engine routes them to
 quarantine through the reversible plan/apply/undo path.
 """
 
@@ -72,6 +74,12 @@ class FileInfo:
     tag_title: str | None = None      # the file's own title tag, when known
     title_source: str = "tags"        # where ``title`` came from: tags|filename|acoustid
     own_artist: str | None = None     # the file's own artist when ``artist`` came from a lookup
+    # Rekordbox's facts (D2), optional: None = unknown, which ranks as "no". With none
+    # of them set the copy that stays is chosen exactly as before they existed.
+    in_collection: bool | None = None  # Rekordbox's Collection has a track at this path
+    cues: int | None = None            # its cue count (hot cues and memory cues)
+    playlists: int | None = None       # how many playlists it sits in
+    tagged: bool | None = None         # the file has both an artist and a title tag
 
     @property
     def lossless(self) -> bool:
@@ -161,11 +169,15 @@ def _is_copy_name(path: Path) -> bool:
 
 
 def quality_score(fi: FileInfo) -> tuple:
-    """Higher is better. Rating first so a rated/cued copy wins; then audio
-    quality (lossless, audio-only over a video container, bitrate, size); then
-    the original filename over a "(1)"/" copy"; then copies outside raw-download
-    folders. ``_rank`` adds the path as the stable last tiebreak."""
-    return (fi.rating, fi.lossless, not fi.video, fi.bitrate, fi.size,
+    """Higher is better. The copy that stays (D2): in Rekordbox's Collection; has
+    cues; higher rating; in more playlists; has artist and title tags; then audio
+    quality (lossless, audio-only over a video container, bitrate, size); then the
+    original filename over a "(1)"/" copy"; then copies outside raw-download
+    folders. ``_rank`` adds the path as the stable last tiebreak. An unknown
+    Rekordbox fact (None) counts as "no", so without them the order is rating, then
+    quality, as before."""
+    return (bool(fi.in_collection), bool(fi.cues), fi.rating, fi.playlists or 0, bool(fi.tagged),
+            fi.lossless, not fi.video, fi.bitrate, fi.size,
             not _is_copy_name(fi.path), 0 if _is_junk(fi.path) else 1)
 
 
