@@ -116,6 +116,12 @@ def revalidate(ctx, items) -> tuple[list, list[dict], dict]:
             left_out.append({"name": name, "why": f"A file named {it.dest.name} is now in {it.dest.parent.name}, "
                                                   "so it was not filed. Scan again to choose another name."})
             continue
+        if facts is not None and facts.find(it.dest) is not None:  # a track he lost, downloaded again
+            left_out.append({"name": name, "why": (
+                f"Rekordbox already has a track at {it.dest.parent.name}/{it.dest.name}, and its file is missing. "
+                "In Rekordbox, use Relocate on that track and point it at this download (or remove that track "
+                "from your Collection), then scan again. It was not filed.")})
+            continue
         reserved.add(key)
         t = facts.find(it.src) if facts is not None else None
         known[str(it.src)] = t is not None

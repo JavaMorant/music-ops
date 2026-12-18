@@ -224,3 +224,20 @@ def test_a_run_that_stops_partway_is_told_in_plain_words(tmp_path):
     assert said == "The librarian was not allowed to write in Librarian holding." and "Errno" not in said
     said = plain_cause(FileNotFoundError(2, "No such file or directory", str(tmp_path / "Ana - One.mp3")), lib)
     assert said == "Ana - One.mp3 was no longer where it was."
+
+
+def test_a_dead_rekordbox_track_at_one_destination_leaves_only_that_file_out(tmp_path, home, lib, live):
+    """He downloads again a track he lost: Rekordbox still has a track at the place it would
+    be filed, with no file. That file is left out with what to do; the rest is filed."""
+    from rb_testdb import add_track
+
+    dead = lib / "House" / "Ana Sol - Brand New.mp3"
+    add_track(live, "77", str(dead))
+    client, ctx, p = _ready_to_file(tmp_path, home, lib, live)
+    r = _file(client, p["id"])
+    assert r["ok"] and r["filed"] == 1, r
+    why = {x["name"]: x["why"] for x in r["left_alone"]}
+    assert "Relocate" in why["new.mp3"], why
+    assert not dead.exists() and (home / "Downloads" / "new.mp3").exists()
+    assert (lib / "House" / "Rio Lane - Harbour.mp3").exists()
+    _idle(client)
