@@ -202,3 +202,18 @@ def test_not_played_yet_lists_a_recording_through_its_kept_copy_never_a_set_asid
     pf = PlayFacts(entries={e.id: e for e in (aside, kept, lone)}).locate(Path(lib))
     got = H.not_played(pf)
     assert got["count"] == 1 and [t["id"] for g in got["groups"] for t in g["tracks"]] == ["90"]
+
+
+def test_not_played_yet_lists_a_recording_when_any_of_its_entries_is_in_the_library():
+    """P2b: shown through its Downloads entry (more cues), it is still in his library through
+    its other entry; a recording any of whose entries has a play is never listed."""
+    dl = "/Users/x/Downloads"
+    lib_copy = entry(1, title="Twin", got="2026-08-01")
+    dl_copy = entry(2, title="Twin", cues=2, path=f"{dl}/Twin.mp3", got="2026-08-01")
+    played_lib = entry(3, title="Heard", got="2026-08-01")
+    played_dl = entry(4, title="Heard", cues=1, path=f"{dl}/Heard.mp3", plays=1, got="2026-08-01")
+    only_dl = entry(5, title="Away", path=f"{dl}/Away.mp3", got="2026-08-01")
+    pf = facts([lib_copy, dl_copy, played_lib, played_dl, only_dl], [])
+    assert pf.folded().recording("1").entry.id == "2"
+    got = H.not_played(pf)
+    assert got["count"] == 1 and [t["id"] for g in got["groups"] for t in g["tracks"]] == ["2"]

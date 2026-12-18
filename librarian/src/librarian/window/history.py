@@ -228,13 +228,13 @@ def mix(pf: PlayFacts, sess: list[HistoryList]) -> dict:
 
 # --- H7: not played yet -----------------------------------------------------------------------
 def not_played(pf: PlayFacts, *, since: str = COLLECTION_START, per_group: int = 100) -> dict:
-    """Recordings with a counter of zero and no history, whose entry is inside the library,
-    that he got on or after ``since`` (the file's own date; the date added when that is
-    missing). Newest first, grouped by genre."""
+    """Recordings none of whose entries has a play (a counter of zero and no history), any of
+    whose entries is inside the library (P2b), that he got on or after ``since`` (the shown
+    entry's own date; the date added when that is missing). Newest first, grouped by genre."""
     f = pf.folded()
     picked = [r for r in f.recordings.values()
-              if r.plays == 0 and r.history == 0 and r.entry.place == LIBRARY
-              and (r.entry.got or "") >= since]
+              if r.plays == 0 and r.history == 0 and (r.entry.got or "") >= since
+              and any(pf.entries[i].place == LIBRARY for i in r.entries)]
     groups: dict[str, list[Recording]] = {}
     for r in picked:
         groups.setdefault(r.entry.genre or NO_GENRE, []).append(r)

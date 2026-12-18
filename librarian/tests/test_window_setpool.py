@@ -228,3 +228,19 @@ def test_a_set_aside_copy_is_never_proposed_and_never_shown_over_the_kept_copy()
     assert pool.candidate("66") is None and pool.candidate("67") is None
     assert pool.left_out == {SP.PLACE: 2}
     assert aside.place == "elsewhere" and kept.place == "library"
+
+
+def test_a_recording_is_kept_when_any_of_its_entries_is_in_the_library_or_a_source_folder():
+    """P2b: the pool keeps a recording through its entry inside, even when an entry elsewhere
+    has more cues; a recording with no entry inside is left out for its place."""
+    away = Path("/Users/someone/Music/old")
+    inside = _e(1, LIB / "House" / "Pair - Tune.mp3", "Tune", "Pair")
+    outside = _e(2, away / "Pair - Tune.mp3", "Tune", "Pair", cues=3, plays=2)
+    src = _e(3, DL / "Solo - Fresh.mp3", "Fresh", "Solo")
+    src_out = _e(4, away / "Solo - Fresh.mp3", "Fresh", "Solo", cues=2)
+    lone = _e(5, away / "Lone - Gone.mp3", "Gone", "Lone", cues=1)
+    pool = SP.build_pool(_pf([inside, outside, src, src_out, lone]), _facts(), library=LIB, sources=[DL])
+    tune, fresh = pool.candidate("2"), pool.candidate("4")
+    assert tune is pool.candidate("1") and tune.entry_id == "1" and tune.plays == 2
+    assert fresh is pool.candidate("3") and fresh.entry_id == "3" and fresh.place == "source"
+    assert pool.candidate("5") is None and pool.left_out == {SP.PLACE: 1}

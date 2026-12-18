@@ -8,8 +8,9 @@ the whole recording; and, from his sessions, how often each recording was played
 straight after another.
 
 Left out, and counted per reason (the first that applies): no tempo or no key;
-shorter than 90 seconds or longer than 10 minutes (never for a must-play); an entry
-that is not inside the library or a source folder; a file with two Rekordbox
+shorter than 90 seconds or longer than 10 minutes (never for a must-play); no entry
+inside the library or a source folder (P2b: one is enough, and the shown entry is then
+one of them, P2a); a file with two Rekordbox
 entries (the writer adds tracks by entry, and two entries on one file are not told
 apart in a playlist).
 
@@ -237,7 +238,7 @@ def build_base(pf, facts, *, library: Path | None, sources=(), genres: list[Genr
         why = None
         if e.tempo is None or camelot.parse_key(e.key) is None:
             why = NO_TEMPO_KEY
-        elif e.place not in (LIBRARY, SOURCE):
+        elif not any(pf.entries[i].place in (LIBRARY, SOURCE) for i in ids):  # P2b: any of its entries
             why = PLACE
         elif per_path[norm_key(Path(e.path))] > 1:
             why = TWO_ENTRIES
