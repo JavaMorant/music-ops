@@ -303,18 +303,27 @@ def apply_plan(plan: Plan, runs_dir: Path, *, backup: bool = True, full_backup: 
         run_dir=run_dir,
     )
 
-    # Journal before anything: the run is recorded on disk before we copy or
-    # move a single byte, so even a crash during backup leaves an auditable run
-    # that `librarian runs` will list.
     run_dir.mkdir(parents=True, exist_ok=True)
+    if db is not None:
+        # W9: the database backup and its proof, guard d and e (read on the backup), the
+        # scratch copy and the edits on it all come before the journal. A refusal here
+        # has changed nothing (the backup copy is kept: backups are never pruned, W5).
+        try:
+            db.begin(journal)
+        except BaseException as exc:
+            db.close()
+            if not isinstance(exc, Exception):
+                raise
+            raise EngineError(str(exc)) from exc
+
+    # Journal before anything moves: the run is recorded on disk before we copy or
+    # move a single file, so even a crash during backup leaves an auditable run
+    # that `librarian runs` will list.
     write_journal(journal)
 
     # Past this point the run exists on disk and actions may execute, so any
     # failure is a PARTIAL apply (recover with `undo`), never "nothing changed".
     try:
-        if db is not None:  # backup + proof, scratch copy, edits on it: before any file moves
-            db.begin(journal)
-
         # Safety net: back up at-risk files before the first move, then re-journal
         # so the backup is part of the audit trail.
         if backup:

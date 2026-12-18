@@ -6,10 +6,10 @@ touched through ``rb_db``; the file moves stay the engine's. This module decides
 order, keeps the journal's ``rekordbox_db`` section, and settles runs that a dead
 process left without an outcome.
 
-A run, in W9's order:  guard (here, before the journal exists) -> backup and hash ->
-scratch from the backup -> the edits on the scratch copy, read back and journaled
-(``DbApply.begin``) -> the engine's file moves -> verify -> guard -> swap
-(``DbApply.finish``).
+A run, in W9's order:  guard -> backup and hash -> guard d, e on the backup -> scratch
+from the backup -> the edits on the scratch copy, read back (``DbApply.begin``, all
+before the journal exists) -> journal -> the engine's file moves -> verify -> guard ->
+swap (``DbApply.finish``).
 """
 
 from __future__ import annotations
@@ -107,16 +107,23 @@ class DbApply:
             raise _engine_error(str(found[0]))
 
     def begin(self, journal: Journal) -> None:
-        """Backup and proof, scratch copy from the backup, the edits on it (journaled)."""
+        """Backup and proof, guard d and e on the backup, scratch copy from the backup,
+        the edits on it. W9 puts all of this BEFORE the journal: the engine writes the
+        journal (carrying this section) only after it returns, so a refusal here is
+        "nothing changed". From then on every record() is written at once."""
+        self.journaled = False
+
         def record(section: dict) -> None:
             journal.rekordbox_db = section
-            write_journal(journal)
+            if self.journaled:
+                write_journal(journal)
 
         self.run = DbRun(self.live, journal.run_dir, record=record, probes=self.probes)
         self.run.section["started_ns"] = time.time_ns()
         record(self.run.section)
         self.run.prepare()
         self.run.apply(self.edits)
+        self.journaled = True
 
     def finish(self, journal: Journal) -> list[str]:
         """Verify the scratch copy against the files as moved, then the final guard and

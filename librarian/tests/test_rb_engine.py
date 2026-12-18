@@ -190,15 +190,24 @@ def test_run_whose_database_step_fails_leaves_live_untouched_and_undoable(lib, l
     assert tree_digest(lib) == before and rb_db.sha256_file(live) == live_hash
 
 
-def test_failure_before_the_moves_is_a_partial_apply_with_nothing_moved(lib, live, runs, monkeypatch):
+def test_guard_d_e_and_the_edits_come_before_the_journal(lib, live, runs, monkeypatch):
+    """W9's order: guard -> backup -> d, e on the backup -> scratch -> the edits ->
+    journal. A refusal there has changed nothing and leaves no run to undo."""
     before, live_hash = tree_digest(lib), rb_db.sha256_file(live)
     monkeypatch.setattr(rb_db, "KNOWN_FINGERPRINTS", {"0" * 16: "not this one"})
-    with pytest.raises(PartialApplyError, match="format") as exc:
+    with pytest.raises(EngineError, match="format") as exc:
         _apply(_plan(lib), runs, live)
+    assert not isinstance(exc.value, PartialApplyError)
     assert tree_digest(lib) == before and rb_db.sha256_file(live) == live_hash
-    assert exc.value.journal.rekordbox_db["outcome"] == "not swapped"
+    assert list_runs(runs) == []
     monkeypatch.undo()
-    assert _undo(exc.value.journal, runs, live).status == UNDONE
+    plan = _plan(lib, edits=False)
+    plan.rb_edits = [edit_to_dict(SetGenre("Gqom", track_id="99"))]  # no such track
+    with pytest.raises(EngineError, match="No Rekordbox track 99") as exc:
+        _apply(plan, runs, live)
+    assert not isinstance(exc.value, PartialApplyError)
+    assert tree_digest(lib) == before and rb_db.sha256_file(live) == live_hash
+    assert list_runs(runs) == []
 
 
 def test_failure_at_the_swap_is_a_distinct_error_settled_by_hashes(lib, live, runs, monkeypatch):

@@ -631,6 +631,7 @@ def apply(
     except PartialApplyError as exc:
         typer.secho("\nApply FAILED partway — the library is partially changed, NOT unchanged.",
                     fg="red", err=True)
+        typer.secho(f"Cause: {exc.__cause__ or exc}", fg="red", err=True)
         if exc.journal.rekordbox_db is not None:
             typer.secho("Your Rekordbox library was not changed. Press Undo to put the moved files "
                         "back, and do not use Relocate in Rekordbox meanwhile.", fg="yellow", err=True)

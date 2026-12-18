@@ -96,3 +96,50 @@ def test_runs_shows_a_broken_journal(lib, tmp_path):
     (bad / "journal.json").write_text("{")
     r = runner.invoke(app, ["runs", "--library", str(lib)])
     assert "broken run" in r.output and "cannot be read" in r.output
+
+
+@pytest.mark.parametrize("cause,expect", [
+    ("format", "Rekordbox has changed its database format"),
+    ("cloud", "Cloud Library Sync looks switched on"),
+    ("addexisting", "already exists"),
+])
+def test_a_refusal_after_the_backup_names_its_cause_and_changes_nothing(live, lib, tmp_path, monkeypatch,
+                                                                         cause, expect):
+    """W4, W9, W11: guard d/e and the edit rehearsal come before the journal, so their
+    refusal is 'nothing changed' with its cause, never 'press Undo'."""
+    from rb_testdb import sql
+
+    edits = [CreatePlaylist("Librarian test")]
+    if cause == "format":
+        monkeypatch.setattr(rb_db, "KNOWN_FINGERPRINTS", {})
+    elif cause == "cloud":
+        sql(live, "UPDATE djmdContent SET usn = 5 WHERE ID = '1'")
+    else:
+        from librarian.rb_db import AddTrack
+
+        make_file(lib / "b.mp3", b"b" * 50)
+        add_track(live, "2", str(lib / "B.mp3"))
+        edits = [AddTrack(str(lib / "b.mp3"))]
+    plan = Plan(library_root=lib, actions=[Action(MOVE, lib / "a.mp3", lib / "m" / "a.mp3", "file it")],
+                rekordbox_db=True, rb_edits=[edit_to_dict(e) for e in edits])
+    p = tmp_path / "plan.json"
+    p.write_text(json.dumps(plan.to_dict()))
+    live_hash = rb_db.sha256_file(live)
+    r = runner.invoke(app, ["apply", str(p)])
+    assert r.exit_code == 1
+    assert expect in r.output and "nothing changed" in r.output
+    assert "partially changed" not in r.output and "Press Undo" not in r.output
+    assert (lib / "a.mp3").exists() and rb_db.sha256_file(live) == live_hash
+    runs = db_runs_dir(lib)  # no journal: nothing to undo (its backup copy is kept, W5)
+    assert not [d for d in runs.iterdir() if (d / "journal.json").exists()]
+
+
+def test_a_failure_after_the_moves_names_its_cause(live, lib, plan_file, monkeypatch):
+    """A 'not swapped' failure after files moved shows why, as well as how to undo."""
+    def bad_verify(self, moved=()):
+        raise rb_db.RbNotSwapped("The library update failed its checks: simulated cause.")
+
+    monkeypatch.setattr(rb_db.DbRun, "verify", bad_verify)
+    r = runner.invoke(app, ["apply", str(plan_file)])
+    assert r.exit_code == 1
+    assert "simulated cause" in r.output and "undo" in r.output
