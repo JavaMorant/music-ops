@@ -9,6 +9,7 @@ subprocess), so harmless mentions of file names do not trip it.
 from __future__ import annotations
 
 import ast
+import contextlib
 import os
 import subprocess
 import tempfile
@@ -218,12 +219,17 @@ def test_web_pulse_uses_a_snapshot(live, monkeypatch):
 
 
 def test_rekordbox_sync_guard_is_the_writers_guard(live):
-    with pytest.raises(rekordbox_sync.RekordboxOpenError, match="Quit Rekordbox"):
+    """Gate must-fix 3: the old writers' guard refuses every write, whatever the probes
+    see (Rekordbox running, the file held, side files, or nothing at all)."""
+    retired = "Direct writes to Rekordbox are retired"
+    with pytest.raises(rekordbox_sync.RekordboxOpenError, match=retired):
         rekordbox_sync._guard(False, None, live_db=live, probes=fake_probes(processes=["rekordboxAgent"]))
-    with pytest.raises(rekordbox_sync.RekordboxOpenError, match="has your Rekordbox library open"):
+    with pytest.raises(rekordbox_sync.RekordboxOpenError, match=retired):
         rekordbox_sync._guard(False, None, live_db=live, probes=fake_probes(holders=["python (1)"]))
+    with pytest.raises(rekordbox_sync.RekordboxOpenError, match=retired):
+        rekordbox_sync._guard(False, None, live_db=live, probes=fake_probes())  # all clear: still refused
     make_file(live.with_name("master.db-wal"))
-    with pytest.raises(rekordbox_sync.RekordboxOpenError, match="not finished closing"):
+    with pytest.raises(rekordbox_sync.RekordboxOpenError, match=retired):
         rekordbox_sync._guard(False, None, live_db=live, probes=fake_probes())
     rekordbox_sync._guard(True, None)  # a dry run checks nothing and writes nothing
 
@@ -278,3 +284,76 @@ def test_stick_readers_refuse_a_file_that_is_not_a_copy(stick, tmp_path, monkeyp
         pulse_usb.rekordcrate_dump(stick / "PIONEER" / "rekordbox" / "export.pdb")
     with pytest.raises(RuntimeError, match="copied before it is read"):
         pulse_usb._sqlcipher(stick / "PIONEER" / "rekordbox" / "exportLibrary.db", "SELECT 1;")
+
+
+# --- gate step 2, must-fix 3: the old direct writers are retired (W1) ---------------------------
+RETIRED = "Direct writes to Rekordbox are retired: Rekordbox is updated only through a librarian run."
+
+
+class _Watched:
+    """Stands in front of a pyrekordbox database and records every use of it."""
+
+    def __init__(self, db) -> None:
+        object.__setattr__(self, "_db", db)
+        object.__setattr__(self, "used", [])
+
+    def __getattr__(self, name):
+        self.used.append(name)
+        return getattr(self._db, name)
+
+
+@pytest.mark.parametrize("call", ["auto_rate", "stamp_comments", "sync_playlists", "colour_by_status",
+                                  "build_analytics_crates"])
+def test_the_old_direct_writers_refuse_every_write(tmp_path, monkeypatch, call):
+    """Gate must-fix 3: with the guard's probes seeing nothing running (as on his Mac with
+    Rekordbox closed), a non-dry call opened through pyrekordbox as run_rb_sync.py does
+    must raise before the database is used, and no byte of it may change."""
+    import collections
+
+    from pyrekordbox import Rekordbox6Database
+
+    from librarian import rb_probes
+
+    db_path = build_db(tmp_path / "rb")  # no playlist XML beside it
+    add_track(db_path, "1", "/Volumes/SSD/lib/a.mp3", genre=HOUSE_GENRE)
+    (tmp_path / "m3u").mkdir()
+    (tmp_path / "m3u" / "House.m3u").write_text("/Volumes/SSD/lib/a.mp3\n")
+    monkeypatch.setattr(rb_db, "locate_db", lambda home: db_path)
+    monkeypatch.setattr(rb_probes, "real_probes", lambda: fake_probes())
+    stats = (collections.Counter({"a": 3}), collections.Counter({"a": 6}), set())
+    monkeypatch.setattr(rekordbox_sync, "usb_track_stats", lambda *a, **k: stats)  # never a stick
+    monkeypatch.setattr(rekordbox_sync, "usb_play_counts", lambda: collections.Counter())
+    before = rb_db.sha256_file(db_path)
+    real = Rekordbox6Database(path=db_path, unlock=False)
+    db = _Watched(real)
+    calls = {
+        "auto_rate": lambda: rekordbox_sync.auto_rate(db, dry_run=False, plays=collections.Counter(),
+                                                      backup_to=tmp_path / "bk"),
+        "stamp_comments": lambda: rekordbox_sync.stamp_comments(db, dry_run=False, backup_to=tmp_path / "bk"),
+        "sync_playlists": lambda: rekordbox_sync.sync_playlists(db, tmp_path / "m3u", dry_run=False,
+                                                                backup_to=tmp_path / "bk"),
+        "colour_by_status": lambda: rekordbox_sync.colour_by_status(db, dry_run=False, backup_to=tmp_path / "bk"),
+        "build_analytics_crates": lambda: rekordbox_sync.build_analytics_crates(
+            db, dry_run=False, backup_to=tmp_path / "bk"),
+    }
+    try:
+        with pytest.raises(rekordbox_sync.RekordboxOpenError) as exc:
+            calls[call]()
+        assert str(exc.value) == RETIRED
+        assert db.used == []  # refused before the database was used at all
+        dry_calls = {
+            "auto_rate": lambda: rekordbox_sync.auto_rate(real, plays=collections.Counter()),
+            "stamp_comments": lambda: rekordbox_sync.stamp_comments(real),
+            "sync_playlists": lambda: rekordbox_sync.sync_playlists(real, tmp_path / "m3u"),
+            "colour_by_status": lambda: rekordbox_sync.colour_by_status(real),
+            "build_analytics_crates": lambda: rekordbox_sync.build_analytics_crates(real),
+        }
+        assert dry_calls[call]() is not None  # a dry run still works: it reads and plans
+        real.rollback()
+    finally:
+        with contextlib.suppress(Exception):
+            real.rollback()
+        real.close()
+        real.engine.dispose()
+    assert rb_db.sha256_file(db_path) == before
+    assert not (tmp_path / "bk").exists()
