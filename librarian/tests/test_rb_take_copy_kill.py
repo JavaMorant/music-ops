@@ -38,15 +38,35 @@ class Killed(BaseException):
     """The process died: no handler in the engine catches it."""
 
 
-def world(root: Path) -> dict:
+def paths(root: Path) -> dict:
+    """Where everything of the run lives under ``root`` (also for the real-kill test's child)."""
     lib, dl = root / "SSD" / "Library", root / "home" / "Downloads"
-    holding = root / "home" / "Music" / "Librarian holding"
+    return {"lib": lib, "dl": dl, "holding": root / "home" / "Music" / "Librarian holding",
+            "live": root / "rb" / "master.db", "runs": db_runs_dir(lib),
+            "files": {str(dl / NAME): AUDIO, str(lib / "House" / NAME): AUDIO, str(dl / OTHER): OTHER_AUDIO}}
+
+
+def plan_of(w: dict) -> Plan:
+    """The run: the HOLD with its edit 10 (the proof made by hand), edits 6 to 9, a COPY-IN."""
+    lib, dl, holding = w["lib"], w["dl"], w["holding"]
+    a, b, d, h = dl / NAME, lib / "House" / NAME, dl / OTHER, holding / RID / NAME
+    hold = Action(HOLD, a, h, "you already have it", holding=holding, library_copy=b, proof=proof_of(a, b))
+    copy = Action(COPY_IN, d, lib / "Amapiano" / OTHER, "new music: Amapiano", holding=holding)
+    edits = [MovePlaces(str(h), str(b)), MergeStats([str(h)], str(b)), MoveMyTags(str(h), str(b)),
+             MoveHistory(str(h), str(b))]
+    return Plan(library_root=lib, actions=[hold, copy], rekordbox_db=True, rb_edits=[edit_to_dict(e) for e in edits])
+
+
+def world(root: Path) -> dict:
+    w = paths(root)
+    lib, dl = w["lib"], w["dl"]
     b = make_file(lib / "House" / NAME, AUDIO)
     make_file(lib / "House" / "Rio - Other.mp3", b"other" * 50)
     (lib / "Amapiano").mkdir()
     a = make_file(dl / NAME, AUDIO)
     d = make_file(dl / OTHER, OTHER_AUDIO)
     live = build_db(root / "rb", xml=True)
+    assert live == w["live"]
     add_track(live, "1", str(b), genre=HOUSE_GENRE, plays=2, rating=1)
     add_track(live, "2", str(a), plays=3, rating=4)
     add_track(live, "3", str(lib / "House" / "Rio - Other.mp3"), genre=HOUSE_GENRE)
@@ -65,14 +85,8 @@ def world(root: Path) -> dict:
     for pid, cid, no in ((HOUSE_PLAYLIST, "1", 1), (HOUSE_PLAYLIST, "2", 2), (HOUSE_PLAYLIST, "3", 3),
                          ("610", "2", 1), ("610", "4", 2)):
         add_entry(live, pid, cid, no)
-    h = holding / RID / NAME
-    hold = Action(HOLD, a, h, "you already have it", holding=holding, library_copy=b, proof=proof_of(a, b))
-    copy = Action(COPY_IN, d, lib / "Amapiano" / OTHER, "new music: Amapiano", holding=holding)
-    edits = [MovePlaces(str(h), str(b)), MergeStats([str(h)], str(b)), MoveMyTags(str(h), str(b)),
-             MoveHistory(str(h), str(b))]
-    plan = Plan(library_root=lib, actions=[hold, copy], rekordbox_db=True, rb_edits=[edit_to_dict(e) for e in edits])
-    return {"lib": lib, "dl": dl, "holding": holding, "live": live, "plan": plan, "runs": db_runs_dir(lib),
-            "files": {str(a): AUDIO, str(b): AUDIO, str(d): OTHER_AUDIO}}
+    w["plan"] = plan_of(w)
+    return w
 
 
 def _apply(w: dict):
