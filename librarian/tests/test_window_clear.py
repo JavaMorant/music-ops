@@ -117,14 +117,16 @@ def test_clearing_and_filing_in_one_run_then_undo_with_rekordbox(tmp_path, home,
     assert "cleared 2 copies you already have into the holding folder (never deleted)" in runs[0]["what"]
     u = client.post("/api/window/undo", json={"run_id": run_id})
     assert u.status_code == 200, u.text
-    assert "2 cleared copies are back where they were." in u.json()["message"]
+    assert u.json()["message"] == ("Undone: 1 filed track taken back out of your library, its original back where "
+                                   "it was and 2 cleared copies back where they were; Rekordbox was put back too.")
     assert nd.exists() and lift.exists() and not (hold / nd.name).exists()
     assert _q(live, "SELECT FolderPath FROM djmdContent WHERE ID = '3'") == [(str(nd),)]
     assert _entries(live, PL_HOUSE) == house and _entries(live, PL_AMA) == ama
     assert _q(live, "SELECT DJPlayCount, Rating FROM djmdContent WHERE ID = '1'") == [(4, 3)]
     _idle(client)
     runs = client.get("/api/window/runs").json()["runs"]
-    assert "2 cleared copies put back where they were" in runs[0]["what"]
+    assert "cleared 2 copies you already have into the holding folder" in runs[0]["what"]
+    assert "2 cleared copies back where they were" in runs[0]["status_words"]
 
 
 def test_clearing_only_with_no_rekordbox_library(tmp_path, home, lib):
@@ -137,7 +139,7 @@ def test_clearing_only_with_no_rekordbox_library(tmp_path, home, lib):
     assert r["ok"] and r["cleared"] == 1 and not lift.exists()
     assert (ctx.settings.holding / r["run_id"] / lift.name).exists()
     u = client.post("/api/window/undo", json={"run_id": r["run_id"]}).json()
-    assert "1 cleared copy is back where it was." in u["message"] and lift.exists()
+    assert u["message"] == "Undone: 1 cleared copy back where it was." and lift.exists()
 
 
 def test_the_collection_rule_is_checked_again_when_clearing(tmp_path, home, lib, live):

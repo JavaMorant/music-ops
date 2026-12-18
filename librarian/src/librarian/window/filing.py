@@ -266,6 +266,8 @@ def describe_filing(j, *, rekordbox: bool, known: dict, left: list[dict], notice
         rb = "Rekordbox was updated: " + "; ".join(bits) + "." if bits else "Rekordbox was not changed."
         if (j.rekordbox_db or {}).get("post_swap"):
             rb += " " + POST_SWAP_WARNING
+    from .undowords import undo_question
+
     return {"ok": True, "run_id": j.run_id, "headline": headline, "filed": len(done), "cleared": len(cleared),
             "folders": [{"folder": f, "count": n} for f, n in sorted(folders.items())],
             "files": [{"name": e.action.src.name, "dest_folder": e.action.dest.parent.name,
@@ -273,7 +275,7 @@ def describe_filing(j, *, rekordbox: bool, known: dict, left: list[dict], notice
             "cleared_files": [{"name": e.action.src.name, "from": _shown(e.action.src.parent, home)} for e in cleared],
             "originals": originals, "rekordbox": rb, "notes": notices,
             "left_alone": left[:LEFT_ALONE_SHOWN], "left_alone_count": len(left), "undo": True,
-            "finished": time.time()}
+            "undo_question": undo_question(j), "finished": time.time()}
 
 
 def file_job(ctx, scan, items, lock, clears=()):
@@ -333,10 +335,12 @@ def _file(ctx, scan, items, h, clears=()) -> dict:
         rb = " Rekordbox was not changed." if rekordbox else ""
         undo = ("Plug the drive back in, then press Undo (here or on the Runs page) to put everything back."
                 if ctx.library is not None and not ctx.library.is_dir() else "Press Undo to put everything back.")
+        from .undowords import undo_question
+
         return {"ok": False, "partial": True, "run_id": exc.run_id, "undo": True,
                 "message": (f"Filing stopped partway: {cause} Nothing is lost: each original is where it was "
                             f"or in the holding folder.{rb} {undo}"),
-                "notes": notices, "finished": time.time()}
+                "undo_question": undo_question(exc.journal), "notes": notices, "finished": time.time()}
     except DbSwapError as exc:
         return {"ok": False, "run_id": exc.run_id, "undo": False,
                 "message": (f"{exc.__cause__ or exc} Open the Runs page: it checks the run first, and then "
@@ -348,52 +352,13 @@ def _file(ctx, scan, items, h, clears=()) -> dict:
                            holding=ctx.settings.holding, home=ctx.home, both=both)
 
 
-def describe_undo(j) -> dict:
-    """The words for an undone filing run (Runs page and the New music page). A file the
-    undo had to leave where it is (its original gone, or its old place taken) is counted
-    apart, and the notes below say why for each."""
-    copied = [e for e in j.actions if e.action.kind == COPY_IN and e.status in (DONE, REVERTED)]
-    back = [e for e in copied if e.status == REVERTED]
-    stay = [e for e in copied if e.status == DONE]
-    clears = [e for e in j.actions if e.action.kind == HOLD and e.status in (DONE, REVERTED)]
-    held = [e for e in clears if e.status == REVERTED]
-    still = [e for e in clears if e.status == DONE]
-    undone = sorted({str(Path(e.copy["undone"]).parent) for e in back if (e.copy or {}).get("undone")})
-    msg = "Undone:"
-    if back or not (held or stay or still):
-        msg += (f" {_plural(len(back), 'filed track')} taken back out of your library. "
-                f"{'The original is' if len(back) == 1 else 'The originals are'} back where "
-                f"{'it was' if len(back) == 1 else 'they were'}")
-        if undone:
-            msg += f"; the library {'copy is' if len(back) == 1 else 'copies are'} in the run's undone folder (never deleted)"
-        msg += "."
-    if stay:
-        msg += (f" {_plural(len(stay), 'filed track')} {'stays' if len(stay) == 1 else 'stay'} in your library, as "
-                f"{'it is' if len(stay) == 1 else 'they are'}: see below why.")
-    if held:
-        msg += (f" {_plural(len(held), 'cleared copy', 'cleared copies')} {'is' if len(held) == 1 else 'are'} back "
-                f"where {'it was' if len(held) == 1 else 'they were'}.")
-    if still:
-        msg += (f" {_plural(len(still), 'cleared copy', 'cleared copies')} could not be put back: see below why.")
-    last = ((j.rekordbox_db or {}).get("undos") or [{}])[-1]
-    if last.get("outcome") == "swapped":
-        msg += (" Rekordbox was put back too." if not (stay or still)
-                else " Rekordbox was put back too, apart from the tracks that stay as they are.")
-    plan = last.get("undo_plan") or {}
-    added = len(plan.get("remove_in_rekordbox") or [])
-    if added:
-        msg += (f" {'The track' if added == 1 else f'The {added} tracks'} this filing added to your Rekordbox "
-                f"Collection {'stays' if added == 1 else 'stay'} there, pointing at "
-                f"{'its original' if added == 1 else 'their originals'} again; remove "
-                f"{'it' if added == 1 else 'them'} inside Rekordbox if you want.")
-    return {"message": msg, "notes": list(j.undo_notes), "undone_folder": undone[0] if undone else None}
-
-
 def describe_copy_ins(j) -> list[str]:
-    """Parts of the Runs page's line for a run with copy-ins."""
+    """Parts of the Runs page's line for a run with copy-ins and clears: what the run did,
+    whether or not it was undone since (the undo's own words say what went back, U2)."""
     parts = []
-    done = sum(1 for e in j.actions if e.action.kind == COPY_IN and e.status == DONE)
-    kept = sum(1 for e in j.actions if e.action.kind == COPY_IN and e.status == DONE
+    ran = (DONE, REVERTED)
+    done = sum(1 for e in j.actions if e.action.kind == COPY_IN and e.status in ran)
+    kept = sum(1 for e in j.actions if e.action.kind == COPY_IN and e.status in ran
                and (e.copy or {}).get("original") == "kept")
     if done:
         parts.append(f"filed {_plural(done, 'new track')} into the library"
@@ -401,19 +366,11 @@ def describe_copy_ins(j) -> list[str]:
     if kept:
         parts.append(f"{_plural(kept, 'original')} stayed where {'it was' if kept == 1 else 'they were'} "
                      "(the holding folder is on another drive)")
-    back = sum(1 for e in j.actions if e.action.kind == COPY_IN and e.status == REVERTED)
-    if back:
-        parts.append(f"{_plural(back, 'filed track')} taken back out of the library (the originals are back "
-                     "where they were)")
-    held = sum(1 for e in j.actions if e.action.kind == HOLD and e.status == DONE)
+    held = sum(1 for e in j.actions if e.action.kind == HOLD and e.status in ran)
     if held:
         parts.append(f"cleared {_plural(held, 'copy', 'copies')} you already have into the holding folder "
                      "(never deleted)")
-    unheld = sum(1 for e in j.actions if e.action.kind == HOLD and e.status == REVERTED)
-    if unheld:
-        parts.append(f"{_plural(unheld, 'cleared copy', 'cleared copies')} put back where "
-                     f"{'it was' if unheld == 1 else 'they were'}")
     return parts
 
 
-__all__ = ["guard_now", "apply_view", "file_job", "describe_undo", "describe_copy_ins", "CANNOT_STOP"]
+__all__ = ["guard_now", "apply_view", "file_job", "describe_copy_ins", "CANNOT_STOP"]

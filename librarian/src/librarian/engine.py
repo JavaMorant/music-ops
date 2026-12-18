@@ -366,6 +366,9 @@ def _copy_in(i: int, entry: JournalAction, journal: Journal) -> None:
     write_journal(journal)
 
 
+ORIGINAL_TAKEN, ORIGINAL_GONE, COPY_CHANGED = "original_taken", "original_gone", "changed"  # (U2)
+
+
 @dataclass
 class _CopyBack:
     """How the undo puts one copy-in back, decided from the disk before anything moves."""
@@ -376,6 +379,7 @@ class _CopyBack:
     temp: Path | None          # the tool's own temp copy, when one was left
     library_copy: bool         # the run's copy is at ``dest``
     keep: str | None = None    # why this file is left exactly as it is (nothing moves)
+    code: str | None = None    # the same as a reason the window words (U2)
 
 
 def _copy_back(entry: JournalAction) -> _CopyBack:
@@ -396,12 +400,15 @@ def _copy_back(entry: JournalAction) -> _CopyBack:
     if at_held and at_src:
         back.keep = (f"{a.src.name}: another file is now at its old place ({a.src}), so the original stays in the "
                      f"holding folder ({held}) and its copy stays in your library.")
+        back.code = ORIGINAL_TAKEN
     elif not at_held and not at_src and step in ("holding", "done"):
         back.keep = (f"{a.src.name}: the original is no longer in the holding folder or at its old place, so its "
                      "copy stays in your library.")
+        back.code = ORIGINAL_GONE
     elif os.path.lexists(a.dest) and placed and not ours:
         back.keep = (f"{a.dest.name}: the file in your library is not the one this run copied in (it has "
                      "changed since), so it stays where it is.")
+        back.code = COPY_CHANGED
     return back
 
 
@@ -934,7 +941,8 @@ def _undo_run(run_id: str, runs_dir: Path, run_dir: Path, *, library_root, rb_li
 
         try:
             copy_ins = {_norm(journal.actions[i].action.dest): {"src": str(journal.actions[i].action.src),
-                                                               "keep": b.keep} for i, b in copy_backs.items()}
+                                                               "keep": b.keep, "code": b.code}
+                        for i, b in copy_backs.items()}
             db_report = rb_run.undo_db(journal, runs_dir, move_back=move_back, live=rb_live,
                                        probes=rb_probes, copy_ins=copy_ins)
         except RbSwapError as exc:
@@ -945,6 +953,12 @@ def _undo_run(run_id: str, runs_dir: Path, run_dir: Path, *, library_root, rb_li
     # go back (another file at the old place, or the file at neither place). They are
     # kept and reported; the rest of the undo completes (W13), as for a copy-in.
     kept: set[int] = set()
+    reasons: dict[int, str] = {i: b.code for i, b in copy_backs.items() if b.keep and b.code}  # (U2)
+    if db_report is not None:
+        by_place = {_norm(Path(p)): code for p, code in db_report.get("kept_why") or []}
+        for i, entry in enumerate(journal.actions):
+            if _norm(entry.action.dest) in by_place and by_place[_norm(entry.action.dest)]:
+                reasons.setdefault(i, by_place[_norm(entry.action.dest)])
     if db_report is None:
         lines = []
         for i, entry in enumerate(journal.actions):
@@ -957,6 +971,7 @@ def _undo_run(run_id: str, runs_dir: Path, run_dir: Path, *, library_root, rb_li
             if why:
                 kept.add(i)
                 lines.append(why)
+                reasons[i] = rb_undo.kept_reason(str(entry.action.dest), str(entry.action.src)) or ""
         if lines:
             if journal.rekordbox_db is not None:
                 journal.rekordbox_db["files_left_alone"] = lines
@@ -1013,6 +1028,51 @@ def _undo_run(run_id: str, runs_dir: Path, run_dir: Path, *, library_root, rb_li
             shutil.copy2(backup, tmp)
             os.replace(tmp, original)
 
+    journal.undo_report = _undo_report(journal, reasons, db_report, _applied)
     journal.status = UNDONE
     write_journal(journal)
     return journal
+
+
+def _undo_report(journal: Journal, reasons: dict[int, str], db_report: dict | None, applied) -> dict:
+    """What the undo that finishes a run did, for the words after it (window ruling U2):
+    every file the run had moved, whether it is back and, when not, one plain reason
+    (a code the window words), where it is now; whether any Rekordbox edit was reversed;
+    the Rekordbox sentences that are not about one file. Facts only: no sentence here."""
+    from . import rb_db, rb_undo
+
+    section = journal.rekordbox_db or {}
+    last = (section.get("undos") or [{}])[-1]
+    reversed_ = last.get("outcome") == "swapped" and any(
+        not rb_db.is_noop(r) or r["type"] == "stats_back" for r in last.get("reversals") or [])
+    took = set()  # rows edits 6 and 7 took from (their file's places, plays, rating went to the copy that stays)
+    for r in section.get("edits") or []:
+        if r["type"] == "repoint":
+            took.add(str(r.get("dropped_id")))
+        elif r["type"] == "merge_stats":
+            took.update(str(d) for d in (r.get("dropped_ids") or [r.get("dropped_id")]))
+    rows_of = {_norm(Path(r["new_path"])): {str(row["id"]) for row in r["rows"]}
+               for r in section.get("edits") or [] if r["type"] == "relink"}
+    files = []
+    for i, e in enumerate(journal.actions):
+        a, c = e.action, e.copy or {}
+        back = e.status == REVERTED
+        if not back and not (applied(e) or i in reasons):
+            continue  # never moved: nothing to say
+        f = {"name": a.src.name, "kind": a.kind, "back": back, "src": str(a.src), "dest": str(a.dest)}
+        if back:
+            if a.kind == COPY_IN and c.get("undone"):
+                f["undone"] = c["undone"]
+        else:
+            f["reason"] = reasons.get(i) or rb_undo.kept_reason(str(a.dest), str(a.src)) or "stays"
+            f["now"] = str(a.dest) if os.path.lexists(a.dest) else None
+            if a.kind == COPY_IN:
+                held = c.get("held")
+                f["held"] = held if held and os.path.lexists(held) else None
+            f["rb_kept"] = bool(rows_of.get(_norm(a.dest), set()) & took) and section.get("outcome") == "swapped"
+        files.append(f)
+    about = set((db_report or {}).get("about_files") or [])
+    notes = [n for n in (db_report or {}).get("left_alone") or [] if n not in about]
+    return {"files": files, "back": sum(f["back"] for f in files), "stayed": sum(not f["back"] for f in files),
+            "rekordbox": {"changed_by_run": section.get("outcome") == "swapped", "reversed": bool(reversed_)},
+            "added_stay": len((db_report or {}).get("remove_in_rekordbox") or []), "notes": notes}

@@ -107,6 +107,10 @@ class Journal:
     rekordbox_db: dict | None = None
     # Plain sentences an undo wrote: what it left where it was and why (copy-ins).
     undo_notes: list[str] = field(default_factory=list)
+    # What the undo that finished the run did (window ruling U2): per file, whether it
+    # went back and, when not, one plain reason; whether any Rekordbox edit was reversed.
+    # The window builds every sentence after an undo from this. None until undone.
+    undo_report: dict | None = None
     run_dir: Path | None = field(default=None, compare=False)
 
     def to_dict(self) -> dict:
@@ -121,6 +125,7 @@ class Journal:
             "tag_edits": [t.to_dict() for t in self.tag_edits],
             "rekordbox_db": self.rekordbox_db,
             "undo_notes": self.undo_notes,
+            "undo_report": self.undo_report,
         }
 
     @classmethod
@@ -136,6 +141,7 @@ class Journal:
             tag_edits=[JournalTagEdit.from_dict(t) for t in data.get("tag_edits", [])],
             rekordbox_db=data.get("rekordbox_db"),
             undo_notes=list(data.get("undo_notes") or []),
+            undo_report=data.get("undo_report"),
         )
 
 

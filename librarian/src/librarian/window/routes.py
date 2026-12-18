@@ -120,7 +120,6 @@ class WindowContext:
 _STATUS_WORDS = {
     "applied": "Done.",
     "applying": "Unfinished: it stopped partway. Undo puts back everything it moved.",
-    "undone": "Undone. Everything it moved was put back.",
 }
 _DB_WORDS = {
     "swapped": "Rekordbox was updated.",
@@ -130,28 +129,34 @@ _DB_WORDS = {
 
 
 def _status_words(j) -> str:
-    """The run's state; an undone run that had to leave files where they are says so."""
+    """The run's state. After an undo, what the undo did, from its record (U2): never
+    "the rest was put back" when nothing was."""
     if j.status == "undone":
-        stayed = sum(1 for a in j.actions if a.status == "done")
-        if stayed:
-            return (f"Undone. {stayed} file{'s' if stayed != 1 else ''} stayed where "
-                    f"{'they were' if stayed != 1 else 'it was'} (the undo said why); the rest was put back.")
+        from .undowords import runs_words
+
+        return runs_words(j)
+    back = sum(1 for a in j.actions if a.status == "reverted")
+    if back:  # an undo that stopped partway: the next one finishes it
+        return (f"An undo stopped partway after putting {back} file{'s' if back != 1 else ''} back. "
+                "Press Undo again to finish it.")
     return _STATUS_WORDS.get(j.status, j.status)
 
 
-def describe_run(j) -> dict:
-    moved = sum(1 for a in j.actions if a.action.kind == "move" and a.status == "done")
-    aside = sum(1 for a in j.actions if a.action.kind == "quarantine" and a.status == "done")
-    back = sum(1 for a in j.actions if a.status == "reverted" and a.action.kind not in ("copy_in", "hold"))
+def describe_run(j, *, home: Path | None = None) -> dict:
+    """One run on the Runs page: what the run did ("what"), its state and, after an undo,
+    what the undo did and, in an expander, each file it could not put back and why."""
     from .filing import describe_copy_ins
+    from .undowords import lines, notes, rekordbox_after_undo, undo_question
 
+    def did(kind: str) -> int:  # what the run itself did, whether or not it was undone since
+        return sum(1 for a in j.actions if a.action.kind == kind and a.status in ("done", "reverted"))
+
+    moved, aside = did("move"), did("quarantine")
     parts = describe_copy_ins(j)
     if moved:
         parts.append(f"moved or renamed {moved} file{'s' if moved != 1 else ''}")
     if aside:
         parts.append(f"set aside {aside} file{'s' if aside != 1 else ''} (never deleted)")
-    if back:
-        parts.append(f"{back} file{'s' if back != 1 else ''} put back")
     pending = sum(1 for a in j.actions if a.status == "pending")
     if pending and j.status == "applying":
         parts.append(f"{pending} change{'s' if pending != 1 else ''} not confirmed: {'they' if pending != 1 else 'it'} "
@@ -165,9 +170,8 @@ def describe_run(j) -> dict:
     if db is not None:
         rb = db.get("settled_message") or _DB_WORDS.get(db.get("outcome") or "",
                                                          "Rekordbox: this run has not been settled yet.")
-        last = (db.get("undos") or [{}])[-1]
-        if j.status == "undone" and last.get("outcome") == "swapped":
-            rb = "Rekordbox was put back too."
+        if j.status == "undone":
+            rb = rekordbox_after_undo(j)
         elif db.get("outcome") == "swapped":
             from .setaside import describe_rekordbox_edits
 
@@ -175,10 +179,14 @@ def describe_run(j) -> dict:
             if more:
                 rb = f"{rb} {more}"
     created = _when(j.created) or j.created
+    undone = j.status == "undone"
     return {"run_id": j.run_id, "status": j.status, "when": created,
             "status_words": _status_words(j), "what": what, "rekordbox": rb,
             "unfinished": j.status == "applying" or bool(db and db.get("outcome") is None),
-            "broken": False, "undoable": False, "undo_refusal": None}
+            "broken": False, "undoable": False, "undo_refusal": None,
+            "undo_question": None if undone else undo_question(j),
+            "undo_lines": [x for x in lines(j, home=home) if not x["back"]] if undone else [],
+            "undo_notes": notes(j) if undone else []}
 
 
 def _when(stamp) -> str:
@@ -205,7 +213,7 @@ def list_window_runs(ctx: WindowContext, *, settle: bool = True) -> dict:
             settled = [f"Unfinished runs could not be checked just now ({exc}). Reload the page to try again."]
     broken: list = []
     journals = list_runs(runs_dir, broken=broken) if runs_dir.is_dir() else []
-    rows = [describe_run(j) for j in journals]
+    rows = [describe_run(j, home=ctx.home) for j in journals]
     for b in broken:
         rid = Path(b.path).parent.name
         rows.append({"run_id": rid, "status": "broken", "when": _when(rid),
@@ -213,7 +221,7 @@ def list_window_runs(ctx: WindowContext, *, settle: bool = True) -> dict:
                                      "from here. Ask for help before undoing anything.",
                      "what": "This run's record cannot be read.",
                      "rekordbox": None, "unfinished": False, "broken": True, "undoable": False,
-                     "undo_refusal": None})
+                     "undo_refusal": None, "undo_question": None, "undo_lines": [], "undo_notes": []})
     rows.sort(key=lambda r: r["run_id"], reverse=True)  # run ids start with their date and time
     # Undo is offered on the newest run not yet undone, and only on it (G8; database
     # runs are undone newest first, W13). A newer run whose record cannot be read
@@ -427,7 +435,6 @@ def install(app: FastAPI, ctx: WindowContext) -> None:
     @app.post("/api/window/undo")
     def window_undo(req: UndoRequest) -> dict:
         from ..engine import EngineError, UndoPartialError, undo_run
-        from ..journal import REVERTED
 
         state, sentence = ctx.library_state()
         if state != "ready":
@@ -459,16 +466,12 @@ def install(app: FastAPI, ctx: WindowContext) -> None:
             raise HTTPException(409, f"The undo did not run: {exc}")
         finally:
             lock.release()
-        back = sum(1 for a in j.actions if a.status == REVERTED)
-        msg = (f"Undone: {back} file{'s' if back != 1 else ''} put back." if back
-               else "Undone. It had not moved anything, so nothing needed putting back.")
-        notes = list(j.undo_notes)
+        from .undowords import undo_view
+
+        view = undo_view(j, home=ctx.home)  # every sentence from the undo's record (U2)
         if any(a.action.kind in ("copy_in", "hold") for a in j.actions):
-            from .filing import describe_undo
             from .nm_routes import scan_job
 
-            d = describe_undo(j)
-            msg, notes = d["message"], d["notes"]
             # The library and the Downloads changed: read them again (the index and the scan).
             ctx.index = ctx.newmusic = ctx.newmusic_preview = ctx.newmusic_result = None
             try:
@@ -477,21 +480,14 @@ def install(app: FastAPI, ctx: WindowContext) -> None:
                 pass
         elif any(a.action.kind == "quarantine" for a in j.actions):
             from .dup_routes import scan_job as dup_scan_job
-            from .setaside import describe_undo as describe_aside_undo
 
-            d = describe_aside_undo(j)
-            msg, notes = d["message"], d["notes"]
             # The library changed: read it again (the index and the Duplicates scan).
             ctx.index = ctx.duplicates = ctx.duplicates_preview = ctx.duplicates_result = None
             try:
                 ctx.jobs.start("scan-duplicates", "Look for duplicates", dup_scan_job(ctx, rebuild=True))
             except JobBusy:
                 pass
-        elif j.rekordbox_db is not None:
-            last = (j.rekordbox_db.get("undos") or [{}])[-1]
-            if last.get("outcome") == "swapped":
-                msg += " Rekordbox was put back too."
-        return {"run_id": j.run_id, "status": j.status, "message": msg, "notes": notes}
+        return {"run_id": j.run_id, "status": j.status, **view}
 
     # -- Quit (G9) ------------------------------------------------------------------------
     @app.post("/api/quit")

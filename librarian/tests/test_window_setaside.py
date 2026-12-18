@@ -102,9 +102,8 @@ def test_a_whole_set_aside_run_and_its_undo_with_rekordbox(tmp_path, home, lib, 
     u = client.post("/api/window/undo", json={"run_id": run_id})
     assert u.status_code == 200, u.text
     u = u.json()
-    assert u["message"] == ("Undone: 2 set-aside copies are back where they were. Rekordbox was put back too: each "
-                            "copy's entry points at it again; playlist places given back to the set-aside copies: 1; "
-                            "plays and ratings taken back off the copies that stay: 1.")
+    assert u["message"] == "Undone: 2 set-aside copies back where they were; Rekordbox was put back too."
+    assert u["tone"] == "ok" and u["all_back"]
     assert house.exists() and ama.exists() and os.listdir(lib / "_quarantine") == []
     assert _q(live, "SELECT FolderPath FROM djmdContent WHERE ID = '1'") == [(str(house),)]
     assert _entries(live, PL_HOUSE) == house_before
@@ -114,7 +113,8 @@ def test_a_whole_set_aside_run_and_its_undo_with_rekordbox(tmp_path, home, lib, 
     assert state["result"] is None and state["scan"]["counts"]["groups"] == 1  # the scan was read again
     runs = client.get("/api/window/runs").json()["runs"]
     assert runs[0]["status"] == "undone" and runs[0]["rekordbox"] == "Rekordbox was put back too."
-    assert runs[0]["what"] == "2 files put back."
+    assert runs[0]["what"] == "Set aside 2 files (never deleted)."
+    assert runs[0]["status_words"] == "Undone: 2 set-aside copies back where they were."
 
 
 def test_setting_aside_is_refused_while_the_guard_refuses_and_nothing_changes(tmp_path, home, lib, live):
@@ -168,7 +168,7 @@ def test_with_no_rekordbox_library_only_the_files_move(tmp_path, home, lib):
     j = client.get("/api/window/runs").json()["runs"][0]
     assert j["rekordbox"] is None and j["what"] == "Set aside 2 files (never deleted)."
     u = client.post("/api/window/undo", json={"run_id": r["run_id"]}).json()
-    assert u["message"] == "Undone: 2 set-aside copies are back where they were."
+    assert u["message"] == "Undone: 2 set-aside copies back where they were." and u["tone"] == "ok"
     assert (lib / "House" / f"{ND}.mp3").exists() and (lib / "Amapiano" / f"{ND}.mp3").exists()
 
 
@@ -197,14 +197,17 @@ def test_the_page_offers_apply_check_again_the_result_and_undo(tmp_path, home, l
 
 
 def test_the_undo_words_when_no_set_aside_copy_could_go_back():
+    """A journal written before U2 (no undo record): the words come from the statuses."""
     from types import SimpleNamespace as NS
 
     from librarian.journal import DONE
     from librarian.model import QUARANTINE
-    from librarian.window.setaside import describe_undo
+    from librarian.window.undowords import undo_view
 
-    e = NS(action=NS(kind=QUARANTINE), status=DONE)
-    j = NS(actions=[e, e], undo_notes=["why"], rekordbox_db={"undos": [{"outcome": "swapped", "reversals": []}]})
-    d = describe_undo(j)
+    e = NS(action=NS(kind=QUARANTINE, src=Path("/x/House/a.mp3"), dest=Path("/x/_quarantine/a.mp3")), status=DONE)
+    j = NS(actions=[e, e], undo_notes=["why"], library_root=Path("/x"), undo_report=None,
+           rekordbox_db={"outcome": "swapped", "undos": [{"outcome": "swapped", "reversals": []}]})
+    d = undo_view(j)
     assert "points at it again" not in d["message"] and "put back too" not in d["message"], d["message"]
-    assert "2 set-aside copies could not be put back" in d["message"] and d["notes"] == ["why"]
+    assert d["message"] == "Undone, but none of the 2 set-aside copies could be put back (see below)."
+    assert d["tone"] == "warm" and [x["where"] for x in d["files"]] == ["not found", "not found"]

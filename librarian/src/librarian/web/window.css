@@ -98,6 +98,10 @@ button.small { padding:5px 11px; font-size:12px; }
 .runs .what { font-size:13.5px; }
 .runs .id { color:var(--faint); font-family:var(--mono); font-size:11px; }
 .runs .refusal { flex:0 1 300px; color:var(--warm); font-size:12px; line-height:1.45; }
+.runs ul.undo-why { margin:4px 0 2px; padding-left:18px; font-size:12.5px; }
+.runs ul.undo-why li { display:list-item; padding:3px 0; border-bottom:0; }
+.banner details summary { cursor:pointer; margin-top:2px; }
+.banner details li { margin:4px 0; }
 [hidden] { display:none !important; }
 .reasons { margin:6px 0 0; padding-left:18px; color:var(--warm); font-size:12.5px; }
 

@@ -87,10 +87,14 @@ def test_a_whole_filing_run_and_its_undo_with_rekordbox(tmp_path, home, lib, liv
     u = client.post("/api/window/undo", json={"run_id": run_id})
     assert u.status_code == 200, u.text
     u = u.json()
-    assert u["message"].startswith("Undone: 2 filed tracks taken back out of your library.")
-    assert u["notes"] == [] and u["message"].endswith(
-        "Rekordbox was put back too. The track this filing added to your Rekordbox Collection stays there, "
-        "pointing at its original again; remove it inside Rekordbox if you want.")
+    assert u["message"] == u["headline"] == ("Undone: 2 filed tracks taken back out of your library, their "
+                                             "originals back where they were; Rekordbox was put back too.")
+    assert u["tone"] == "ok" and u["notes"] == [
+        "The track this filing added to your Rekordbox Collection stays there, pointing at its original again; "
+        "remove it inside Rekordbox if you want."]
+    assert sorted(x["where"] for x in u["files"]) == [
+        "back in ~/Downloads/Old/Deeper; its library copy is in the run's undone folder",
+        "back in ~/Downloads; its library copy is in the run's undone folder"]
     assert new_src.exists() and harbour_src.exists() and not new_dest.exists() and not harbour_dest.exists()
     undone = ctx.runs_dir() / run_id / "undone" / "House"
     assert (undone / "Ana Sol - Brand New.mp3").exists() and (undone / "Rio Lane - Harbour.mp3").exists()
@@ -104,8 +108,9 @@ def test_a_whole_filing_run_and_its_undo_with_rekordbox(tmp_path, home, lib, liv
     assert {"new.mp3", "Rio Lane - Harbour.mp3"} <= names  # waiting again
     runs = client.get("/api/window/runs").json()["runs"]
     assert runs[0]["status"] == "undone" and runs[0]["rekordbox"] == "Rekordbox was put back too."
-    assert runs[0]["what"] == ("2 filed tracks taken back out of the library (the originals are back where they "
-                               "were).")
+    assert runs[0]["what"] == "Filed 2 new tracks into the library (the originals went to the holding folder)."
+    assert runs[0]["status_words"] == ("Undone: 2 filed tracks taken back out of your library, their originals "
+                                       "back where they were.")
 
 
 def test_filing_is_refused_while_the_guard_refuses_and_nothing_changes(tmp_path, home, lib, live):
@@ -202,15 +207,16 @@ def test_an_undo_after_he_emptied_the_holding_folder_keeps_the_filed_tracks_and_
     assert u.status_code == 200, u.text
     u = u.json()
     assert "taken back out" not in u["message"] and "back where" not in u["message"], u["message"]
-    assert "2 filed tracks stay in your library" in u["message"], u["message"]
-    assert "pointing at" not in u["message"], u["message"]
+    assert u["message"] == "Undone, but none of the 2 filed tracks could be put back (see below).", u["message"]
+    assert "pointing at" not in " ".join([u["message"], *u["notes"]]), u
     assert new_dest.exists() and (lib / "House" / "Rio Lane - Harbour.mp3").exists()
     rows = _db_rows(live)
     assert rows[created] == (str(new_dest), "House") and created in _entries(live)  # genre and place kept
     _idle(client)
     run = client.get("/api/window/runs").json()["runs"][0]
     assert "Everything it moved was put back" not in run["status_words"], run
-    assert "stayed where" in run["status_words"], run
+    assert "stayed where" not in run["status_words"] and "the rest" not in run["status_words"], run
+    assert run["status_words"] == u["message"] and len(run["undo_lines"]) == 2, run
 
 
 def test_a_run_that_stops_partway_is_told_in_plain_words(tmp_path):

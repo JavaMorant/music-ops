@@ -21,7 +21,7 @@ import time
 from pathlib import Path
 
 from ..engine import DbSwapError, EngineError, PartialApplyError, apply_plan
-from ..journal import DONE, REVERTED
+from ..journal import DONE
 from ..model import QUARANTINE, Action, Plan
 from ..paths import QUARANTINE_DIRNAME, norm_key, quarantine_dest
 from ..rb_db import POST_SWAP_WARNING, MergeStats, MovePlaces, edit_to_dict
@@ -143,13 +143,15 @@ def describe_setaside(j, *, rekordbox: bool, both: set, left: list[dict], notice
     if rekordbox and outside:
         notes.append(f"{_plural(len(outside), 'copy', 'copies')} {'was' if len(outside) == 1 else 'were'} not in "
                      "your Collection: only the file moved.")
+    from .undowords import undo_question
+
     return {"ok": True, "run_id": j.run_id, "headline": headline, "set_aside": len(done), "freed": freed,
             "freed_words": size_words(freed), "where": where,
             "rekordbox": rekordbox_words(j.rekordbox_db, rekordbox=rekordbox),
             "files": [{"name": e.action.src.name, "folder": _folder(e.action.src, library), "keep": _keep_name(e)}
                       for e in done],
             "notes": notes, "left_alone": left[:LEFT_ALONE_SHOWN], "left_alone_count": len(left), "undo": True,
-            "finished": time.time()}
+            "undo_question": undo_question(j), "finished": time.time()}
 
 
 def _folder(path: Path, library: Path) -> str:
@@ -236,10 +238,12 @@ def _set_aside(ctx, scan, items, h) -> dict:
         rb = " Rekordbox was not changed." if rekordbox else ""
         undo = ("Plug the drive back in, then press Undo (here or on the Runs page) to put everything back."
                 if ctx.library is not None and not ctx.library.is_dir() else "Press Undo to put everything back.")
+        from .undowords import undo_question
+
         return {"ok": False, "partial": True, "run_id": exc.run_id, "undo": True,
                 "message": (f"Setting aside stopped partway: {cause} Nothing is lost: each copy is where it was or "
                             f"in the set-aside folder.{rb} {undo}"),
-                "notes": notices, "finished": time.time()}
+                "undo_question": undo_question(exc.journal), "notes": notices, "finished": time.time()}
     except DbSwapError as exc:
         return {"ok": False, "run_id": exc.run_id, "undo": False,
                 "message": (f"{exc.__cause__ or exc} Open the Runs page: it checks the run first, and then "
@@ -251,36 +255,7 @@ def _set_aside(ctx, scan, items, h) -> dict:
                              library=ctx.library, sizes=sizes)
 
 
-# --- after the run: the undo's words and the Runs page's ---------------------------------------
-def describe_undo(j) -> dict:
-    """The words for an undone set-aside run."""
-    aside = [e for e in j.actions if e.action.kind == QUARANTINE]
-    back = [e for e in aside if e.status == REVERTED]
-    stay = [e for e in aside if e.status == DONE]  # left where it is: see the notes
-    msg = "Undone:"
-    if back or not stay:
-        msg += (f" {_plural(len(back), 'set-aside copy', 'set-aside copies')} "
-                f"{'is' if len(back) == 1 else 'are'} back where {'it was' if len(back) == 1 else 'they were'}.")
-    if stay:
-        msg += (f" {_plural(len(stay), 'set-aside copy', 'set-aside copies')} could not be put back: see below "
-                "why.")
-    last = ((j.rekordbox_db or {}).get("undos") or [{}])[-1]
-    if last.get("outcome") == "swapped":
-        places = sum(1 for r in last.get("reversals", []) if r["type"] in ("repoint_back", "entry_reinsert"))
-        stats = sum(1 for r in last.get("reversals", []) if r["type"] == "stats_back")
-        bits = ["each copy's entry points at it again"] if back else []
-        if places:
-            bits.append(f"playlist places given back to the set-aside copies: {places}")
-        if stats:
-            bits.append(f"plays and ratings taken back off the copies that stay: {stats}")
-        if bits:
-            msg += " Rekordbox was put back too: " + "; ".join(bits) + "."
-        if stay:
-            msg += (" In Rekordbox, the entries of the copies that could not be put back stay with them, and their "
-                    "playlist places, plays and ratings stay with the copies that stay.")
-    return {"message": msg, "notes": list(j.undo_notes)}
-
-
+# --- after the run: the Runs page's words (the undo's own are undowords.py, U2) ---------------------
 def describe_rekordbox_edits(section: dict | None) -> str | None:
     """Runs page: what a set-aside run did in Rekordbox, in plain words, or None."""
     edits = (section or {}).get("edits", [])
@@ -291,4 +266,4 @@ def describe_rekordbox_edits(section: dict | None) -> str | None:
     return f"Playlist places moved to the copy that stays: {places}; plays and ratings merged: {merged}."
 
 
-__all__ = ["setaside_job", "describe_undo", "describe_rekordbox_edits", "CANNOT_STOP", "size_words"]
+__all__ = ["setaside_job", "describe_rekordbox_edits", "CANNOT_STOP", "size_words"]

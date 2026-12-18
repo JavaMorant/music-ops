@@ -51,6 +51,18 @@ const post = (path, body) => api(path, { method: "POST", headers: { "Content-Typ
   body: JSON.stringify(body || {}) });
 function say(kind, text) { $("msg").innerHTML = text ? `<div class="banner ${kind}">${esc(text)}</div>` : ""; }
 function plural(n, word) { return `${n} ${word}${n === 1 ? "" : "s"}`; }
+// The banner after an undo (U2): one headline, green only when everything went back, and
+// one line per file in an expander (open when something could not be put back).
+function undoBanner(r) {
+  const files = r.files || [], notes = r.notes || [];
+  const stayed = files.filter((f) => !f.back).length;
+  const rows = files.map((f) => `<li><b>${esc(f.name)}</b>: ${esc(f.where)}${f.why
+      ? `<div class="reason">${esc(f.why)}${f.todo ? " " + esc(f.todo) : ""}</div>` : ""}</li>`).join("")
+    + notes.map((n) => `<li class="reason">${esc(n)}</li>`).join("");
+  const details = rows ? `<details${stayed ? " open" : ""} style="margin-top:6px"><summary>${
+      stayed ? "Each file, and why some could not be put back" : "Each file"}</summary><ul>${rows}</ul></details>` : "";
+  $("msg").innerHTML = `<div class="banner ${r.tone === "ok" ? "ok" : "warm"}"><div>${esc(r.headline)}${details}</div></div>`;
+}
 function mins(s) {
   if (!s) return "–";
   const t = Math.round(s);
@@ -335,14 +347,14 @@ function showResult(r) {
       <span class="note">${esc(when(r.finished))}</span></h2>
       <div class="banner ${kind}" style="margin:0 0 10px">${esc(head)}</div>${lines}${files}${cleared}${left}
       <div class="row" style="margin-top:12px">${undo}<span class="spacer"></span>${r.run_id ? `<span class="faint mono">${esc(r.run_id)}</span>` : ""}</div></section>`;
-  if ($("undoFiling")) $("undoFiling").onclick = () => undoFiling(r.run_id);
+  if ($("undoFiling")) $("undoFiling").onclick = () => undoFiling(r);
 }
 
-async function undoFiling(runId) {
-  if (!confirm("Undo this filing? The originals go back where they were and the library copies go to the run's undone folder. Nothing is deleted.")) return;
+async function undoFiling(res) {
+  if (!confirm(res.undo_question || "Undo this run? Nothing is deleted.")) return;
   try {
-    const r = await post("/api/window/undo", { run_id: runId });
-    say("ok", [r.message, ...(r.notes || [])].join(" "));
+    const r = await post("/api/window/undo", { run_id: res.run_id });
+    undoBanner(r);
     $("result").innerHTML = "";
   } catch (e) { say("bad", e.message); }
   watchJob();

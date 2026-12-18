@@ -293,11 +293,12 @@ def test_undo_only_the_newest_run(tmp_path, lib, live):
     assert r.status_code == 409 and "Only the newest run" in r.json()["detail"]
     assert "Undo on that one first" in r.json()["detail"]
     r = client.post("/api/window/undo", json={"run_id": j2.run_id})
-    assert r.status_code == 200 and r.json()["message"] == "Undone: 1 file put back."
+    assert r.status_code == 200 and r.json()["message"] == "Undone: 1 file back where it was."
     assert b.exists() and (lib / "Moved" / a.name).exists()
     d = client.get("/api/window/runs").json()
     assert d["runs"][0]["status"] == "undone" and not d["runs"][0]["undoable"]
-    assert d["runs"][0]["what"] == "1 file put back."
+    assert d["runs"][0]["what"] == "Moved or renamed 1 file."
+    assert d["runs"][0]["status_words"] == "Undone: 1 file back where it was."
     assert d["runs"][1]["run_id"] == j1.run_id and d["runs"][1]["undoable"]  # now the newest not undone
     assert client.post("/api/window/undo", json={"run_id": j1.run_id}).status_code == 200
     assert a.exists()

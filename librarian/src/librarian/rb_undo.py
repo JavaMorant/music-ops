@@ -144,9 +144,29 @@ class UndoPlan:
     left_alone: list[str] = field(default_factory=list)       # the undo report
     notes: list[str] = field(default_factory=list)
     remove_in_rekordbox: list[dict] = field(default_factory=list)
+    kept_why: list[list[str]] = field(default_factory=list)    # [new path, reason] per file kept (U2)
+    about_files: list[str] = field(default_factory=list)       # the sentences of left_alone that name a file
 
     def to_dict(self) -> dict:
         return asdict(self)
+
+
+TAKEN, GONE, RB_AT_PLACE, RB_MOVED = "taken", "gone", "rekordbox", "rekordbox_moved"  # why a file stays (U2)
+
+
+def kept_reason(new_path: str, old_path: str) -> str | None:
+    """``cannot_go_back`` as a reason the window words: TAKEN (another file at its old
+    place), GONE (at neither place), or None."""
+    new, old = Path(new_path), Path(old_path)
+    at_new, at_old = os.path.lexists(new), os.path.lexists(old)
+    if at_new and at_old:
+        try:
+            if os.path.samefile(new, old):
+                return None
+        except OSError:
+            pass
+        return TAKEN
+    return GONE if not at_new and not at_old else None
 
 
 def cannot_go_back(new_path: str, old_path: str, *, rekordbox: bool = True) -> str | None:
@@ -217,6 +237,8 @@ def plan_undo(section: dict, q, copy_ins: dict | None = None) -> UndoPlan:
             if copy.get("keep"):
                 part.files_kept.append(r["new_path"])
                 part.left_alone.append(copy["keep"])
+                part.about_files.append(copy["keep"])
+                part.kept_why.append([r["new_path"], copy.get("code") or ""])
         if not part.files_kept:
             _Planner.relink(part, q, r, index, copied_in=copy is not None)
         if part.files_kept:
@@ -235,6 +257,7 @@ def plan_undo(section: dict, q, copy_ins: dict | None = None) -> UndoPlan:
                     told.add(stays)
                     plan.left_alone.append(f"{stays} is not being put back, so its playlist places, plays and "
                                            "rating stay with your library copy.")
+                    plan.about_files.append(plan.left_alone[-1])
             _Planner.merge_parts(plan, q, r, staying)
             continue
         stays = _stays_with(r, staying, kept_new)
@@ -243,6 +266,7 @@ def plan_undo(section: dict, q, copy_ins: dict | None = None) -> UndoPlan:
                 told.add(stays)
                 plan.left_alone.append(f"{stays} is not being put back, so its playlist places, plays and rating "
                                        "stay with your library copy.")
+                plan.about_files.append(plan.left_alone[-1])
             continue
         getattr(_Planner, r["type"], _Planner.unknown)(plan, q, r)
     return plan
@@ -276,6 +300,8 @@ class _Planner:
             plan.files_kept.append(r["new_path"])
             plan.left_alone += [f"{r['new_path']} stays where it is: Rekordbox track {c}, which this "
                                 "run did not change, now points at it." for c in others]
+            plan.about_files += plan.left_alone[-len(others):]
+            plan.kept_why.append([r["new_path"], RB_AT_PLACE])
             return
         # (A copy-in's places were judged by the engine: its original may rightly still
         # sit at the old place, when the holding folder was on another drive.)
@@ -283,6 +309,8 @@ class _Planner:
         if why:  # nothing has moved yet: keep this file, its rows are not relinked
             plan.files_kept.append(r["new_path"])
             plan.left_alone.append(why)
+            plan.about_files.append(why)
+            plan.kept_why.append([r["new_path"], kept_reason(r["new_path"], r["old_path"]) or ""])
             return
         plan.notes += [f"Rekordbox track {c} points at {r['new_path']}, where the file no longer is: "
                        "relocate it in Rekordbox." for c in others]
@@ -301,6 +329,8 @@ class _Planner:
             for row, cur in blocked:
                 plan.left_alone.append(f"{r['new_path']} stays where it is: Rekordbox track {row['id']} "
                                        f"now points at {cur}.")
+                plan.about_files.append(plan.left_alone[-1])
+            plan.kept_why.append([r["new_path"], RB_MOVED])
             return
         plan.files_back.append([r["new_path"], r["old_path"]])
         if reverse:
