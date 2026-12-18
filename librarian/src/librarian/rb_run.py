@@ -17,14 +17,16 @@ from __future__ import annotations
 import contextlib
 import fcntl
 import hashlib
+import json
 import os
+import re
 import threading
 import time
 import unicodedata
 from pathlib import Path
 
 from . import rb_db, rb_undo
-from .journal import APPLIED, DONE, REVERTED, UNDONE, Journal, list_runs, load_journal, write_journal
+from .journal import APPLIED, DONE, PENDING, REVERTED, UNDONE, Journal, list_runs, load_journal, write_journal
 from .paths import db_runs_dir
 from .rb_db import OUT_NOT_SWAPPED, OUT_SWAPPED, OUT_UNDO_PARTIAL, DbRun, Relink, fold
 from .rb_probes import Probes, real_probes
@@ -346,6 +348,75 @@ def _sentence(text: str) -> str:
     return text if text.endswith((".", "!", "?")) else text + "."
 
 
+_UNDO_DIR = re.compile(r"undo-[0-9]+")
+
+
+def forget_unused_backup(journal: Journal, folder: Path, live_db: Path, *,
+                         undo_started: list[str] | None = None) -> str | None:
+    """W5a: a run (or an undo) refused before it changed anything removes what it made.
+
+    ``folder`` is the folder it made for itself: the run's own folder (a run) or the
+    undo's "undo-N" folder inside it (an undo). ``undo_started`` is, for an undo, the
+    run's action statuses when the undo began; None for a run.
+
+    It reads the disk itself before removing anything, so it can never run after a file
+    moved or an action was recorded as done: a run's journal must not exist yet (the
+    journal is always written before the first file moves) and every action must still
+    be pending; an undo must find the run's journal as it was when the undo began, with
+    no undo recorded in this folder. Then only the backup files ``backup`` writes, by
+    their exact names, each after its SHA-256 proves it equals the live file it was
+    copied from, then the folders with ``os.rmdir`` (which fails on a folder that is not
+    empty). Never a recursive delete. Returns None when nothing is left, else the
+    sentence that names the folder kept, whole."""
+    folder = Path(folder)
+    kept = f"The backup it made of your Rekordbox library is kept in {folder}."
+    jfile = Path(journal.run_dir) / "journal.json"
+    try:
+        if undo_started is None:
+            if (fold(folder) != fold(journal.run_dir) or os.path.lexists(jfile)
+                    or any(a.status != PENDING or a.copy is not None for a in journal.actions)
+                    or any(t.status != PENDING for t in journal.tag_edits)):
+                return kept
+        else:
+            if fold(folder.parent) != fold(journal.run_dir) or not _UNDO_DIR.fullmatch(folder.name):
+                return kept
+            on_disk = load_journal(Path(journal.run_dir))
+            undos = (on_disk.rekordbox_db or {}).get("undos") or []
+            if ([a.status for a in on_disk.actions] != undo_started
+                    or [a.status for a in journal.actions] != undo_started
+                    or on_disk.status == UNDONE or any(fold(folder) in fold(json.dumps(u)) for u in undos)):
+                return kept
+        if not folder.is_dir() or folder.is_symlink():
+            return None if not os.path.lexists(folder) else kept
+        backup_dir = folder / rb_db.BACKUP_DIR
+        made = {Path(live_db).name: Path(live_db), rb_db.XML_NAME: Path(live_db).with_name(rb_db.XML_NAME)}
+        names = set(os.listdir(folder))
+        if names - {rb_db.BACKUP_DIR}:
+            return kept
+        files: list[Path] = []
+        if names:
+            if backup_dir.is_symlink() or not backup_dir.is_dir():
+                return kept
+            for name in os.listdir(backup_dir):
+                p = backup_dir / name
+                if (name not in made or p.is_symlink() or not p.is_file() or not made[name].is_file()
+                        or rb_db.sha256_file(p) != rb_db.sha256_file(made[name])):
+                    return kept
+                files.append(p)
+    except (OSError, ValueError, KeyError, TypeError):
+        return kept
+    removed = False
+    try:
+        for p in files:
+            os.unlink(p)
+            removed = True
+        for d in ([backup_dir] if names else []) + [folder]:
+            os.rmdir(d)
+    except OSError:  # something appeared meanwhile: what is left stays
+        return f"The folder it made is kept in {folder}." if removed else kept
+    return None
+
+
 def _free_undo_dir(run_dir: Path) -> Path:
     n = 1
     while (run_dir / f"undo-{n}").exists():
@@ -399,6 +470,7 @@ def undo_db(journal: Journal, runs_dir: Path, *, move_back, live: Path | None = 
     found = rb_db.live_refusals(live_db, probes, backup_dir=journal.run_dir)
     if found:
         raise _engine_error(str(found[0]))
+    started = [a.status for a in journal.actions]  # W5a: what a refusal must find unchanged
     undo_dir = _free_undo_dir(journal.run_dir)
     undo_dir.mkdir()
     idx = len(undos)
@@ -424,11 +496,13 @@ def undo_db(journal: Journal, runs_dir: Path, *, move_back, live: Path | None = 
         run.section["undo_plan"] = plan.to_dict()
     except Exception as exc:
         run.close()
-        del undos[idx:]  # a refusal, never an undo-partial (its backup copy is kept, W5)
+        del undos[idx:]  # a refusal, never an undo-partial
         write_journal(journal)
+        kept = forget_unused_backup(journal, undo_dir, live_db, undo_started=started)  # W5a
         cause = _sentence(str(exc))
         tail = "" if "nothing was changed" in cause.lower() else " Nothing was changed."
-        raise _engine_error(f"The undo of run {journal.run_id} did not start: {cause}{tail}") from exc
+        raise _engine_error(f"The undo of run {journal.run_id} did not start: {cause}{tail}"
+                            + (f" {kept}" if kept else "")) from exc
     try:
         moved = move_back(plan.files_back)  # the files this undo moved away from a place
         run.verify(moved=plan.files_back if moved is None else moved)

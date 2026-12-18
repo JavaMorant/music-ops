@@ -638,14 +638,16 @@ def _apply_plan(plan: Plan, runs_dir: Path, *, backup: bool, full_backup: bool, 
     if db is not None:
         # W9: the database backup and its proof, guard d and e (read on the backup), the
         # scratch copy and the edits on it all come before the journal. A refusal here
-        # has changed nothing (the backup copy is kept: backups are never pruned, W5).
+        # has changed nothing, so what it made goes, each backup file proved equal to the
+        # live file first (W5a); when that cannot be proved, the refusal says where it is.
         try:
             db.begin(journal)
         except BaseException as exc:
             db.close()
             if not isinstance(exc, Exception):
                 raise
-            raise EngineError(str(exc)) from exc
+            kept = rb_run.forget_unused_backup(journal, run_dir, db.live)
+            raise EngineError(str(exc) + (f" {kept}" if kept else "")) from exc
 
     # Journal before anything moves: the run is recorded on disk before we copy or
     # move a single file, so even a crash during backup leaves an auditable run
@@ -653,10 +655,13 @@ def _apply_plan(plan: Plan, runs_dir: Path, *, backup: bool, full_backup: bool, 
     try:
         write_journal(journal)
     except OSError as exc:  # nothing has moved: the drive of the runs folder went away, or it is read-only
+        kept = None
         if db is not None:
             db.close()
+            kept = rb_run.forget_unused_backup(journal, run_dir, db.live)  # W5a (kept when it cannot prove it)
         raise EngineError(f"The run could not be recorded in {runs_dir} ({exc.strerror or exc}), so nothing was "
-                          "changed. If that folder is on a drive, check that it is plugged in.") from exc
+                          "changed. If that folder is on a drive, check that it is plugged in."
+                          + (f" {kept}" if kept else "")) from exc
 
     # Past this point the run exists on disk and actions may execute, so any
     # failure is a PARTIAL apply (recover with `undo`), never "nothing changed".

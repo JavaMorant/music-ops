@@ -198,6 +198,21 @@ ALLOWED: dict[tuple[str, str, str], tuple[int, str]] = {
         "removes a leftover swap temp file (W10) only when it sits in master.db's "
         "folder and its name starts '.librarian-swap-'; never master.db or audio",
     ),
+    # W5a (rb-writer rulings, version 5): the one place a refused run's backup goes, read
+    # 18 Dec 2026. Not pruning: that backup guards a change that never happened.
+    ("rb_run.py", "forget_unused_backup", "os.unlink"): (
+        1,
+        "W5a: a run or undo refused before it changed anything (its journal not written, or "
+        "the run's journal as it was when the undo began) removes only its own backup files "
+        "by their exact names (master.db, masterPlaylists6.xml in rekordbox-db), each after "
+        "its SHA-256 equals the live file's; a failed proof keeps everything",
+    ),
+    ("rb_run.py", "forget_unused_backup", "os.rmdir"): (
+        1,
+        "W5a: then the folders that run or undo made (rekordbox-db, then the run's or the "
+        "undo-N folder) with rmdir, which fails on a folder that is not empty; never a "
+        "recursive delete",
+    ),
     ("pulse_usb.py", "stick_copy", "shutil.copyfile"): (
         1,
         "copies a stick's database file INTO a fresh mkdtemp folder (W1 stick reads on "
@@ -252,6 +267,14 @@ def test_allow_list_has_reasons_and_no_overlap():
     assert not set(ALLOWED) & set(KNOWN_UNSAFE)
     for key, (n, reason) in {**ALLOWED, **KNOWN_UNSAFE}.items():
         assert n >= 1 and len(reason) > 20, key
+
+
+def test_w5a_is_one_call_site_listed_with_its_ruling():
+    """W5a: the removal of a refused run's backup lives in one function, listed by name."""
+    w5a = {k for k, (_, why) in ALLOWED.items() if why.startswith("W5a")}
+    assert {(m, f) for m, f, _ in w5a} == {("rb_run.py", "forget_unused_backup")}
+    assert {c for _, _, c in w5a} == {"os.unlink", "os.rmdir"}
+    assert not [k for k in package_sites() if k[2] in ("os.rmdir", ".rmdir()", "os.unlink") and k not in w5a]
 
 
 def test_no_module_imports_a_delete_primitive_by_name():
