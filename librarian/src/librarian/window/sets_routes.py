@@ -117,16 +117,14 @@ def install_sets(app: FastAPI, ctx) -> None:
             if all(w in text for w in words):
                 c = pool.candidate(e.id)
                 why = None if c is not None else pool.why.get(rec.id)
-                if why == S.SP.LENGTH:
-                    why = None  # a must-play is never left out for its length
+                if why == S.SP.LENGTH:  # a must-play is never left out for its length
+                    why = pool.after_length.get(rec.id)
                 out.append({"id": e.id, "title": e.title or e.path.rsplit("/", 1)[-1], "artist": e.artist or "",
                             "tempo": e.tempo, "key": e.key, "genre": c.genre if c is not None else (e.genre or ""),
                             "length": e.length or None, "plays": rec.plays,
                             "problem": S.SP.reason_words(why, n=1) if why else None})
-                if len(out) >= SEARCH_LIMIT:
-                    break
         out.sort(key=lambda r: (r["problem"] is not None, -(r["plays"] or 0), (r["artist"] or "").casefold()))
-        return {"results": out}
+        return {"results": out[:SEARCH_LIMIT]}
 
     @app.get("/api/sets/{draft_id}")
     def sets_one(draft_id: str) -> dict:

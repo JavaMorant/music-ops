@@ -6,8 +6,8 @@ entry ID. Where: inside a top-level playlist folder named "Sets" when he has one
 otherwise at the top level. The name must be new there (two sets are never merged).
 Before the run every track's file must be on this Mac (a stat, never a read); the
 guard's status sits next to the button. The run shows on Runs. Undo takes the
-tracks back out of the playlist; the playlist stays, empty, and the words say he
-can delete it in Rekordbox.
+tracks back out of the playlist; the playlist stays, and the words say what is in it
+now and that he can delete it in Rekordbox.
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ import os
 import stat
 import time
 import unicodedata
+from pathlib import Path
 
 from ..engine import DbSwapError, EngineError, PartialApplyError, apply_plan
 from ..journal import load_journal, new_run_id
@@ -183,7 +184,7 @@ def write_view(ctx, d, pool, *, guard: dict | None = None) -> dict:
     if out["name_refusal"] and d.written and _same_name(d.written.get("playlist", ""), d.name):
         st = (written_state(ctx, d) or {}).get("status")
         out["name_refusal"] = (
-            f'The empty playlist "{d.name}" that Undo left is still in Rekordbox. Delete it there, then reload this '
+            f'The playlist "{d.name}" that Undo left is still in Rekordbox. Delete it there, then reload this '
             "page; or give this set another name." if st == "undone" else
             f'This set is in Rekordbox already, as "{d.name}". To write it again, give it another name.')
     if not out["name_refusal"]:
@@ -329,9 +330,9 @@ def set_run_words(j, what: str, rb: str | None, status: str) -> tuple[str, str |
     if j.status == "undone" and last.get("outcome") == "swapped":
         status = "Undone."
         out, already = _undo_counts(j)
-        rb = (f'Undo took {_plural(out, "track")} back out of the playlist'
-              + (f" ({already} you had already taken out yourself)" if already else "")
-              + f'; the playlist "{name}" stays in Rekordbox, empty: delete it there if you want.')
+        rb = (f'Undo took {_plural(out, "track")} back out of the playlist "{name}"'
+              + (f" ({already} {'was' if already == 1 else 'were'} already out of it)" if already else "")
+              + ("." if merged else f". {UNDO_LEAVES}"))
     elif db.get("outcome") == "swapped" and rb:
         rb = (f'Rekordbox was updated: the playlist "{name}" was made {place}, with its tracks in order.'
               if not merged else
@@ -340,9 +341,32 @@ def set_run_words(j, what: str, rb: str | None, status: str) -> tuple[str, str |
     return what, rb, status
 
 
+UNDO_LEAVES = "Undo never deletes a playlist: if it is still in Rekordbox, delete it there if you want."
+
+
+def _playlist_now(j, playlist_id) -> tuple[bool, int] | None:
+    """After an undo: is the set's playlist still in Rekordbox, and how many tracks are in
+    it? Read from a snapshot of the library the run changed (G4); None when it cannot be read."""
+    from .. import rb_db
+
+    live = (j.rekordbox_db or {}).get("live_db")
+    if not live or playlist_id in (None, ""):
+        return None
+    try:
+        with rb_db.snapshot(Path(live)) as snap:
+            alive = "coalesce(rb_local_deleted, 0) = 0"
+            if not snap.query(f"SELECT ID FROM djmdPlaylist WHERE ID = ? AND {alive}", (str(playlist_id),)):
+                return False, 0
+            n = snap.query(f"SELECT count(*) FROM djmdSongPlaylist WHERE PlaylistID = ? AND {alive}",
+                           (str(playlist_id),))[0][0]
+            return True, int(n)
+    except Exception:
+        return None
+
+
 def set_undo_words(j, msg: str, notes: list) -> tuple[str, list]:
-    """What Undo says for a set written into Rekordbox (U2: from what the undo recorded),
-    else ``msg`` and ``notes`` as given."""
+    """What Undo says for a set written into Rekordbox (U2: from what the undo recorded and
+    what is in Rekordbox now), else ``msg`` and ``notes`` as given."""
     found = _set_records(j)
     if found is None:
         return msg, notes
@@ -354,8 +378,18 @@ def set_undo_words(j, msg: str, notes: list) -> tuple[str, list]:
     out, already = _undo_counts(j)
     msg = f'Undone: {_plural(out, "track")} taken back out of the playlist "{name}" in Rekordbox.'
     if already:
-        msg += f" {_plural(already, 'track')} you had already taken out yourself."
-    if made.get("created"):
+        msg += f" {_plural(already, 'track')} {'was' if already == 1 else 'were'} already out of it."
+    now = _playlist_now(j, made.get("playlist_id"))
+    if now is None:
+        msg += " " + UNDO_LEAVES
+    elif not now[0]:
+        msg += " The playlist itself is no longer in Rekordbox."
+    elif not made.get("created"):
+        msg += f" The playlist keeps the {_plural(now[1], 'track')} it held before."
+    elif now[1]:
+        msg += (f" The playlist itself stays, with the {_plural(now[1], 'track')} you added to it yourself in "
+                "Rekordbox.")
+    else:
         msg += " The playlist itself stays, empty: delete it in Rekordbox if you want (right-click it, then Delete)."
     return msg, []
 
@@ -375,14 +409,29 @@ def written_state(ctx, d) -> dict | None:
     if status not in (None, "undone") and w.get("merged"):
         words = MERGED.format(name=w["playlist"])
     elif status == "undone":
-        words = (f'Taken back out of Rekordbox by Undo. The playlist "{w["playlist"]}" stays there, empty: delete it '
-                 "in Rekordbox if you want.")
+        words = f'Taken back out of the playlist "{w["playlist"]}" in Rekordbox by Undo. ' + (
+            UNDO_LEAVES if not w.get("merged") else "What it held before stays.")
     elif status is None:
         words = f'Written into Rekordbox as "{w["playlist"]}" ({w["where"]}). Plug in your library to see its run.'
     else:
         words = (f'Written into Rekordbox as "{w["playlist"]}" {w["where"]}, with '
                  f'{_plural(w.get("tracks") or 0, "track")}. Open Rekordbox to play it.')
-    return {**w, "status": status, "words": words}
+    undo_here, undo_words = False, None
+    if status not in (None, "undone"):
+        # Undo is offered here only when this run is the newest one that is not undone (G8);
+        # otherwise the page says where to go, never "that one".
+        try:
+            from .routes import list_window_runs
+
+            runs = list_window_runs(ctx, settle=False)["runs"]
+            newest = next((r for r in runs if r["undoable"]), None)
+            undo_here = newest is not None and newest["run_id"] == w["run_id"]
+        except Exception:
+            undo_here = False
+        if not undo_here:
+            undo_words = ("Other changes were made after this set, so it cannot be undone from here. Undo the newer "
+                          "runs first, newest first, on the Runs page.")
+    return {**w, "status": status, "words": words, "undo_here": undo_here, "undo_words": undo_words}
 
 
 __all__ = ["write_view", "write_job", "set_run_words", "set_undo_words", "written_state", "where",

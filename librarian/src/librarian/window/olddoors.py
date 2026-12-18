@@ -5,7 +5,7 @@ window replaces is closed here: its routes are taken out of the app (so their
 code can never run from the window: no USB stick is read, nothing is written
 under the old personal DJ folder) and every address under them answers 410 with
 a plain sentence that says where to go instead. The page itself answers 410 with
-a small page in the window's look.
+a small page in the window's look, under any spelling of its address.
 
 Call ``close_old_door`` from a page's ``install_*`` function, which runs after
 ``webapp.app`` has registered the old routes and before the static pages are mounted.
@@ -56,3 +56,25 @@ def close_old_door(app: FastAPI, *, page: str, api_prefix: str, sentence: str, n
         return HTMLResponse(body, status_code=GONE)
 
     app.add_api_route(page, refuse_page, methods=["GET"], include_in_schema=False)
+    _refuse_any_spelling(app, page, body)
+
+
+def _refuse_any_spelling(app: FastAPI, page: str, body: str) -> None:
+    """The static pages are served from a disk that ignores case, so ``/Pulse.html`` or
+    ``/pulse.html/`` would still load the old page: refuse every spelling of a closed page."""
+    closed = getattr(app.state, "closed_pages", None)
+    if closed is None:
+        closed = app.state.closed_pages = {}
+
+        from ..webapp.security import check_request
+
+        @app.middleware("http")
+        async def closed_page_any_spelling(request, call_next):
+            got = closed.get(request.url.path.rstrip("/").casefold())
+            if got is not None and request.method in ("GET", "HEAD"):
+                refusal = check_request(request.headers)  # G3 first: this runs in front of the guard
+                if refusal is not None:
+                    return JSONResponse(status_code=403, content={"detail": refusal})
+                return HTMLResponse(got, status_code=GONE)
+            return await call_next(request)
+    closed[page.rstrip("/").casefold()] = body

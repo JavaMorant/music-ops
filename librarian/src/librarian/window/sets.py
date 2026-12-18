@@ -111,6 +111,7 @@ class SetStore:
         self.files: dict[str, Path] = {}
         self.busy: set[str] = set()      # drafts a job is working on
         self.problems: list[str] = []
+        self.unreadable: set[str] = set()  # file names (case folded) of saved sets that could not be read
         self._loaded = False
 
     def load(self) -> None:
@@ -126,6 +127,7 @@ class SetStore:
                 except (OSError, ValueError, TypeError) as exc:
                     self.problems.append(f"The saved set {p.name} could not be read ({type(exc).__name__}); "
                                          "it was left as it is.")
+                    self.unreadable.add(p.name.casefold())
                     continue
                 self.drafts[d.id] = d
                 self.files[d.id] = p
@@ -139,8 +141,11 @@ class SetStore:
         return self.drafts.get(str(draft_id))
 
     def name_taken(self, name: str, *, but: str | None = None) -> bool:
+        """Another set has this name, or a saved set that could not be read has its file name."""
+        self.load()
         key = file_name(name).casefold()
-        return any(file_name(d.name).casefold() == key for d in self.drafts.values() if d.id != but)
+        return key in self.unreadable or any(file_name(d.name).casefold() == key
+                                             for d in self.drafts.values() if d.id != but)
 
     def new(self, name: str | None = None) -> Draft:
         with self.lock:
@@ -161,6 +166,9 @@ class SetStore:
             self.dir.mkdir(parents=True, exist_ok=True)
             target = self.dir / file_name(d.name)
             old = self.files.get(d.id)
+            if target.name.casefold() != (old.name.casefold() if old is not None else None) and (
+                    target.name.casefold() in self.unreadable or self.name_taken(d.name, but=d.id)):
+                raise SetError(f'You already have a set named "{d.name}". Choose another name.')
             if old is not None and old != target and old.exists() and not target.exists():
                 os.replace(old, target)
             tmp = target.with_name(f".{target.name}.{os.getpid()}.tmp")
@@ -172,12 +180,17 @@ class SetStore:
 
 # --- the pool for a draft -----------------------------------------------------------------------
 class PoolCache:
-    """One pool per Rekordbox read, library, source folders and must-plays."""
+    """One pool per Rekordbox read, library and source folders, built once without
+    must-plays; a set's must-plays are put on top of it (``setpool.with_must``), so moving
+    between routes with and without must-plays never builds it again."""
+
+    KEEP = 8  # pools with must-plays kept at once
 
     def __init__(self) -> None:
         self.lock = threading.Lock()
         self.key = None
         self.pool: SP.Pool | None = None
+        self.musts: dict[tuple, SP.Pool] = {}
 
     def get(self, ctx, must=()) -> SP.Pool:
         facts = ctx.facts.current()
@@ -188,16 +201,23 @@ class PoolCache:
         if pf is None:
             raise SetError(NO_PLAYS)
         key = (id(facts), facts.read_at, str(ctx.library), tuple(str(s) for s in ctx.settings.sources),
-               ctx.settings.genre_folder, tuple(sorted(str(m) for m in must)))
+               ctx.settings.genre_folder)
+        mkey = tuple(sorted({str(m) for m in must}))
         with self.lock:
-            if self.key == key and self.pool is not None:
+            if self.key != key or self.pool is None:
+                genres, _note = SP.his_set_genres(facts, ctx.settings.genre_folder, ctx.library,
+                                                  [e.path for e in pf.entries.values()])
+                self.pool = SP.build_pool(pf, facts, library=ctx.library, sources=ctx.settings.sources,
+                                          genres=genres)
+                self.key, self.musts = key, {}
+            if not mkey:
                 return self.pool
-            genres, _note = SP.his_set_genres(facts, ctx.settings.genre_folder, ctx.library,
-                                              [e.path for e in pf.entries.values()])
-            pool = SP.build_pool(pf, facts, library=ctx.library, sources=ctx.settings.sources, genres=genres,
-                                 must=must)
-            self.key, self.pool = key, pool
-            return pool
+            got = self.musts.get(mkey)
+            if got is None:
+                if len(self.musts) >= self.KEEP:
+                    self.musts.clear()
+                got = self.musts[mkey] = SP.with_must(self.pool, mkey)
+            return got
 
 
 # --- the words (G10) ----------------------------------------------------------------------------
@@ -280,10 +300,13 @@ def propose(d: Draft, pool: SP.Pool, *, again: bool, step=None, pf=None) -> dict
     spec = spec_of(d)
     n = spec.n_slots()
     pinned: dict[int, str] = {}
+    locked_gone = []
     for i, p in enumerate(d.places):
         c = pool.candidate(p["id"]) if p.get("locked") else None
         if c is not None:
             pinned[i] = c.entry_id
+        elif p.get("locked"):
+            locked_gone.append(p["id"])
     must = []
     for m in d.must:
         c = pool.candidate(m)
@@ -304,6 +327,11 @@ def propose(d: Draft, pool: SP.Pool, *, again: bool, step=None, pf=None) -> dict
                 for s in plan.slots]
     d.seen = sorted(set(d.seen) | {p["id"] for p in d.places if not p["locked"] and not p["must"]})
     notes = []
+    for p in locked_gone:
+        rec = pf.folded().of.get(str(p)) if pf is not None else None
+        why = pool.why.get(rec or "", SP.GONE)
+        notes.append(f"Locked track {_title_of(pool, pf, p)} cannot be used now: {SP.reason_words(why, n=1)}. "
+                     "Another track took its place.")
     for m in d.must:
         why = pool.must_missing.get(str(m))
         if why:
@@ -434,6 +462,8 @@ def swap(d: Draft, pool: SP.Pool, i: int, entry_id: str, to: str) -> None:
     c = pool.candidate(to)
     if c is None or c.entry_id not in choices:
         raise SetError("That track cannot go in this place now. Reload the page and choose again.")
+    out = pool.candidate(entry_id)  # swapped out: no longer a must-play (by any of its entries)
+    d.must = [m for m in d.must if str(m) != str(entry_id) and (out is None or pool.candidate(m) is not out)]
     d.places[i] = {"id": c.entry_id, "locked": True, "must": False}
 
 

@@ -87,6 +87,13 @@ class Pool:
     must_missing: dict[str, str] = field(default_factory=dict)       # must-play entry ID -> reason
     genres: list[Genre] = field(default_factory=list)
     recordings: int = 0
+    # Built once without must-plays (the length rule is the only one a must-play changes):
+    # recordings left out only for their length, as candidates, and for those left out for
+    # their length and something else, that other reason (what a must-play is told).
+    length_only: dict[str, SetCandidate] = field(default_factory=dict, repr=False)
+    after_length: dict[str, str] = field(default_factory=dict, repr=False)
+    order: dict[int, int] = field(default_factory=dict, repr=False)   # id(candidate) -> place in the build
+    of: dict[str, str] = field(default_factory=dict, repr=False)      # entry id -> recording id
 
     def candidate(self, entry_id) -> SetCandidate | None:
         return self.by_entry.get(str(entry_id))
@@ -184,9 +191,38 @@ def build_pool(pf, facts, *, library: Path | None, sources=(), genres: list[Genr
                must=()) -> Pool:
     """The pool from the play facts (``pf``, a ``PlayFacts``) and the facts' playlists
     (``facts``). ``must`` holds the must-play entry IDs: never left out for their length."""
+    return with_must(build_base(pf, facts, library=library, sources=sources, genres=genres), must)
+
+
+def with_must(base: Pool, must=()) -> Pool:
+    """The pool for a set with these must-plays: ``base`` (built with none) plus the must-plays
+    it left out only for their length. ``base`` itself is never changed."""
+    must = {str(m) for m in must}
+    if not must:
+        return base
+    add = {id(c): c for c in base.length_only.values() if any(i in must for i in c.entries)}
+    p = Pool(candidates=sorted([*base.candidates, *add.values()], key=lambda c: base.order[id(c)]),
+             by_entry=dict(base.by_entry), follows=base.follows, left_out=Counter(base.left_out),
+             why=dict(base.why), genres=base.genres, recordings=base.recordings, length_only=base.length_only,
+             after_length=base.after_length, order=base.order, of=base.of)
+    for c in add.values():
+        for i in c.entries:
+            p.by_entry[i] = c
+        p.left_out[LENGTH] -= 1
+        p.why.pop(c.norm_key, None)
+    p.left_out = +p.left_out
+    for m in sorted(must):
+        if m in p.by_entry:
+            continue
+        rid = base.of.get(m)
+        p.must_missing[m] = (base.after_length.get(rid) or p.why.get(rid, GONE)) if rid else GONE
+    return p
+
+
+def build_base(pf, facts, *, library: Path | None, sources=(), genres: list[Genre] | None = None) -> Pool:
+    """The pool with no must-plays, keeping aside what a must-play would bring back (``with_must``)."""
     pf.locate(library, sources)
     folded = pf.folded()
-    must = {str(m) for m in must}
     genres = list(genres or [])
     per_path = Counter(norm_key(Path(e.path)) for e in pf.entries.values())
     members: list[tuple[Genre, set, str | None, str]] = []
@@ -194,21 +230,23 @@ def build_pool(pf, facts, *, library: Path | None, sources=(), genres: list[Genr
         ids = set(facts.entries.get(g.playlist, ())) if facts is not None and g.playlist else set()
         prefix = (norm_key(Path(library) / g.folder).rstrip(os.sep) + os.sep) if library and g.folder else None
         members.append((g, ids, prefix, V.norm_text(g.name)))
-    pool = Pool(follows=follows_of(pf), genres=genres, recordings=len(folded.recordings))
+    pool = Pool(follows=follows_of(pf), genres=genres, recordings=len(folded.recordings), of=dict(folded.of))
     for rec in folded.recordings.values():
         e = rec.entry
         ids = list(rec.entries)
-        is_must = any(i in must for i in ids)
         why = None
         if e.tempo is None or camelot.parse_key(e.key) is None:
             why = NO_TEMPO_KEY
-        elif not (MIN_LENGTH <= e.length <= MAX_LENGTH) and not is_must:
-            why = LENGTH
         elif e.place not in (LIBRARY, SOURCE):
             why = PLACE
         elif per_path[norm_key(Path(e.path))] > 1:
             why = TWO_ENTRIES
-        if why:
+        length_out = why != NO_TEMPO_KEY and not (MIN_LENGTH <= e.length <= MAX_LENGTH)
+        if length_out:  # the first reason that applies is the length; a must-play is told the next one
+            if why:
+                pool.after_length[rec.id] = why
+            why = LENGTH
+        if why and not (why == LENGTH and rec.id not in pool.after_length):
             pool.left_out[why] += 1
             pool.why[rec.id] = why
             continue
@@ -225,16 +263,17 @@ def build_pool(pf, facts, *, library: Path | None, sources=(), genres: list[Genr
             plays=rec.plays, entry_id=e.id, key_name=e.key, rb_genre=e.genre, song=song_of(e),
             genres=frozenset(mine), rating=e.rating, cues=e.cues, history=rec.history, place=e.place,
             entries=tuple(ids))
+        pool.order[id(c)] = len(pool.order)
+        if length_out:  # left out unless it is a must-play (with_must)
+            pool.left_out[LENGTH] += 1
+            pool.why[rec.id] = LENGTH
+            pool.length_only[rec.id] = c
+            continue
         pool.candidates.append(c)
         for i in ids:
             pool.by_entry[i] = c
-    for m in sorted(must):
-        if m in pool.by_entry:
-            continue
-        rid = folded.of.get(m)
-        pool.must_missing[m] = pool.why.get(rid, GONE) if rid else GONE
     return pool
 
 
-__all__ = ["SetCandidate", "Genre", "Pool", "build_pool", "his_set_genres", "song_of", "follows_of",
+__all__ = ["SetCandidate", "Genre", "Pool", "build_pool", "build_base", "with_must", "his_set_genres", "song_of", "follows_of",
            "reason_words", "REASONS", "NO_TEMPO_KEY", "LENGTH", "PLACE", "TWO_ENTRIES", "GONE"]

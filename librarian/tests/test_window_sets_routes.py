@@ -211,13 +211,14 @@ def test_write_into_the_sets_folder_show_it_on_runs_and_undo(tmp_path, lib, live
     pid2, parent2, entries2 = _playlist(live, "Friday")
     assert pid2 == pid and parent2 == "600" and entries2 == []
     row = client.get("/api/window/runs").json()["runs"][0]
-    assert row["status"] == "undone" and "stays in Rekordbox, empty" in row["rekordbox"]
+    assert row["status"] == "undone" and row["rekordbox"] == ('Undo took 10 tracks back out of the playlist "Friday". '
+                                                             + W.UNDO_LEAVES)
     assert row["status_words"] == "Undone."
     ws = client.get(f"/api/sets/{v['id']}").json()["written_state"]
-    assert ws["status"] == "undone" and "stays there, empty" in ws["words"]
-    # writing again under the same name is refused: the empty playlist is still there
+    assert ws["status"] == "undone" and W.UNDO_LEAVES in ws["words"]
+    # writing again under the same name is refused: the playlist is still there
     w = client.get(f"/api/sets/{v['id']}/write").json()
-    assert not w["enabled"] and w["message"].startswith('The empty playlist "Friday" that Undo left is still in')
+    assert not w["enabled"] and w["message"].startswith('The playlist "Friday" that Undo left is still in')
     client.put(f"/api/sets/{v['id']}", json={"name": "Friday again"})
     assert client.get(f"/api/sets/{v['id']}/write").json()["enabled"]
 
@@ -323,6 +324,40 @@ def test_a_write_that_found_its_playlist_already_there_is_not_called_a_success(t
     assert _rows_of(live, "700") == 1  # Undo took the set's tracks back out; the old entry stays
 
 
+def test_the_undo_words_are_true_when_he_changed_the_playlist_in_rekordbox(tmp_path, lib, live):
+    """U2: the words after an undo come from what is there, never a fixed "stays, empty"."""
+    client, ctx = _client(tmp_path / "home", lib, live)
+    v = _proposed(client, ctx)
+    res = _job(client, ctx, client.post(f"/api/sets/{v['id']}/write")).result
+    pid, _parent, entries = _playlist(live, "Friday")
+
+    def his_session(c):  # took one out and added his own track at the top
+        c.execute("DELETE FROM djmdSongPlaylist WHERE PlaylistID = ? AND ContentID = ?", (pid, entries[3]))
+        c.execute("UPDATE djmdSongPlaylist SET TrackNo = TrackNo + 1 WHERE PlaylistID = ?", (pid,))
+        ins(c, "djmdSongPlaylist", ID="his-1", PlaylistID=pid, ContentID="36", TrackNo=1, UUID="u-his",
+            rb_local_usn=99)
+    _write_db(live, his_session)
+    u = client.post("/api/window/undo", json={"run_id": res["run_id"]}).json()
+    assert _playlist(live, "Friday")[2] == ["36"]
+    assert "empty" not in u["message"] and "9 tracks taken back out" in u["message"], u
+    assert "1 track you added" in u["message"] and "1 track was already out of it" in u["message"]
+    row = client.get("/api/window/runs").json()["runs"][0]
+    assert "empty" not in row["rekordbox"]
+    ws = client.get(f"/api/sets/{v['id']}").json()["written_state"]
+    assert "empty" not in ws["words"]
+
+
+def test_the_undo_words_say_so_when_he_deleted_the_playlist(tmp_path, lib, live):
+    client, ctx = _client(tmp_path / "home", lib, live)
+    v = _proposed(client, ctx)
+    res = _job(client, ctx, client.post(f"/api/sets/{v['id']}/write")).result
+    pid = _playlist(live, "Friday")[0]
+    _write_db(live, lambda c: (c.execute("DELETE FROM djmdSongPlaylist WHERE PlaylistID = ?", (pid,)),
+                               c.execute("DELETE FROM djmdPlaylist WHERE ID = ?", (pid,))))
+    u = client.post("/api/window/undo", json={"run_id": res["run_id"]}).json()
+    assert "stays" not in u["message"] and "no longer in Rekordbox" in u["message"], u
+
+
 # --- the old door and the page (P3, G10) --------------------------------------------------------------
 OLD = [("post", "/api/setplan"), ("get", "/api/setplan/sp-12345678"), ("post", "/api/setplan/sp-12345678/reroll"),
        ("get", "/api/setplan/sp-12345678/export?fmt=xml")]
@@ -389,3 +424,44 @@ def test_the_api_says_none_of_the_engines_words(tmp_path, lib, live):
     for word in FORBIDDEN:
         assert not re.search(rf"\b{word}\b", text, re.I), word
     assert os.path.isdir(st.support_dir(tmp_path / "home") / "sets")
+
+
+def test_the_must_play_search_puts_usable_tracks_first_before_it_cuts(tmp_path, lib):
+    db = build_db(tmp_path / "rb3", xml=True)
+    c = sqlite3.connect(db)
+    for i in range(1, 31):  # thirty Rekordbox has not analysed, read before the one that can be played
+        path = lib / "House" / f"Zed - Raw {i}.mp3"
+        make_file(path, f"raw {i}".encode())
+        add_play_track(db, str(i), str(path), title=f"Raw {i}", artist="Zed", genre="House", bpm=0, key=None,
+                       length=200, conn=c)
+    path = lib / "House" / "Zed - Ready.mp3"
+    make_file(path, b"ready")
+    add_play_track(db, "99", str(path), title="Ready", artist="Zed", genre="House", bpm=124, key="Am",
+                   length=200, conn=c)
+    c.commit()
+    c.close()
+    client, _ = _client(tmp_path / "home", lib, db)
+    found = client.get("/api/sets/search", params={"q": "zed"}).json()["results"]
+    assert len(found) == 25 and found[0]["id"] == "99" and found[0]["problem"] is None
+
+
+def test_undo_is_offered_on_the_sets_page_only_for_the_newest_run(tmp_path, lib, live):
+    client, ctx = _client(tmp_path / "home", lib, live)
+    first = _proposed(client, ctx, name="First")
+    _job(client, ctx, client.post(f"/api/sets/{first['id']}/write"))
+    assert client.get(f"/api/sets/{first['id']}").json()["written_state"]["undo_here"]
+    second = _proposed(client, ctx, name="Second")
+    _job(client, ctx, client.post(f"/api/sets/{second['id']}/write"))
+    ws = client.get(f"/api/sets/{first['id']}").json()["written_state"]
+    assert not ws["undo_here"] and "Runs page" in ws["undo_words"]
+    assert client.get(f"/api/sets/{second['id']}").json()["written_state"]["undo_here"]
+
+
+def test_the_old_pages_refuse_under_any_spelling(tmp_path, lib, live):
+    client, _ = _client(tmp_path / "home", lib, live)
+    for path in ("/setplan.html", "/SETPLAN.html", "/SetPlan.html", "/setplan.html/", "/Pulse.html", "/pulse.html/",
+                 "/PULSE.HTML"):
+        r = client.get(path)
+        assert r.status_code == 410 and "This page has closed" in r.text, path
+    assert client.get("/sets.html").status_code == 200 and client.get("/History.html").status_code == 200
+    assert client.get("/Pulse.html", headers={"Host": "evil.example"}).status_code == 403

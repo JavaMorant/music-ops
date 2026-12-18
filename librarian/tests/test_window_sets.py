@@ -233,3 +233,66 @@ def test_proposing_again_with_few_tracks_changes_all_it_can_and_fills_every_plac
     assert len(second) == 10 and len(set(second) - set(first)) == 5  # the 5 House tracks not yet proposed
     S.propose(d, pool, again=True)
     assert len(d.places) == 10  # never short: earlier tracks fill what new ones cannot
+
+
+# --- after the review ---------------------------------------------------------------------------------
+def test_swapping_out_a_must_play_takes_it_off_the_must_plays():
+    facts = _facts(60)
+    pool = _pool(facts, must=["7"])
+    d = S.Draft(id="d", name="F", minutes=30, must=["7"])
+    S.propose(d, pool, again=False)
+    i = [p["id"] for p in d.places].index("7")
+    to = S.alternates(d, pool, i, "7")[0]["id"]
+    S.swap(d, pool, i, "7", to)
+    assert d.must == [] and d.places[i] == {"id": to, "locked": True, "must": False}
+    S.propose(d, pool, again=True)
+    assert "7" not in [p["id"] for p in d.places]
+
+
+def test_a_locked_track_that_cannot_be_used_any_more_is_named_when_proposing_again():
+    facts = _facts(60)
+    pool = _pool(facts)
+    d = S.Draft(id="d", name="F", minutes=30)
+    S.propose(d, pool, again=False, pf=facts.play)
+    gone = d.places[2]["id"]
+    S.lock(d, 2, gone, True)
+    facts.play.entries[gone].key = None  # after a Refresh Rekordbox has no key for it
+    facts.play._located, facts.play._folded = None, {}
+    pool = _pool(facts)
+    S.propose(d, pool, again=True, pf=facts.play)
+    assert gone not in [p["id"] for p in d.places]
+    assert any(n.startswith(f"Locked track Artist {gone} – Track {gone} cannot be used now") for n in d.notes), d.notes
+
+
+def test_a_saved_set_that_could_not_be_read_is_never_overwritten(tmp_path):
+    home = tmp_path / "home"
+    folder = support_dir(home) / "sets"
+    folder.mkdir(parents=True)
+    (folder / "Friday.json").write_text("{ not a set")
+    store = S.SetStore(home)
+    d = store.new("Friday")
+    assert d.name != "Friday" and (folder / "Friday.json").read_text() == "{ not a set"
+    other = store.new("Other")
+    other.name = "friday"
+    with pytest.raises(S.SetError):
+        store.save(other)
+    assert (folder / "Friday.json").read_text() == "{ not a set"
+
+
+def test_the_pool_is_built_once_for_routes_with_and_without_must_plays(monkeypatch):
+    short = PlayEntry(id="81", path=str(LIB / "House" / "intro.mp3"), title="Intro Skit", artist="Zed",
+                      artist_id="z", tempo=100.0, key="Am", length=40)
+    facts = _facts(30, extra=[short])
+    calls = []
+    real = SP.build_pool
+    monkeypatch.setattr(SP, "build_pool", lambda *a, **k: (calls.append(1), real(*a, **k))[1])
+    ctx = _ctx(facts, Path("/nowhere"))
+    cache = S.PoolCache()
+    plain = cache.get(ctx)
+    with_must = cache.get(ctx, must=("81",))
+    again = cache.get(ctx)
+    assert len(calls) == 1 and again is plain
+    assert plain.candidate("81") is None and plain.left_out == {SP.LENGTH: 1}
+    assert with_must.candidate("81") is not None and not with_must.left_out
+    assert with_must.must_missing == {} and len(with_must.candidates) == len(plain.candidates) + 1
+    assert cache.get(ctx, must=["81"]) is with_must
