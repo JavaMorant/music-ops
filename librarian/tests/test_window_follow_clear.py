@@ -352,8 +352,8 @@ def test_a_clear_only_preview_and_its_confirm_say_what_happens_and_the_cues_left
 
 def test_apply_leaves_out_a_copy_whose_cues_left_behind_rose_since_the_preview(files):
     """The same at unit level: a copy the preview showed leaving 1 cue behind (he ticked
-    it himself) is left out when 2 would now stay behind; one that still leaves 1 (or
-    fewer) goes ahead."""
+    it himself) is left out when 2 would now stay behind; one that still leaves 1 goes
+    ahead (fewer: see L4a below)."""
     a, b = files("dl.mp3"), files("lib.mp3", 900)
     mine = tf("20", a, cues=[HOT_A, (2, 60000, 0, "")], playlists=2)
     theirs = tf("10", b, cues=[(1, 1000, 0, "1.1Bars")])
@@ -377,6 +377,135 @@ def test_apply_leaves_out_a_copy_whose_cues_left_behind_rose_since_the_preview(f
     items, left = clear_items([("r1", a, b)], facts, lambda p: None, expect={"r1": C.PLAIN},
                               lacking={"r1": 0}, at="preview")
     assert [(i.kind, i.lacking) for i in items] == [(C.PLAIN, 2)] and left == []
+
+
+def _shown(kind, lacking=0, warn=None, *, spare=False, line=None):
+    """What a preview line promised (newmusic.ClearItem's fields clear_items holds at apply)."""
+    from types import SimpleNamespace
+
+    return SimpleNamespace(kind=kind, lacking=lacking, warn=warn, spare=spare,
+                           rekordbox=line if line is not None else C.LINE_PLAIN)
+
+
+def test_l4a_apply_leaves_out_a_copy_when_anything_its_preview_line_promised_has_changed(files):
+    """L4a: the branch, the number of cues that would stay behind (up or down) and the
+    warning are what the preview line promised; any change leaves the copy out, with a
+    sentence, and an unchanged line goes ahead."""
+    from librarian.window.newmusic import clear_items
+
+    a, b = files("dl.mp3"), files("lib.mp3", 900)
+    mine = tf("20", a, cues=[HOT_A, (2, 60000, 0, ""), (3, 90000, 0, "")], playlists=2)
+    facts = Facts({a: [mine], b: [tf("10", b, cues=[(1, 1000, 0, "1.1Bars"), (3, 90000, 0, "")])]})
+    why_size = " (Its entry cannot take your library copy: the two files are not the same size.)"
+
+    def run(shown, facts=facts, pairs=(("r1", a, b),)):
+        return clear_items(list(pairs), facts, lambda p: None, promised={"r1": shown}, at="apply")
+
+    # unchanged: 1 cue behind, the same warning
+    items, left = run(_shown(C.PLAIN, 1, C.cues_behind(1) + why_size))
+    assert [(i.kind, i.lacking) for i in items] == [(C.PLAIN, 1)] and left == []
+    # fewer than the preview showed
+    items, left = run(_shown(C.PLAIN, 2, C.cues_behind(2) + why_size))
+    assert items == [] and left == [(a, "Since the preview, its Rekordbox entry has 1 cue that the copy that stays "
+                                        "does not have, not 2 as the preview said, so this copy was not cleared. "
+                                        "Build the preview again to see it.")]
+    # none any more: the warning went away
+    gone = Facts({a: [mine], b: [tf("10", b, cues=[(1, 1000, 0, "1.1Bars"), (2, 60000, 0, ""),
+                                                   (3, 90000, 0, "")])]})
+    items, left = run(_shown(C.PLAIN, 1, C.cues_behind(1) + why_size), facts=gone)
+    assert items == [] and left == [(a, "Since the preview, no cue of its Rekordbox entry would stay behind any more, "
+                                        "not 1 as the preview said, so this copy was not cleared. Build the preview "
+                                        "again to see it.")]
+    # the same count, another warning: his library copy is now the same size, its audio cannot be told
+    b.write_bytes(b"x" * 1000)
+    items, left = run(_shown(C.PLAIN, 1, C.cues_behind(1) + why_size))
+    assert items == [] and left == [(a, "Since the preview, the reason its entry cannot take your library copy has "
+                                        "changed (now: the audio of the two files could not be compared), so this "
+                                        "copy was not cleared. Build the preview again to see it.")]
+
+
+def test_l4a_a_take_whose_library_copy_entry_appeared_or_went_is_left_out(files):
+    from librarian.window.newmusic import clear_items
+
+    a, b = files("dl.mp3"), files("lib.mp3")
+    mine = tf("20", a, cues=[HOT_A], playlists=2)
+    same = lambda p: ident()  # noqa: E731
+    take = lambda spare: _shown(C.TAKE, spare=spare, line="(the TAKE line)")  # noqa: E731
+    items, left = clear_items([("r1", a, b)], Facts({a: [mine], b: [tf("10", b)]}), same,
+                              promised={"r1": take(False)}, at="apply")
+    assert items == [] and left == [(a, "Since the preview, your library copy has a Rekordbox entry of its own, so "
+                                        "what happens to the entries is not what the preview said, and this copy was "
+                                        "not cleared. Build the preview again to see it.")]
+    items, left = clear_items([("r1", a, b)], Facts({a: [mine]}), same, promised={"r1": take(True)}, at="apply")
+    assert items == [] and left == [(a, "Since the preview, your library copy's own Rekordbox entry has gone, so "
+                                        "what happens to the entries is not what the preview said, and this copy was "
+                                        "not cleared. Build the preview again to see it.")]
+    items, left = clear_items([("r1", a, b)], Facts({a: [mine]}), same, promised={"r1": take(False)}, at="apply")
+    assert [i.kind for i in items] == [C.TAKE] and left == []
+
+
+def test_l4a_a_copy_whose_places_would_now_go_to_another_entry_is_left_out(files):
+    """The preview said its places go to the entry of another copy, which takes the
+    library copy; that copy is no longer in the run: they would go elsewhere now."""
+    from librarian.window.newmusic import clear_items
+
+    a1, a2, b = files("one.mp3"), files("two.mp3"), files("lib.mp3")
+    facts = Facts({a1: [tf("31", a1, playlists=1)], a2: [tf("32", a2, cues=[HOT_A], playlists=3)],
+                   b: [tf("10", b)]})
+    preview, _ = clear_items([("r1", a1, b), ("r2", a2, b)], facts, lambda p: ident())
+    shown = {i.row_id: i for i in preview}
+    assert shown["r1"].kind == C.PLAIN and "They go to the entry of the other copy" in shown["r1"].rekordbox
+    items, left = clear_items([("r1", a1, b)], facts, lambda p: ident(), promised={"r1": shown["r1"]}, at="apply")
+    assert items == [] and left == [(a1, "Since the preview, the entry its playlist places, plays, rating, My Tags "
+                                         "and history would go to has changed, so this copy was not cleared. Build "
+                                         "the preview again to see it.")]
+    items, left = clear_items([("r1", a1, b), ("r2", a2, b)], facts, lambda p: ident(), promised=shown, at="apply")
+    assert sorted(i.row_id for i in items) == ["r1", "r2"] and left == []
+
+
+def test_l4a_a_cue_he_removed_after_the_preview_leaves_the_copy_out_and_says_so(tmp_path, home, pair):
+    """The review's stale-preview steps, the other way: the preview showed 1 cue staying
+    behind (he ticked the copy himself); he then removes that cue in Rekordbox. At apply the
+    copy is left out with a sentence, and the result never says "as the preview said"."""
+    lib, live, a, b = pair
+    mp3(b, 240.1, artist="Ana Sol", title="Song", genre="House")  # not the same size: its entry cannot take it
+    client, ctx = _client(tmp_path, library=lib, live=live, home=home)
+    row = _rows(_scan(client))[SONG]
+    assert row["clear_kind"] == C.PLAIN and row["clear_warn"].startswith(C.cues_behind(1))
+    client.post(f"/api/newmusic/rows/{row['id']}/clear", json={"ticked": True})
+    p = client.post("/api/newmusic/preview").json()
+    assert [(x["lacking"], bool(x["warn"])) for x in p["clears"]] == [(1, True)]
+    c = sqlite3.connect(live)  # a Rekordbox session: he deletes the hot cue of the Downloads entry
+    c.execute("DELETE FROM djmdCue WHERE ID = 'cue-20'")
+    c.commit()
+    c.close()
+    before = _state(live)
+    r = _file(client, p["id"])
+    assert not r["ok"] and r.get("cleared", 0) == 0
+    assert {"name": SONG, "why": (
+        "Since the preview, no cue of its Rekordbox entry would stay behind any more, not 1 as the preview said, so "
+        "this copy was not cleared. Build the preview again to see it.")} in r["left_alone"]
+    assert "as the preview said" not in " ".join(r.get("notes") or [])
+    assert a.exists() and _state(live) == before
+
+
+def test_l4a_the_result_says_as_the_preview_said_only_when_that_is_so(tmp_path, home, pair):
+    from librarian.journal import load_journal
+    from librarian.window.filing import describe_filing
+
+    lib, live, a, b = pair
+    mp3(b, 240.1, artist="Ana Sol", title="Song", genre="House")
+    client, ctx = _client(tmp_path, library=lib, live=live, home=home)
+    row = _rows(_scan(client))[SONG]
+    client.post(f"/api/newmusic/rows/{row['id']}/clear", json={"ticked": True})
+    r = _file(client, client.post("/api/newmusic/preview").json()["id"])
+    assert r["ok"] and "1 cue stayed with the spare entry in the holding folder, as the preview said: cues do not " \
+                       "move." in r["notes"]
+    j = load_journal(ctx.runs_dir() / r["run_id"])
+    told = describe_filing(j, rekordbox=True, known={}, left=[], notices=[], holding=ctx.settings.holding,
+                           left_cues=1, as_previewed=False)
+    assert "1 cue stayed with the spare entry in the holding folder: cues do not move." in told["notes"]
+    assert "as the preview said" not in " ".join(told["notes"])
 
 
 def test_the_preview_leaves_out_a_take_that_no_longer_matches(tmp_path, home, pair):

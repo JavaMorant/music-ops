@@ -136,9 +136,10 @@ def revalidate_clears(ctx, clears) -> tuple[list, list[dict]]:
     """Under the apply lock: which ticked copies can still be cleared (N8), decided again
     from what Rekordbox knows now and from the audio as it is now (L2 to L4, L7: a file
     whose size or modified time has changed is read again). A copy whose decision is not
-    the preview's, or that would now leave more cues behind than the preview showed, is
-    left out with a sentence, and the rest are decided again without it, so nothing else
-    changes. Returns ``[(preview item, item now)]`` and the left out."""
+    the preview's, or whose preview line no longer holds in any other way (L4a: more or
+    fewer cues behind, another warning, another entry its places go to), is left out with
+    a sentence, and the rest are decided again without it, so nothing else changes. Returns
+    ``[(preview item, item now)]`` and the left out."""
     facts = ctx.facts.current() if ctx.facts.live_db() is not None else None
     good, left_out = [], []
     for c in clears:
@@ -156,8 +157,7 @@ def revalidate_clears(ctx, clears) -> tuple[list, list[dict]]:
             continue
         good.append(c)
     now, left = clear_items([(c.row_id, c.src, c.keep) for c in good], facts, ctx.cache().identity,
-                            expect={c.row_id: c.kind for c in good}, lacking={c.row_id: c.lacking for c in good},
-                            at="apply")
+                            promised={c.row_id: c for c in good}, at="apply")
     by = {i.row_id: i for i in now}
     left_out += [{"name": src.name, "why": why} for src, why in left]
     return [(c, by[c.row_id]) for c in good if c.row_id in by], left_out
@@ -235,12 +235,21 @@ def _shown(path: Path, home: Path | None) -> str:
         return str(path)
 
 
+def as_previewed(cleared) -> bool:
+    """L4a: every copy cleared is as its preview line said (its branch, its cues behind,
+    its warning), so the result may say "as the preview said"."""
+    return all(now.kind == c.kind and now.lacking == c.lacking and now.warn == c.warn and now.spare == c.spare
+               and now.rekordbox == c.rekordbox for c, now in cleared)
+
+
 def describe_filing(j, *, rekordbox: bool, known: dict, left: list[dict], notices: list[str],
-                    holding: Path, home: Path | None = None, left_cues: int = 0) -> dict:
+                    holding: Path, home: Path | None = None, left_cues: int = 0, as_previewed: bool = True) -> dict:
     """The result of a filing run, in plain words (N7), with the copies cleared (N8) and,
     in his terms, what moved in Rekordbox (L5): when the entry he uses moved onto his
     library copy, what followed, and once what to do with spare entries after he empties
-    the holding folder. ``left_cues``: cues he chose to leave on spare entries (L4)."""
+    the holding folder. ``left_cues``: cues he chose to leave on spare entries (L4);
+    ``as_previewed``: whether every line went as the preview said (L4a), the only case in
+    which the result says so."""
     done = [e for e in j.actions if e.action.kind == COPY_IN and e.status == DONE]
     cleared = [e for e in j.actions if e.action.kind == HOLD and e.status == DONE]
     folders = Counter(e.action.dest.parent.name for e in done)
@@ -295,7 +304,7 @@ def describe_filing(j, *, rekordbox: bool, known: dict, left: list[dict], notice
         if left_cues:
             notices = list(notices) + [
                 f"{_plural(left_cues, 'cue')} stayed with the spare {'entry' if left_cues == 1 else 'entries'} in the "
-                "holding folder, as the preview said: cues do not move."]
+                f"holding folder{', as the preview said' if as_previewed else ''}: cues do not move."]
         todo = missing_todo(c)
         if todo:
             notices = list(notices) + [todo]
@@ -358,6 +367,7 @@ def _file(ctx, scan, items, h, clears=()) -> dict:
     run_id = new_run_id()
     plan = build_plan(ctx, good, known, rekordbox=rekordbox, clears=cleared, run_id=run_id)
     left_cues = sum(now.lacking for _c, now in cleared if rekordbox and now.kind == PLAIN)
+    said = as_previewed(cleared)
     h.point_of_no_return()
     if rekordbox:
         h.progress(0, len(good) + len(cleared), "Backing up your Rekordbox library and preparing its changes")
@@ -385,7 +395,7 @@ def _file(ctx, scan, items, h, clears=()) -> dict:
         return {"ok": False, "message": f"Nothing was filed and nothing was changed: {exc}", "notes": notices,
                 "finished": time.time()}
     return describe_filing(j, rekordbox=rekordbox, known=known, left=left, notices=notices,
-                           holding=ctx.settings.holding, home=ctx.home, left_cues=left_cues)
+                           holding=ctx.settings.holding, home=ctx.home, left_cues=left_cues, as_previewed=said)
 
 
 def describe_copy_ins(j) -> list[str]:

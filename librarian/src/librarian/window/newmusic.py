@@ -29,7 +29,7 @@ from ..metadata import TrackMeta
 from ..naming import target_stem
 from ..paths import AUDIO_EXTS, collision_free, norm_key
 from .libindex import Genres, LibraryIndex, file_info, genre_folder, song_key
-from .clearing import BLOCK, CLEAR_BLOCK, TAKE, decide
+from .clearing import BLOCK, CLEAR_BLOCK, TAKE, decide, fewer_behind, more_behind, not_as_shown
 from .metacache import is_cloud_only
 from .words import plain_reason
 
@@ -800,26 +800,23 @@ def _changed(was: str, d, keep: Path, at: str) -> str:
     return f"Rekordbox or the files changed since the preview, so {done}. Build the preview again."
 
 
-def _more_behind(n: int) -> str:
-    """Why a copy is left out at apply because more of its cues would now stay behind than
-    the preview showed (L4, L7)."""
-    cues = f"{n} cue" if n == 1 else f"{n} cues"
-    return (f"Since the preview, its Rekordbox entry has {cues} that the copy that stays does not have. Cues do "
-            f"not move: {'it' if n == 1 else 'they'} would stay with this entry in the holding folder, so this copy "
-            "was not cleared. Build the preview again to see it.")
-
-
 def clear_items(pairs, facts, identity=None, *, expect: dict | None = None, lacking: dict | None = None,
-                at: str = "preview", progress=lambda *a: None) -> tuple[list[ClearItem], list[tuple[Path, str]]]:
+                promised: dict | None = None, at: str = "preview",
+                progress=lambda *a: None) -> tuple[list[ClearItem], list[tuple[Path, str]]]:
     """``(row id, copy, library copy)`` ticked to be cleared -> what clearing does with each
     (``clearing.decide`` on the ticked set: L2 to L4), and ``(copy, why)`` for the ones left
     out: the Collection rule, and a copy whose decision is not the one ``expect`` (row id ->
     kind) says. At the preview only a copy that was to take its library copy is held to
-    it (L7: a pair that no longer matches is left out); at apply every change is, and so
-    is a copy that would now leave more cues behind than ``lacking`` (row id -> the
-    preview's count) says (L4: what he was shown is what he ticked). The rest are decided
-    again without the ones left out, so nothing else changes."""
+    it (L7: a pair that no longer matches is left out); at apply every change is (L4a:
+    nothing may change after the preview). ``promised`` (row id -> the preview's item) holds
+    each copy to its whole preview line: its branch, the number of cues that would stay
+    behind (more or fewer) and its warning (``clearing.not_as_shown``); ``lacking`` (row id
+    -> the preview's count) holds the count alone. The rest are decided again without the
+    ones left out, so nothing else changes."""
     expect, lacking, pairs, left = dict(expect or {}), dict(lacking or {}), list(pairs), []
+    promised = dict(promised or {})
+    for rid, shown in promised.items():
+        expect.setdefault(rid, shown.kind)
     while True:
         decided = decide(pairs, facts, identity, progress=progress)
         off = []
@@ -827,8 +824,13 @@ def clear_items(pairs, facts, identity=None, *, expect: dict | None = None, lack
             d = decided[rid]
             if rid in expect and d.kind != expect[rid] and (at == "apply" or expect[rid] == TAKE):
                 off.append((rid, src, _changed(expect[rid], d, keep, at)))
-            elif at == "apply" and rid in lacking and d.lacking > lacking[rid]:
-                off.append((rid, src, _more_behind(d.lacking)))
+            elif at == "apply" and rid in promised:
+                why = not_as_shown(d, promised[rid])
+                if why:
+                    off.append((rid, src, why))
+            elif at == "apply" and rid in lacking and d.lacking != lacking[rid]:
+                off.append((rid, src, more_behind(d.lacking) if d.lacking > lacking[rid]
+                            else fewer_behind(d.lacking, lacking[rid])))
         if not off:
             break
         left += [(src, why) for _rid, src, why in off]

@@ -89,6 +89,60 @@ def cues_behind(n: int, folder: str = "holding folder") -> str:
             f"move: they would stay with this entry in the {folder}.")
 
 
+# --- L4a: at apply, a copy whose preview line no longer holds is left out, with one of these ---------
+AGAIN = "Build the preview again to see it."
+
+
+def more_behind(n: int, *, folder: str = "holding folder", done: str = "cleared", again: str = AGAIN) -> str:
+    """More of its cues would stay behind than the preview showed."""
+    return (f"Since the preview, its Rekordbox entry has {_n(n, 'cue')} that the copy that stays does not have. Cues "
+            f"do not move: {'it' if n == 1 else 'they'} would stay with this entry in the {folder}, so this copy was "
+            f"not {done}. {again}")
+
+
+def fewer_behind(n: int, was: int, *, done: str = "cleared", again: str = AGAIN) -> str:
+    """Fewer of its cues would stay behind than the preview showed (none, or some)."""
+    now = ("no cue of its Rekordbox entry would stay behind any more" if not n
+           else f"its Rekordbox entry has {_n(n, 'cue')} that the copy that stays does not have")
+    return f"Since the preview, {now}, not {was} as the preview said, so this copy was not {done}. {again}"
+
+
+def warning_changed(d) -> str:
+    """The same number of cues would stay behind, for another reason than the preview gave."""
+    if d.why_not:
+        return (f"Since the preview, the reason its entry cannot take your library copy has changed (now: "
+                f"{d.why_not}), so this copy was not cleared. {AGAIN}")
+    return f"Since the preview, what it says about cues staying behind has changed, so this copy was not cleared. {AGAIN}"
+
+
+def spare_changed(spare: bool) -> str:
+    """A copy whose entry takes the library copy: the library copy's own entry appeared or went."""
+    what = ("your library copy has a Rekordbox entry of its own" if spare
+            else "your library copy's own Rekordbox entry has gone")
+    return (f"Since the preview, {what}, so what happens to the entries is not what the preview said, and this copy "
+            f"was not cleared. {AGAIN}")
+
+
+PLACES_CHANGED = (f"Since the preview, the entry its {EVERYTHING} would go to has changed, so this copy was not "
+                  f"cleared. {AGAIN}")
+
+
+def not_as_shown(d, shown) -> str | None:
+    """L4a: why a copy's decision now is not what its preview line promised (the branch,
+    the number of cues that would stay behind, its warning), or None when it is. ``shown``
+    has the preview item's ``kind``, ``lacking``, ``warn``, ``spare`` and ``rekordbox``
+    (its line). A change of kind is the caller's (it has its own sentences)."""
+    if d.lacking != shown.lacking:
+        return more_behind(d.lacking) if d.lacking > shown.lacking else fewer_behind(d.lacking, shown.lacking)
+    if d.warn != shown.warn:
+        return warning_changed(d)
+    if d.kind == TAKE and d.spare != shown.spare:
+        return spare_changed(d.spare)
+    if d.kind != TAKE and d.line != shown.rekordbox:
+        return PLACES_CHANGED
+    return None
+
+
 @dataclass
 class Decision:
     kind: str
@@ -289,5 +343,6 @@ def missing_todo(c: dict, folder: str = "holding folder") -> str | None:
 
 
 __all__ = ["TAKE", "PLAIN", "FILE", "BLOCK", "Decision", "decide", "uses", "cues_behind", "staying_entry",
+           "more_behind", "fewer_behind", "not_as_shown", "PLACES_CHANGED",
            "follow_counts", "moved_words", "took_words", "missing_todo",
            "CLEAR_BLOCK", "EVERYTHING", "MISSING_TODO", "LINE_PLAIN", "LINE_FILE", "LINE_NO_RB"]

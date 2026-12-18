@@ -25,8 +25,8 @@ from ..journal import DONE
 from ..model import QUARANTINE, Action, Plan
 from ..paths import QUARANTINE_DIRNAME, norm_key, quarantine_dest
 from ..rb_db import POST_SWAP_WARNING, MergeStats, MoveHistory, MoveMyTags, MovePlaces, edit_to_dict
-from .duplicates import problems
-from .clearing import follow_counts, missing_todo, moved_words
+from .duplicates import _cues_left, problems
+from .clearing import fewer_behind, follow_counts, missing_todo, more_behind, moved_words
 from .filing import _plural, guard_now, plain_cause
 from .metacache import is_cloud_only
 from .words import size_words
@@ -37,6 +37,10 @@ NO_REKORDBOX = "No Rekordbox library was found on this Mac: only the files were 
 RB_UNREADABLE = ("Rekordbox's library could not be read just now, so the app cannot tell which copies it knows. "
                  "Nothing was set aside. Press Refresh on the Home page, then try again.")
 LEFT_ALONE_SHOWN = 200
+SCAN_AGAIN = "Scan again to see it."
+COLLECTION_CHANGED = ("Since the preview, Rekordbox's Collection changed for this copy or the copy that stays, so what "
+                      "the preview said about Rekordbox is no longer what would happen, and this copy was not set "
+                      f"aside. {SCAN_AGAIN}")
 
 
 def _bad_file(path: Path) -> str | None:
@@ -54,7 +58,10 @@ def _bad_file(path: Path) -> str | None:
 def revalidate(ctx, items) -> tuple[list[tuple], list[dict]]:
     """Under the apply lock: which preview items can still be set aside, with what
     Rekordbox knows now about each copy, and why the others cannot (the Collection rule
-    again: a copy the Collection knows is never set aside for one it does not know)."""
+    again: a copy the Collection knows is never set aside for one it does not know; L4a:
+    a copy whose preview line no longer holds, because the Collection knows it or the
+    copy that stays differently now, or because more or fewer of its cues would stay
+    behind, is left out with a sentence)."""
     facts = ctx.facts.current() if ctx.facts.live_db() is not None else None
     good, left_out = [], []
     for it in items:
@@ -70,6 +77,16 @@ def revalidate(ctx, items) -> tuple[list[tuple], list[dict]]:
         if why is None and a is not None and k is None:
             why = (f"It is in your Rekordbox Collection and the copy that stays ({it.keep.name}) is not, so it was "
                    "not set aside. Add the copy that stays to Rekordbox first, or keep this one.")
+        if why is None and facts is not None:  # L4a: the preview line's branch and its cues behind
+            both = a is not None and k is not None  # the preview's line: LINE_BOTH or only the file moves
+            if both != (it.rb_track_id is not None and it.rb_keep_id is not None):
+                why = COLLECTION_CHANGED
+            else:
+                n = _cues_left(facts, it.src, it.keep) if both else 0
+                if n > it.lacking:
+                    why = more_behind(n, folder="set-aside folder", done="set aside", again=SCAN_AGAIN)
+                elif n < it.lacking:
+                    why = fewer_behind(n, it.lacking, done="set aside", again=SCAN_AGAIN)
         if why:
             left_out.append({"name": it.src.name, "why": why})
             continue

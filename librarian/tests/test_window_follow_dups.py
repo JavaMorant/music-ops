@@ -154,3 +154,75 @@ def test_a_set_aside_copy_that_is_gone_keeps_its_my_tags_with_the_copy_that_stay
     assert u["notes"] == ["Rekordbox now lists the spare entry of the copy you removed from the set-aside folder as "
                           "missing: in Rekordbox, choose File > Display All Missing Files, then Delete."]
     assert _q(live, "SELECT ContentID FROM djmdSongMyTag WHERE ID = 'mt-3'") == [("1",)]
+
+
+# --- L4a: nothing may change after the preview ------------------------------------------------------
+def _tick_amapiano(client) -> dict:
+    scan = _scan(client)
+    ids, g = _ids(scan), scan["groups"][0]
+    client.post(f"/api/duplicates/groups/{g['id']}/tick", json={"file_id": ids["Amapiano"], "ticked": True})
+    p = client.post("/api/duplicates/preview").json()
+    assert {i["file"]["folder"]: i["warn"] for i in p["items"]} == {"Amapiano": cues_behind(1, "set-aside folder"),
+                                                                     "Hip-Hop": None}
+    return p
+
+
+@pytest.mark.parametrize("session,why", [
+    ("more",
+     "Since the preview, its Rekordbox entry has 2 cues that the copy that stays does not have. Cues do not move: "
+     "they would stay with this entry in the set-aside folder, so this copy was not set aside. Scan again to see it."),
+    ("fewer",
+     "Since the preview, no cue of its Rekordbox entry would stay behind any more, not 1 as the preview said, so this "
+     "copy was not set aside. Scan again to see it."),
+])
+def test_l4a_a_copy_whose_cues_behind_changed_since_the_preview_is_not_set_aside(tmp_path, home, lib, live,
+                                                                                  session, why):
+    """L4a on Duplicates: the preview showed Amapiano's entry leaving 1 cue behind (he ticked
+    it himself). A Rekordbox session adds a cue to it, or removes that one: at apply the copy
+    is left out with a sentence; the copy whose line is unchanged is set aside, and the
+    result says "as the preview said" only of cues it did leave."""
+    client, ctx = _client(tmp_path, library=lib, live=live, home=home)
+    p = _tick_amapiano(client)
+    if session == "more":  # a Rekordbox session: hot cue C at 90 s on Amapiano's entry
+        _row(live, "djmdCue", ID="q2b", ContentID="2", InMsec=90000, Kind=3, Comment="", UUID="u2b")
+    else:  # he deletes its hot cue B
+        c = sqlite3.connect(live)
+        c.execute("DELETE FROM djmdCue WHERE ID = 'q2'")
+        c.commit()
+        c.close()
+    r = _apply(client, p["id"])
+    assert r["ok"] and r["set_aside"] == 1 and [f["folder"] for f in r["files"]] == ["Hip-Hop"]
+    assert {"name": SONG, "why": why} in r["left_alone"]
+    assert (lib / "Amapiano" / SONG).exists() and "as the preview said" not in " ".join(r["notes"])
+
+
+def test_l4a_a_copy_the_collection_knows_differently_since_the_preview_is_not_set_aside(tmp_path, home, lib, live):
+    """The branch: Hip-Hop's entry was removed from the Collection after the preview, so the
+    preview's Rekordbox line (its places move to the copy that stays) is no longer what
+    would happen."""
+    client, ctx = _client(tmp_path, library=lib, live=live, home=home)
+    _scan(client)
+    p = client.post("/api/duplicates/preview").json()
+    assert [i["file"]["folder"] for i in p["items"]] == ["Hip-Hop"]
+    c = sqlite3.connect(live)
+    for t in ("djmdSongPlaylist", "djmdSongMyTag", "djmdSongHistory"):
+        c.execute(f"DELETE FROM {t} WHERE ContentID = '3'")
+    c.execute("DELETE FROM djmdContent WHERE ID = '3'")
+    c.commit()
+    c.close()
+    j = client.post("/api/duplicates/apply", json={"preview_id": p["id"]})
+    from test_window_setaside import _wait_long
+
+    r = _wait_long(client, j.json()["id"])["result"]
+    assert not r["ok"] and (lib / "Hip-Hop" / SONG).exists()
+    assert {"name": SONG, "why": ("Since the preview, Rekordbox's Collection changed for this copy or the copy that "
+                                  "stays, so what the preview said about Rekordbox is no longer what would happen, "
+                                  "and this copy was not set aside. Scan again to see it.")} in r["left_alone"]
+
+
+def test_l4a_an_unchanged_line_is_set_aside_as_the_preview_said(tmp_path, home, lib, live):
+    client, ctx = _client(tmp_path, library=lib, live=live, home=home)
+    r = _apply(client, _tick_amapiano(client)["id"])
+    assert r["ok"] and r["set_aside"] == 2
+    assert ("1 cue stayed with the spare entry in the set-aside folder, as the preview said: cues do not move."
+            in r["notes"])
