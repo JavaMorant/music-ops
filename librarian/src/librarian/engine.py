@@ -1162,6 +1162,7 @@ def _undo_report(journal: Journal, reasons: dict[int, str], db_report: dict | No
     rows_of = {_norm(Path(r["new_path"])): {str(row["id"]) for row in r["rows"]}
                for r in section.get("edits") or [] if r["type"] in ("relink", "take_library_copy")}
     took_copy = {_norm(Path(r["new_path"])) for r in section.get("edits") or [] if r["type"] == "take_library_copy"}
+    away = {_norm(Path(p)) for p in (db_report or {}).get("entry_away") or []}  # the entry he uses is elsewhere now
     files = []
     for i, e in enumerate(journal.actions):
         a, c = e.action, e.copy or {}
@@ -1171,6 +1172,7 @@ def _undo_report(journal: Journal, reasons: dict[int, str], db_report: dict | No
         f = {"name": a.src.name, "kind": a.kind, "back": back, "src": str(a.src), "dest": str(a.dest)}
         if a.library_copy is not None:
             f["library_copy"] = str(a.library_copy)
+            f["library_copy_there"] = os.path.lexists(a.library_copy)
         if back:
             if a.kind == COPY_IN and c.get("undone"):
                 f["undone"] = c["undone"]
@@ -1182,7 +1184,8 @@ def _undo_report(journal: Journal, reasons: dict[int, str], db_report: dict | No
                 f["held"] = held if held and os.path.lexists(held) else None
             f["rb_kept"] = bool(rows_of.get(_norm(a.dest), set()) & took) and section.get("outcome") == "swapped"
             # W14.10: the entry he uses (cues, playlists, history) stays on his library copy
-            f["entry_on_library_copy"] = _norm(a.dest) in took_copy and section.get("outcome") == "swapped"
+            f["entry_on_library_copy"] = (_norm(a.dest) in took_copy and section.get("outcome") == "swapped"
+                                          and _norm(a.dest) not in away)
         files.append(f)
     about = set((db_report or {}).get("about_files") or [])
     notes = [n for n in (db_report or {}).get("left_alone") or [] if n not in about]

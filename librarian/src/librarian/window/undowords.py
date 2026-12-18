@@ -104,6 +104,12 @@ def _stayed_line(f: dict, *, library, home, linked: bool = False) -> dict:
             why = f"It is no longer in {folder}: the folder was emptied, or the file was moved."
             todo = (f"Nothing to do if you emptied the folder on purpose: {other} is still "
                     f"{'there' if kind == HOLD else 'in your library'}.")
+            if f.get("library_copy") and f.get("library_copy_there") is False:  # recorded at the undo (U2)
+                lib = Path(f["library_copy"]).name
+                todo = (f"Your library copy ({lib}) is no longer in your library either"
+                        + (", so Rekordbox shows the entry you use as missing: put your library copy back where it "
+                           "was, or in Rekordbox use Relocate on that track." if f.get("entry_on_library_copy")
+                           else ". Put it back where it was if you still want it."))
         else:
             why, todo = "It is no longer where this run put it.", "Find it in Finder if you need it."
     else:
@@ -129,7 +135,7 @@ def _stayed_line(f: dict, *, library, home, linked: bool = False) -> dict:
         lib = Path(f.get("library_copy") or "").name or "your library copy"
         why += (f" In Rekordbox, the entry you use stays on your library copy ({lib}) with its cues, playlist "
                 "places, plays, rating, My Tags and history.")
-    elif f.get("rb_kept"):
+    elif f.get("rb_kept") and not f.get("library_copy"):  # (an edit 10's entry he pointed elsewhere: nothing to add)
         why += f" In Rekordbox, its {_what_follows(linked)} stay with {other}."
     return {"name": f["name"], "back": False, "where": where, "why": why, "todo": todo}
 
@@ -212,6 +218,19 @@ def _spare_places(j) -> set[str]:
     return out
 
 
+def _rows_back(j) -> set[str]:
+    """The Rekordbox rows an undo of this run pointed back at their old places (its
+    journaled reversals, from the undos that were swapped)."""
+    out: set[str] = set()
+    for u in (j.rekordbox_db or {}).get("undos") or []:
+        if u.get("outcome") != "swapped":
+            continue
+        for rev in u.get("reversals") or []:
+            if rev.get("type") == "relink_rows":
+                out.update(str(row["id"]) for row in rev.get("rows") or [])
+    return out
+
+
 def notes(j) -> list[str]:
     """The sentences that are not about one file: tracks a filing added that stay in the
     Collection, the entries he uses that went back with their copies (W14.10), what to do
@@ -228,14 +247,24 @@ def notes(j) -> list[str]:
                    f"{'its original' if added == 1 else 'their originals'} again; remove "
                    f"{'it' if added == 1 else 'them'} inside Rekordbox if you want.")
     spare = _spare_places(j)
-    took = [f for f in rep["files"] if f["back"] and f.get("library_copy")]
-    if took and rep["rekordbox"]["reversed"]:
-        n = len(took)
-        own = sum(1 for f in took if norm_key(Path(f["dest"])) in spare)
-        out.append(f"The Rekordbox {'entry' if n == 1 else 'entries'} you use went back with "
-                   f"{'its copy' if n == 1 else 'their copies'}"
-                   + (f"; {'your library copy has its' if own == 1 else f'{own} library copies have their'} own "
-                      "entry back" if own else "") + ".")
+    takes = {norm_key(Path(r["new_path"])): r for r in (j.rekordbox_db or {}).get("edits") or []
+             if r["type"] == "take_library_copy"}
+    took = [takes[norm_key(Path(f["dest"]))] for f in rep["files"]
+            if f["back"] and f.get("library_copy") and norm_key(Path(f["dest"])) in takes]
+    if took and rep["rekordbox"]["reversed"]:  # only the rows the undo itself pointed back (U2)
+        back = _rows_back(j)
+        n = sum(1 for r in took if str(r["moved_id"]) in back)
+        own = sum(1 for r in took if any(str(i) in back for i in r.get("spare_ids") or []))
+        said = []
+        if n:
+            said.append(f"the Rekordbox {'entry' if n == 1 else 'entries'} you use went back with "
+                        f"{'its copy' if n == 1 else 'their copies'}")
+        if own:
+            said.append(f"{'your library copy has its' if own == 1 else f'{own} library copies have their'} own "
+                        f"{'entry' if own == 1 else 'entries'} back")
+        if said:
+            text = "; ".join(said) + "."
+            out.append(text[0].upper() + text[1:])
     gone = [f for f in rep["files"] if not f["back"] and f.get("reason") == GONE and f["kind"] in FOLDER
             and rep["rekordbox"]["changed_by_run"] and norm_key(Path(f["dest"])) in spare]
     if gone:

@@ -411,3 +411,78 @@ def test_the_undo_words_when_his_library_copy_has_gone_since(tmp_path, home, pai
                                   "was not put back")
     assert "use Relocate on that track" in line["todo"]
     assert _state(live) == after
+
+
+# --- the words after an undo, after a Rekordbox session (U2: true to what the undo did) ----------
+def _cleared_then(tmp_path, home, pair, session):
+    """Clear the pair (the entry he uses, 20, takes the library copy; the library copy's own
+    entry, 10, goes into the holding folder as the spare), let ``session`` change things
+    as he might, then undo. Returns the undo's view and the holding place."""
+    lib, live, a, b = pair
+    client, ctx = _client(tmp_path, library=lib, live=live, home=home)
+    _scan(client)
+    client.post("/api/newmusic/clear-all", json={"ticked": True})
+    r = _file(client, client.post("/api/newmusic/preview").json()["id"])
+    hold = ctx.settings.holding / r["run_id"] / SONG
+    assert r["ok"] and hold.exists()
+    session(live, hold)
+    _idle(client)
+    return client.post("/api/window/undo", json={"run_id": r["run_id"]}).json(), hold
+
+
+def _sql(live, *statements):
+    c = sqlite3.connect(live)
+    for s, params in statements:
+        c.execute(s, params)
+    c.commit()
+    c.close()
+
+
+def test_undo_words_when_the_spare_entry_was_deleted_since(tmp_path, home, pair):
+    u, _hold = _cleared_then(tmp_path, home, pair,
+                             lambda live, hold: _sql(live, ("DELETE FROM djmdContent WHERE ID = '10'", ())))
+    assert "The Rekordbox entry you use went back with its copy." in u["notes"]
+    assert not any("own entry back" in n for n in u["notes"])
+
+
+def test_undo_words_when_the_entry_he_uses_was_deleted_since(tmp_path, home, pair):
+    u, _hold = _cleared_then(tmp_path, home, pair,
+                             lambda live, hold: _sql(live, ("DELETE FROM djmdContent WHERE ID = '20'", ())))
+    assert u["message"].startswith("Undone: 1 cleared copy back where it was")
+    assert not any("you use went back" in n for n in u["notes"])
+    assert "Your library copy has its own entry back." in u["notes"]
+
+
+def test_undo_words_when_the_entry_he_uses_was_pointed_at_another_file_since(tmp_path, home, pair):
+    lib, _live, _a, _b = pair
+    other = str(lib / "Amapiano" / "Zed Ono - Other.mp3")
+    u, hold = _cleared_then(tmp_path, home, pair, lambda live, h: _sql(
+        live, ("UPDATE djmdContent SET FolderPath = ? WHERE ID = '20'", (other,))))
+    line = u["files"][0]
+    assert line["where"] == "in the holding folder" and hold.exists()
+    assert line["why"] == ("One of its Rekordbox tracks was pointed at another file since the run, so it stays as "
+                           "Rekordbox uses it.")
+
+
+def test_undo_words_when_the_spare_entry_was_pointed_at_another_file_since(tmp_path, home, pair):
+    lib, _live, _a, _b = pair
+    other = str(lib / "Amapiano" / "Zed Ono - Other.mp3")
+    u, hold = _cleared_then(tmp_path, home, pair, lambda live, h: _sql(
+        live, ("UPDATE djmdContent SET FolderPath = ? WHERE ID = '10'", (other,))))
+    assert "In Rekordbox, the entry you use stays on your library copy (Ana Sol - Song.mp3)" in u["files"][0]["why"]
+
+
+def test_undo_words_when_the_holding_folder_was_emptied_and_the_library_copy_is_gone_too(tmp_path, home, pair):
+    lib, _live, _a, b = pair
+
+    def session(live, hold):
+        hold.unlink()  # he empties the holding folder, and his library copy goes too (made-up files)
+        b.rename(tmp_path / "away.mp3")
+
+    u, _hold = _cleared_then(tmp_path, home, pair, session)
+    line = u["files"][0]
+    assert line["where"] == "not found (it was in ~/Downloads)"
+    assert "still there" not in line["todo"]
+    assert line["todo"] == ("Your library copy (Ana Sol - Song.mp3) is no longer in your library either, so "
+                            "Rekordbox shows the entry you use as missing: put your library copy back where it was, "
+                            "or in Rekordbox use Relocate on that track.")

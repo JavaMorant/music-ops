@@ -146,6 +146,7 @@ class UndoPlan:
     remove_in_rekordbox: list[dict] = field(default_factory=list)
     kept_why: list[list[str]] = field(default_factory=list)    # [new path, reason] per file kept (U2)
     about_files: list[str] = field(default_factory=list)       # the sentences of left_alone that name a file
+    entry_away: list[str] = field(default_factory=list)        # edit 10 files kept whose moved row is not on the library copy (U2)
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -377,6 +378,10 @@ class _Planner:
                    "there, so its Rekordbox entry cannot go back to it.")
             trial = UndoPlan(files_kept=[r["new_path"]], left_alone=[why], about_files=[why],
                              kept_why=[[r["new_path"], LIBRARY_COPY_GONE]])
+        if trial.files_kept:  # where the entry he uses is now, for the words (U2): deleted or pointed elsewhere
+            cur = _one(q, "SELECT FolderPath FROM djmdContent WHERE ID = :i", {"i": r["moved_id"]})
+            if cur is None or not same_place(cur[0], r["library_copy"]):
+                trial.entry_away.append(r["new_path"])
         for name, value in trial.to_dict().items():
             getattr(plan, name).extend(value)
         if plan.files_kept or r["old_genre_id"] == r["new_genre_id"]:
