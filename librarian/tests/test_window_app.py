@@ -5,7 +5,11 @@ from __future__ import annotations
 import json
 import os
 import plistlib
+import shlex
+import signal
 import socket
+import subprocess
+import sys
 import threading
 import time
 import urllib.request
@@ -90,7 +94,8 @@ def test_a_port_held_by_another_program_is_a_plain_refusal(tmp_path):
 
 
 def test_app_bundle_files(tmp_path):
-    bundle = launcher.write_app_bundle(tmp_path, command=["/opt/py/bin/python3", "-m", "librarian.cli", "app"])
+    bundle = launcher.write_app_bundle(tmp_path, command=["/opt/py/bin/python3", "-m", "librarian.cli", "app",
+                                                          "--background"])
     assert bundle == tmp_path / "Librarian.app"
     info = plistlib.loads((bundle / "Contents" / "Info.plist").read_bytes())
     assert info["CFBundleExecutable"] == "Librarian" and info["CFBundlePackageType"] == "APPL"
@@ -98,20 +103,275 @@ def test_app_bundle_files(tmp_path):
     script = bundle / "Contents" / "MacOS" / "Librarian"
     assert os.access(script, os.X_OK)
     text = script.read_text()
-    assert text.startswith("#!/bin/sh\n") and "exec /opt/py/bin/python3 -m librarian.cli app\n" in text
+    assert text.startswith("#!/bin/sh\n")
+    assert "/opt/py/bin/python3 -m librarian.cli app --background 2>&1" in text
+    assert "exec " not in text  # the script waits for the command, then ends: it never stays running
     assert sorted(p.relative_to(bundle).as_posix() for p in bundle.rglob("*")) == [
         "Contents", "Contents/Info.plist", "Contents/MacOS", "Contents/MacOS/Librarian", "Contents/Resources"]
     with pytest.raises(launcher.AppError, match="already there"):
         launcher.write_app_bundle(tmp_path)
     with pytest.raises(launcher.AppError, match="not a folder"):
         launcher.write_app_bundle(tmp_path / "nope")
-    assert launcher.launcher_command("/x/python")[-3:] == ["-m", "librarian.cli", "app"]
+    assert launcher.launcher_command("/x/python")[-4:] == ["-m", "librarian.cli", "app", "--background"]
 
 
 def test_cli_commands(tmp_path):
     r = CliRunner().invoke(cli, ["app-bundle", str(tmp_path)])
     assert r.exit_code == 0 and (tmp_path / "Librarian.app" / "Contents" / "Info.plist").is_file()
+    script = (tmp_path / "Librarian.app" / "Contents" / "MacOS" / "Librarian").read_text()
+    assert "-m librarian.cli app --background" in script
+    before = script
     r = CliRunner().invoke(cli, ["app-bundle", str(tmp_path)])
-    assert r.exit_code == 1
+    assert r.exit_code == 1 and "already there" in r.output
+    assert (tmp_path / "Librarian.app" / "Contents" / "MacOS" / "Librarian").read_text() == before
     r = CliRunner().invoke(cli, ["app", "--help"])
-    assert r.exit_code == 0 and "--no-browser" in r.output
+    assert r.exit_code == 0 and "--no-browser" in r.output and "--background" in r.output
+
+
+# -- the Dock icon (G9a): `librarian app --background` ------------------------------------------
+
+
+class _Proc:
+    """A stand-in for the detached server process."""
+
+    def __init__(self, exits_with: int | None = None):
+        self.exits_with = exits_with
+        self.terminated = False
+
+    def poll(self):
+        return self.exits_with
+
+    def terminate(self):
+        self.terminated = True
+
+
+def _log(home: Path) -> Path:
+    return home / "Library" / "Logs" / "Librarian" / "app.log"
+
+
+def test_background_starts_the_server_detached_waits_opens_the_tab_and_returns(tmp_path):
+    home, port = tmp_path / "home", _free_port()
+    started: dict = {}
+
+    def spawn(cmd, log):
+        # Stand-in for the detached start: the real window server, in this process, with the fake home.
+        started.update(cmd=cmd, log=log)
+        t, out = _start(home, port)
+        started.update(thread=t, out=out)
+        return _Proc()
+
+    opened, said = [], []
+    why = launcher.run_app_background(home, port=port, opener=opened.append, say=said.append, spawn=spawn,
+                                      child_args=["--idle-minutes", "5"])
+    assert why == "started" and opened == [f"http://127.0.0.1:{port}/home.html"]
+    cmd = started["cmd"]
+    assert cmd[1:4] == ["-m", "librarian.cli", "app"]
+    assert "--no-browser" in cmd and cmd[cmd.index("--port") + 1] == str(port)
+    assert cmd[cmd.index("--home") + 1] == str(home) and cmd[-2:] == ["--idle-minutes", "5"]
+    assert started["log"] == _log(home) and _log(home).parent.is_dir()
+    # A second double-click finds ours already listening: it only opens the tab.
+    started.clear()
+    again = launcher.run_app_background(home, port=port, opener=opened.append, say=said.append, spawn=spawn)
+    assert again == "already-running" and "cmd" not in started and len(opened) == 2
+    req = urllib.request.Request(f"http://127.0.0.1:{port}/api/quit", method="POST")
+    urllib.request.urlopen(req, timeout=5).read()
+
+
+def test_background_without_browser_does_not_open_a_tab(tmp_path):
+    home, port = tmp_path / "home", _free_port()
+    t, out = _start(home, port)
+    opened = []
+    assert launcher.run_app_background(home, port=port, open_browser=False, opener=opened.append,
+                                       say=lambda m: None, spawn=lambda c, l: pytest.fail("spawned")) \
+        == "already-running"
+    assert opened == []
+    urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{port}/api/quit", method="POST"),
+                           timeout=5).read()
+    t.join(10)
+
+
+def test_background_a_server_that_never_answers_is_one_sentence_naming_the_log(tmp_path):
+    home, port = tmp_path / "home", _free_port()
+    proc = _Proc()
+    opened = []
+    t0 = time.monotonic()
+    with pytest.raises(launcher.AppError) as e:
+        launcher.run_app_background(home, port=port, opener=opened.append, say=lambda m: None,
+                                    spawn=lambda c, l: proc, wait_seconds=0.6, poll_every=0.05)
+    assert time.monotonic() - t0 < 5
+    msg = str(e.value)
+    assert "did not answer" in msg and str(_log(home)) in msg and "\n" not in msg
+    assert proc.terminated and opened == []
+    assert msg in _log(home).read_text()  # the sentence is kept in the log too
+    assert launcher.BACKGROUND_WAIT_SECONDS == 20
+
+
+def test_background_a_server_that_stops_while_starting_is_a_plain_refusal(tmp_path):
+    home, port = tmp_path / "home", _free_port()
+    with pytest.raises(launcher.AppError) as e:
+        launcher.run_app_background(home, port=port, opener=lambda u: pytest.fail("opened"), say=lambda m: None,
+                                    spawn=lambda c, l: _Proc(exits_with=1), wait_seconds=5, poll_every=0.05)
+    assert "stopped while starting" in str(e.value) and str(_log(home)) in str(e.value)
+
+
+def test_background_a_port_held_by_another_program_names_the_log(tmp_path):
+    home = tmp_path / "home"
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        s.listen(1)
+        port = s.getsockname()[1]
+        with pytest.raises(launcher.AppError) as e:
+            launcher.run_app_background(home, port=port, opener=lambda u: pytest.fail("opened"),
+                                        say=lambda m: None, spawn=lambda c, l: pytest.fail("spawned"))
+    msg = str(e.value)
+    assert f"another program is using port {port}" in msg and str(_log(home)) in msg and "\n" not in msg
+    with pytest.raises(launcher.AppError, match="kept for the old review app"):
+        launcher.run_app_background(home, port=8765, opener=lambda u: None, say=lambda m: None,
+                                    spawn=lambda c, l: pytest.fail("spawned"))
+
+
+def test_background_settings_that_cannot_be_read_are_a_plain_refusal(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+
+    def broken(h):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(st, "load", broken)
+    with pytest.raises(launcher.AppError) as e:
+        launcher.run_app_background(home, opener=lambda u: pytest.fail("opened"), say=lambda m: None,
+                                    spawn=lambda c, l: pytest.fail("spawned"))
+    assert "could not read its settings" in str(e.value) and str(_log(home)) in str(e.value)
+
+
+def test_background_uses_the_port_in_the_settings(tmp_path):
+    home, port = tmp_path / "home", _free_port()
+    st.save(st.defaults(home), home)
+    s = json.loads(st.settings_path(home).read_text())
+    s["port"] = port
+    st.settings_path(home).write_text(json.dumps(s))
+    seen = {}
+
+    def spawn(cmd, log):
+        seen["port"] = cmd[cmd.index("--port") + 1]
+        return _Proc(exits_with=1)
+
+    with pytest.raises(launcher.AppError):
+        launcher.run_app_background(home, opener=lambda u: None, say=lambda m: None, spawn=spawn, poll_every=0.01)
+    assert seen["port"] == str(port)
+
+
+def test_spawn_detached_starts_its_own_session_and_appends_to_the_log(tmp_path):
+    log = tmp_path / "Logs" / "Librarian" / "app.log"
+    log.parent.mkdir(parents=True)
+    log.write_text("earlier\n")
+    proc = launcher._spawn_detached(["/bin/sh", "-c", "echo hello-from-stand-in; exec /bin/sleep 5"], log)
+    try:
+        for _ in range(100):
+            if "hello-from-stand-in" in log.read_text():
+                break
+            time.sleep(0.05)
+        text = log.read_text()
+        assert text.startswith("earlier\n") and "hello-from-stand-in" in text
+        assert os.getsid(proc.pid) == proc.pid != os.getsid(0)  # a session of its own
+    finally:
+        proc.terminate()
+        proc.wait(5)
+
+
+def test_spawn_detached_holds_none_of_the_callers_pipes(tmp_path):
+    # The icon's script reads the command's output with $(...): a started server that kept the
+    # pipe open would make that wait until the server stops. A stand-in (sleep) plays the server.
+    log = tmp_path / "app.log"
+    code = ("import sys; from pathlib import Path; from librarian.window.launcher import _spawn_detached; "
+            "p = _spawn_detached(['/bin/sleep', '30'], Path(sys.argv[1])); print(p.pid)")
+    t0 = time.monotonic()
+    done = subprocess.run([sys.executable, "-c", code, str(log)], capture_output=True, text=True, timeout=20)
+    assert done.returncode == 0, done.stderr
+    pid = int(done.stdout.strip().splitlines()[-1])
+    try:
+        assert time.monotonic() - t0 < 15
+        os.kill(pid, 0)  # still running after its starter returned
+    finally:
+        os.kill(pid, signal.SIGTERM)
+
+
+def test_cli_background_flag(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    calls = {}
+
+    def fake(h, **kw):
+        calls.update(home=h, **kw)
+        raise launcher.AppError("Librarian did not answer within 20 seconds; see the log at /x/app.log.")
+
+    monkeypatch.setattr(launcher, "run_app_background", fake)
+    monkeypatch.setattr(launcher, "run_app", lambda *a, **k: pytest.fail("ran in the foreground"))
+    r = CliRunner().invoke(cli, ["app", "--background", "--home", str(home), "--port", "9123",
+                                 "--idle-minutes", "30"])
+    assert r.exit_code == 1 and "did not answer within 20 seconds" in r.output
+    assert calls["home"] == home.absolute() and calls["port"] == 9123 and calls["open_browser"] is True
+    assert calls["child_args"] == ["--idle-minutes", "30.0"]
+    monkeypatch.setattr(launcher, "run_app_background", lambda h, **kw: "started")
+    r = CliRunner().invoke(cli, ["app", "--background", "--home", str(home)])
+    assert r.exit_code == 0
+
+
+# -- the bundle's script, run for real with stand-ins ---------------------------------------------
+
+
+def _stub(path: Path, body: str) -> Path:
+    path.write_text("#!/bin/sh\n" + body)
+    os.chmod(path, 0o755)
+    return path
+
+
+def _run_bundle(tmp_path: Path, exit_code: int, sentence: str) -> tuple[subprocess.CompletedProcess, Path]:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    rec = tmp_path / "rec"
+    rec.mkdir()
+    # The stand-in for `librarian app --background`: records its arguments, says the sentence, exits.
+    stand_in = _stub(bin_dir / "librarian-stand-in",
+                     f'printf "%s\\n" "$@" > "{rec}/librarian-args"\n'
+                     f'printf "%s\\n" {shlex.quote(sentence)} >&2\n'
+                     f"exit {exit_code}\n")
+    # The stand-in for osascript: records each argument on its own line, and what it was given to run.
+    _stub(bin_dir / "osascript",
+          f'for a in "$@"; do printf "[%s]\\n" "$a"; done > "{rec}/osascript-args"\n'
+          f'cat > "{rec}/osascript-stdin"\n')
+    out_dir = tmp_path / "apps"
+    out_dir.mkdir()
+    bundle = launcher.write_app_bundle(out_dir, command=[str(stand_in), "app", "--background"])
+    home = tmp_path / "home"
+    home.mkdir()
+    env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "HOME": str(home)}
+    done = subprocess.run([str(bundle / "Contents" / "MacOS" / "Librarian")], env=env, capture_output=True,
+                          text=True, timeout=20)
+    return done, rec
+
+
+def test_bundle_script_on_success_shows_no_dialog(tmp_path):
+    done, rec = _run_bundle(tmp_path, 0, "Librarian is running: http://127.0.0.1:8791/home.html")
+    assert done.returncode == 0
+    assert (rec / "librarian-args").read_text().split() == ["app", "--background"]
+    assert not (rec / "osascript-args").exists()
+
+
+def test_bundle_script_on_failure_shows_the_sentence_and_the_log_in_a_dialog(tmp_path):
+    sentence = 'Librarian couldn\'t start: "port 8791" is taken; see the log at /h/Library/Logs/Librarian/app.log.'
+    done, rec = _run_bundle(tmp_path, 1, sentence)
+    assert done.returncode == 1
+    args = (rec / "osascript-args").read_text()
+    home = tmp_path / "home"
+    log = home / "Library" / "Logs" / "Librarian" / "app.log"
+    assert args == f"[-]\n[{sentence}]\n[{log}]\n"  # the sentence arrives whole, quotes and apostrophe too
+    script = (rec / "osascript-stdin").read_text()
+    assert "display dialog" in script and 'buttons {"OK"}' in script and 'default button "OK"' in script
+    assert 'with title "Librarian"' in script
+    assert "item 1 of argv" in script and "item 2 of argv" in script  # text comes in as data, never as code
+
+
+def test_bundle_script_when_the_command_says_nothing_still_names_the_log(tmp_path):
+    done, rec = _run_bundle(tmp_path, 3, "")
+    args = (rec / "osascript-args").read_text().splitlines()
+    assert args[0] == "[-]" and args[1] == "[Librarian could not start.]"
+    assert args[2].endswith("/Library/Logs/Librarian/app.log]")
