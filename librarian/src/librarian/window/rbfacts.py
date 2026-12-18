@@ -185,6 +185,8 @@ class RbFacts:
             try:
                 step(1, 3, "Reading tracks and playlists")
                 facts = load_facts(snap.query)
+                from .playfacts import attach_play_facts  # P1: History and Sets, in the same pass
+                attach_play_facts(facts, snap.query)
             except Exception as exc:
                 self.state, self.detail = FAILED, f"{type(exc).__name__}: {exc}"
                 self.message = ("Rekordbox's library could not be read: its layout is not one this app "
