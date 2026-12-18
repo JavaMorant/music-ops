@@ -1,7 +1,7 @@
 # Librarian December build: next session
 
 START HERE: read `librarian/PROGRESS.md` (newest first), then the Decision Spec at
-`~/Skye/00-Inbox/grill-dj-librarian-app-2026-12-17.md`. Written Fri 18 Dec 2026 05:46. He is travelling: the Mac is
+`~/Skye/00-Inbox/grill-dj-librarian-app-2026-12-17.md`. Written Fri 18 Dec 2026 08:52. He is travelling: the Mac is
 with him, on mains when he plugs it in; the SSD and the sticks are not connected.
 
 ## State
@@ -14,18 +14,28 @@ with him, on mains when he plugs it in; the SSD and the sticks are not connected
   Mac for about twenty minutes, the SSD plugged in, Rekordbox closed, the sticks unplugged, mains power.
 - Step 3, the window: rules in `~/dev/librarian-build/notes/window-rulings.md` (with the additions N1a to N8 from a dry
   run on his real Downloads). Branch `feat/librarian-window` in `~/dev/music-ops-wt-lib-win` (wrapper
-  `~/dev/librarian-build/bin/lpy-win`), pushed at b06a5b8 with `main` merged in.
-  - Built: the foundation (settings, guarded routes, Rekordbox facts from snapshots, jobs, cache, Home, Runs, the
-    `librarian app` command and bundle writer), New music up to the preview, Duplicates up to the preview.
-  - Running when this was written: run `wf_b7e1b72e-431`, script `~/dev/librarian-build/work/window-apply.js`:
-    filing (the COPY-IN action, Rekordbox edits, undo), then setting aside (writer edits 6 and 7, "clear from
-    Downloads"), then one review of both pages, a fix round and a recheck. If it was cut off, run the script again
-    with that run id: finished stages come back from the journal.
-  - After it: a second, narrower gate review by the lead of what the apply paths added to the engine and the writer
-    (COPY-IN, the track-add rehearsal, edits 6 and 7, their undo); the small points in
-    `~/dev/librarian-build/notes/polish-list.md`; merge into `main`; then the install with him (a stable checkout on
-    `main` with its own venv, the Dock app) and the first real batches.
-- Not started: sets written into Rekordbox; the History page reading safe copies (target Wed 30 Dec).
+  `~/dev/librarian-build/bin/lpy-win`), pushed at 5c1d8cb (suite 943 passed, 3 skipped, 2 expected failures).
+  - Built and reviewed on made-up data: the foundation, New music (scan, genres, preview, filing with the COPY-IN
+    action, Rekordbox rows following, new rows with genre and playlist place, undo), "clear from Downloads", and
+    Duplicates (scan, preview, set aside with writer edits 6 and 7, undo). Review, fix round and recheck: run
+    `wf_b7e1b72e-431`; results in that run's journal, screenshots in `~/dev/librarian-build/out/window/apply/`.
+  - Running when this was written: run `wf_3c225a17-111`, script `~/dev/librarian-build/work/fix2-and-reads.js`:
+    fix round 2 (rulings U1, U2, N3b-1, W5a, W13a: an interrupted undo always finishes, true words after an undo,
+    clean and dirty edits are versions, a refused run leaves no stray backup, plays taken back per copy); one skeptic
+    reading the DRAFT rulings "Nothing he made in Rekordbox is left behind" (edits 8, 9 and 10); and two read-only
+    fact-finders for History and Sets (`notes/scout/history.md`, `notes/scout/sets.md`). If it was cut off, run the
+    script again with that run id: finished agents come back from the journal.
+  - WHY the draft rulings: on a copy of his database, his 196 Downloads entries are the ones he uses (194 in his
+    playlists, all with a hot cue, 60 with history) and their library twins are mostly bare but 122 carry My Tags.
+    Clearing or setting aside as built leaves that work on the spare entry. Counts: `work/factcheck/`.
+  - After it, in order: apply the skeptic's findings to the draft rulings (once; no second read); one builder for
+    "nothing left behind"; a words pass (the polish list, database IDs to names, short locations) and the Dock
+    icon's script (ruling G9a); the lead's checks; the second safety gate (Fable) on everything the apply paths added
+    to the engine and the writer; fixes and a recheck; merge into `main`; then the install with him (a stable checkout
+    on `main` with its own venv, the Dock app) and the first real batches.
+- Step 4, Sets and History (target Wed 30 Dec): fact-finding running. They are built in
+  `~/dev/music-ops-wt-lib-sets` (branch `feat/librarian-sets-history`, from 5c1d8cb; wrapper `lpy-sets`), beside the
+  gate, once the lead has written their rulings from the two scout reports.
 - The worktrees `~/dev/music-ops-wt-lib` and `~/dev/music-ops-wt-lib-rb` are no longer needed (their branches are on `main`).
 
 ## Learned today with Rekordbox closed (11:58 to 12:00)
@@ -54,11 +64,13 @@ with him, on mains when he plugs it in; the SSD and the sticks are not connected
 
 - Never open the live `master.db` or anything under `/Volumes/*/PIONEER` with SQLite. Read copies only: read-only
   masters in `~/dev/librarian-build/fixtures`, copied before opening.
-- Every dev-time Python run goes through `~/dev/librarian-build/bin/lpy` (or `lpy-rb` for the writer's worktree).
+- Every dev-time Python run goes through `~/dev/librarian-build/bin/lpy` (`lpy-win` for the window's worktree,
+  `lpy-sets` for the sets-and-history worktree; each has its own temp folder).
   Its guard blocks the real Rekordbox folders, the sticks' PIONEER folders, `~/Documents`, and any file change
   outside the build folder, the build worktrees and temp folders.
   Suite: `cd librarian && ~/dev/librarian-build/bin/lpy -m pytest -q -p no:cacheprovider`
-- Never start `librarian serve` bare: its pages open the live Rekordbox database and the sticks.
+- Never start `librarian serve` bare: its pages open the live Rekordbox database and the sticks. Do not start
+  `librarian app` against his real home either until the install with him.
 - Never open audio under `~/Documents` (iCloud placeholders download when opened).
 - No `--apply`, no `APPLY=1`, no `run_*.py` against a real folder.
 - Agents must never print credential values found in a database copy (one did on 17 Dec; masked at once).

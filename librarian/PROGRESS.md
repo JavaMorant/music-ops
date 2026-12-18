@@ -2,6 +2,44 @@
 
 Newest first. Times come from the clock.
 
+## Fri 18 Dec 2026 08:49: the window files, clears and sets aside on test data; fix round 2 and three reads running
+
+- Run `wf_b7e1b72e-431` finished (two builders, one review, a fix round, a recheck). `feat/librarian-window` is at
+  5c1d8cb, pushed. The lead's own run of the suite: 943 passed, 3 skipped, 2 expected failures. New music now files
+  for real (checked copy into the genre folder, Rekordbox rows follow, new tracks get a row, genre and a genre-playlist
+  place, undo); "clear from Downloads" and Duplicates "set aside" work with undo. All of it on made-up data only.
+  The review found 3 must-fix (an interrupted undo of a filing could never finish; undo gave playlist places back to
+  copies that were gone; an undo with no Rekordbox library could stall): all fixed and closed by the recheck (kill
+  tests: filing apply 44 of 44, filing undo 36 of 36, set-aside apply 18 of 18, set-aside undo 22 of 22).
+- The recheck left five points for the lead and four new faults. Rulings written the same morning
+  (`~/dev/librarian-build/notes/window-rulings.md`, "Additions after the review of the apply paths"; writer rulings,
+  "Version 5 additions"). Fix round 2 is building them: U1 (an interrupted undo always finishes), W13a (plays taken
+  back per copy), W5a (a refused run leaves no stray backup), N3b-1 (clean and dirty edits are versions, not possible
+  duplicates), U2 (true words after an undo).
+- FOUND on a copy of his database (counts in `~/dev/librarian-build/work/factcheck/`): of the 196 Rekordbox entries at
+  a Downloads path, 194 are in his own playlists, 60 have history and all have a hot cue; their library twins are
+  mostly bare (172 of 190 have no cue) but 122 carry My Tags. "Clear from Downloads" as built would have left his hot
+  cues and history on the spare entry, and "set aside" leaves My Tags there. New DRAFT rulings ("Nothing he made in
+  Rekordbox is left behind": My Tags and history follow, edits 8 and 9; the entry with the cues stays on the kept
+  file by an exchange between identical files, edit 10). One skeptic is reading them before any builder does.
+- Also running, read-only: fact-finding for History and an inventory for Sets (`notes/scout/history.md`, `sets.md`).
+  Run `wf_3c225a17-111`, script `~/dev/librarian-build/work/fix2-and-reads.js`.
+- A second worktree, `~/dev/music-ops-wt-lib-sets` (branch `feat/librarian-sets-history`, from 5c1d8cb), with its own
+  guard wrapper `lpy-sets`: the stable copy the readers use now, and where Sets and History will be built.
+- Next, in order: apply the skeptic's findings; build "nothing left behind"; a words pass and the Dock icon's script;
+  the lead's checks; then the second safety gate (Fable) on everything the apply paths added to the engine and the
+  writer; fixes; merge. Sets and History are built beside the gate. Nothing has run on his real library or Rekordbox.
+
+| Target | What | State |
+|---|---|---|
+| Sat 19 Dec | Duplicate rules (versions, non-Latin titles, length) | done, on main (17 Dec) |
+| Tue 22 Dec | Rekordbox writer, proven on copies, then one real run with him watching | on main (18 Dec); the real run waits for him and the SSD |
+| Sun 27 Dec | The window: new music in and duplicates, from a double-click | built and reviewed on test data; fix round 2 and one more rule set before the safety gate |
+| Wed 30 Dec | Sets written into Rekordbox; history reading safe copies | fact-finding running |
+| Thu 31 Dec | He runs the whole loop | not started |
+
+ETA to full completion: Thu 31 Dec 2026.
+
 ## Fri 18 Dec 2026 05:45: step 2 (Rekordbox writer) MERGED into main; the window's apply paths building
 
 - Step 2 is on `main` (merge c00e8d1, pushed). After the gate review: nine fixes (undo decided from the disk before
