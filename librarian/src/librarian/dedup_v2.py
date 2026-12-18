@@ -273,6 +273,36 @@ def plan_groups(infos: list[FileInfo]) -> list[DupGroup]:
     return groups
 
 
+SAME, REVIEW, DIFFERENT = "same", "review", "different"
+
+
+def pair_verdict(a: FileInfo, b: FileInfo) -> tuple[str, str]:
+    """For two files, exactly one of "same", "review" or "different", with a plain
+    reason. The answer is read from ``plan_groups([a, b])``, so the rules live in
+    one place: "same" when one is a drop of the other, "review" when one is listed
+    for review against the other, else "different". The order of the two never
+    matters. When "different" but the artist and core title match, the reason
+    says "another version of the same song"."""
+    if a.path == b.path:
+        raise ValueError("pair_verdict compares two different files")
+    groups = plan_groups([a, b])
+    if any(g.drops for g in groups):
+        return SAME, "the same recording: same artist, title and version, and the lengths match"
+    for g in groups:
+        for r in g.review:
+            return REVIEW, r.reason
+    fa, fb = _facts(a), _facts(b)
+    if fa.scope is None or fb.scope is None:
+        return DIFFERENT, "a different song (one of them has no title to compare)"
+    if fa.scope[1:3] != fb.scope[1:3]:
+        return DIFFERENT, "a different song (the artist or the title differs)"
+    if fa.scope != fb.scope:
+        ver = " vs ".join(f"'{t}'" if t else "the plain version" for t in (fa.sig.text(), fb.sig.text()))
+        return DIFFERENT, f"another version of the same song ({ver})"
+    return DIFFERENT, (f"another version of the same song (lengths {_fmt(fa.length)} and "
+                       f"{_fmt(fb.length)} are more than {REVIEW_MAX_S:.0f}s apart)")
+
+
 def summarise(groups: list[DupGroup]) -> dict:
     keepers = [g.keep for g in groups]
     drops = [d for g in groups for d in g.drops]
