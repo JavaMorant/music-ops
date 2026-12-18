@@ -102,6 +102,8 @@ class Row:
     dest: Path | None = None
     rb_known: bool = False
     better: str | None = None        # N3d: this copy beats the library copy
+    clear: bool = False              # N8: ticked to be cleared into the holding folder
+    clear_block: str | None = None   # N8: why it cannot be cleared from here (the Collection rule)
     length_note: str | None = None   # N2c: the length is Rekordbox's
     info: FileInfo | None = field(default=None, repr=False)
     lib_copy: object = field(default=None, repr=False)  # the library's copy of the song (LibTrack), N4b
@@ -121,7 +123,8 @@ class Row:
                 "tickable": self.group in TICKABLE, "dest": str(self.dest) if self.dest else None,
                 "dest_name": self.dest.name if self.dest else None,
                 "dest_folder": self.dest.parent.name if self.dest else None, "rb_known": self.rb_known,
-                "better": self.better, "length_note": self.length_note}
+                "better": self.better, "length_note": self.length_note, "clear": self.clear,
+                "clearable": self.group == HAVE and not self.clear_block, "clear_block": self.clear_block}
 
 
 @dataclass
@@ -146,6 +149,8 @@ class Scan:
         c["archives"] = len(self.archives)
         c["ticked"] = sum(1 for r in self.rows if r.ticked)
         c["choose"] = sum(1 for r in self.rows if r.group == NEW and not r.genre)
+        c["clear"] = sum(1 for r in self.rows if r.clear)
+        c["clearable"] = sum(1 for r in self.rows if r.group == HAVE and not r.clear_block)
         return c
 
     def to_dict(self) -> dict:
@@ -478,6 +483,7 @@ def scan_new_music(*, sources: list[Path], library: Path, holding: Path | None, 
             if better:
                 r.better = (f"This copy is better than yours ({better}). Swapping in a better copy is not "
                             "built yet, so it is not filed.")
+            r.clear_block = clear_block(r.rb_known, facts, same[0].path)
             continue
         why_sample = _sample_reason(r, in_sample_folder)
         if why_sample:
@@ -531,6 +537,18 @@ def scan_new_music(*, sources: list[Path], library: Path, holding: Path | None, 
     assign_destinations(scan, index)
     progress(len(tracks), len(tracks), "Done")
     return scan
+
+
+CLEAR_BLOCK = ("Rekordbox knows this copy and not your library copy, so it is not cleared from here: its "
+               "playlist places would have nowhere to go. Add your library copy to Rekordbox first.")
+
+
+def clear_block(known: bool, facts, library_copy) -> str | None:
+    """N8 with the Collection rule (D3): a copy Rekordbox knows is never cleared in
+    favour of a library copy it does not know."""
+    if known and facts is not None and facts.find(library_copy) is None:
+        return CLEAR_BLOCK
+    return None
 
 
 def _plain_review(reason: str) -> str:
@@ -627,6 +645,30 @@ def set_tick(scan: Scan, row_id: str, ticked: bool) -> dict:
     return {"row": r.to_dict(), "counts": scan.counts()}
 
 
+def set_clear(scan: Scan, row_id: str, ticked: bool) -> dict:
+    """N8: tick a copy he already has to clear it into the holding folder."""
+    r = scan.row(row_id)
+    if r is None:
+        raise RowError("That row is not in the last scan. Press Scan to look again.")
+    if r.group != HAVE:
+        raise RowError("Only copies you already have in your library can be cleared.")
+    if ticked and r.clear_block:
+        raise RowError(r.clear_block)
+    r.clear = bool(ticked)
+    return {"row": r.to_dict(), "counts": scan.counts()}
+
+
+def set_clear_all(scan: Scan, ticked: bool) -> dict:
+    """N8: one control ticks (or un-ticks) the whole "You already have these" group;
+    a copy the Collection rule keeps is left un-ticked."""
+    changed = []
+    for r in scan.rows:
+        if r.group == HAVE and (not ticked or not r.clear_block) and r.clear != bool(ticked):
+            r.clear = bool(ticked)
+            changed.append(r.id)
+    return {"changed": changed, "counts": scan.counts(), "scan": scan.to_dict()}
+
+
 # --- the preview ------------------------------------------------------------------------------------
 @dataclass
 class PreviewItem:
@@ -681,3 +723,63 @@ def preview(scan: Scan, facts, index: LibraryIndex | None) -> tuple[list[Preview
                                                 playlist=pid is not None)))
     return items, problems
 
+
+
+@dataclass
+class ClearItem:
+    """One ticked copy he already has: what clearing (N8) will be asked to do with it."""
+    row_id: str
+    src: Path
+    keep: Path                   # his library copy
+    size: int
+    rb_track_id: str | None      # Rekordbox's entry at ``src``
+    rb_keep_id: str | None       # Rekordbox's entry of his library copy
+    rekordbox: str
+
+    def to_dict(self) -> dict:
+        return {"row_id": self.row_id, "src": str(self.src), "src_name": self.src.name, "keep": str(self.keep),
+                "keep_name": self.keep.name, "keep_folder": self.keep.parent.name, "size": self.size,
+                "rekordbox": self.rekordbox, "known": self.rb_track_id is not None}
+
+
+def clear_line(known: bool, keep_known: bool, *, has_rekordbox: bool) -> str:
+    if not has_rekordbox:
+        return "No Rekordbox library on this Mac: only the file moves."
+    if known and keep_known:
+        return ("Its entry follows it into the holding folder; its playlist places, plays and rating move to "
+                "your library copy.")
+    if known:
+        return CLEAR_BLOCK
+    return "Not in your Collection: only the file moves."
+
+
+def clear_preview(scan: Scan, facts) -> tuple[list[ClearItem], list[str]]:
+    """Every copy ticked to be cleared, with his library copy and the Rekordbox line. A
+    file that has gone, or is now in iCloud, is left out with a sentence."""
+    items, problems = [], []
+    for r in scan.rows:
+        if not (r.clear and r.group == HAVE and r.library_match):
+            continue
+        keep = Path(r.library_match)
+        bad = None
+        for x in (r.path, keep):
+            try:
+                st = os.lstat(x)
+            except OSError:
+                bad = f"{x.name} is no longer there, so {r.path.name} was left out. Press Scan to look again."
+                break
+            if is_cloud_only(x, st):
+                bad = f"{x.name} is now in iCloud, not on this Mac, so {r.path.name} was left out."
+                break
+        if bad:
+            problems.append(bad)
+            continue
+        t = facts.find(r.path) if facts is not None else None
+        k = facts.find(keep) if facts is not None else None
+        if t is not None and k is None:
+            problems.append(f"{r.path.name}: {CLEAR_BLOCK}")
+            continue
+        items.append(ClearItem(r.id, r.path, keep, os.stat(r.path).st_size,
+                               t.id if t else None, k.id if k else None,
+                               clear_line(t is not None, k is not None, has_rekordbox=facts is not None)))
+    return items, problems

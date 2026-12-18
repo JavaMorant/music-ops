@@ -18,7 +18,7 @@ from . import filing
 from . import settings as settings_mod
 from .jobs import JobBusy
 from .libindex import build_index, his_genres, stale
-from .newmusic import RowError, preview, scan_new_music, set_genre, set_tick
+from .newmusic import RowError, clear_preview, preview, scan_new_music, set_clear, set_clear_all, set_genre, set_tick
 from .newmusic import _pretty as pretty_folder
 
 _LOCK = threading.Lock()  # one change to the last scan at a time
@@ -177,23 +177,55 @@ def install_newmusic(app: FastAPI, ctx) -> None:
             ctx.newmusic_preview = None
         return out
 
+    @app.post("/api/newmusic/rows/{row_id}/clear")
+    def newmusic_clear(row_id: str, req: TickRequest) -> dict:
+        """N8: tick a copy he already has, to clear it into the holding folder."""
+        _ready(ctx)
+        with _LOCK:
+            scan = _scan(ctx)
+            try:
+                out = set_clear(scan, row_id, req.ticked)
+            except RowError as exc:
+                raise HTTPException(409, str(exc))
+            ctx.newmusic_preview = None
+        return out
+
+    @app.post("/api/newmusic/clear-all")
+    def newmusic_clear_all(req: TickRequest) -> dict:
+        """N8: the one control that ticks the whole "You already have these" group."""
+        _ready(ctx)
+        with _LOCK:
+            scan = _scan(ctx)
+            out = set_clear_all(scan, req.ticked)
+            ctx.newmusic_preview = None
+        return out
+
     @app.post("/api/newmusic/preview")
     def newmusic_preview() -> dict:
         _ready(ctx)
         with _LOCK:
             scan = _scan(ctx)
-            items, problems = preview(scan, ctx.facts.current(), ctx.index)
+            facts = ctx.facts.current()
+            items, problems = preview(scan, facts, ctx.index)
+            clears, more = clear_preview(scan, facts)
             pid = uuid4().hex[:12]
-            n = len(items)
+            n, m = len(items), len(clears)
+            bits = []
+            if n:
+                bits.append(f"{n} track{'s' if n != 1 else ''} would be filed")
+            if m:
+                bits.append(f"{m} cop{'ies' if m != 1 else 'y'} you already have would be cleared from your "
+                            "Downloads into the holding folder (never deleted)")
             view = {"id": pid, "scan_id": scan.id, "count": n, "items": [i.to_dict() for i in items],
-                    "problems": problems,
-                    "message": (f"{n} track{'s' if n != 1 else ''} would be filed." if n
+                    "clear_count": m, "clears": [c.to_dict() for c in clears],
+                    "clear_size": sum(c.size for c in clears), "problems": problems + more,
+                    "message": ("; ".join(bits) + "." if bits
                                 else "Nothing is ticked. Tick the tracks to file, then build the preview again."),
-                    "apply": filing.apply_view(n, filing.guard_now(ctx))}
+                    "apply": filing.apply_view(n + m, filing.guard_now(ctx))}
             # Kept until a row changes or the next scan: a reopened page shows it again,
             # and filing starts from its items.
-            ctx.newmusic_preview = {"id": pid, "scan_id": scan.id, "items": items, "made": time.time(),
-                                    "view": view}
+            ctx.newmusic_preview = {"id": pid, "scan_id": scan.id, "items": items, "clears": clears,
+                                    "made": time.time(), "view": view}
         return view
 
     @app.post("/api/newmusic/apply")
@@ -206,14 +238,15 @@ def install_newmusic(app: FastAPI, ctx) -> None:
             if pv is None or scan is None or pv["id"] != req.preview_id or pv["scan_id"] != scan.id:
                 raise HTTPException(409, "The preview has changed since it was shown. Build the preview again, "
                                          "then file.")
-            items = list(pv["items"])
-        if not items:
+            items, clears = list(pv["items"]), list(pv.get("clears") or [])
+        if not items and not clears:
             raise HTTPException(409, "Nothing is ticked. Tick the tracks to file, then build the preview again.")
         lock = app.state.librarian.apply_lock
         if not lock.acquire(blocking=False):
             raise HTTPException(409, "Another change is being applied. Wait for it to finish, then try again.")
         try:
-            job = ctx.jobs.start("file-new-music", "File new music", filing.file_job(ctx, scan, items, lock))
+            job = ctx.jobs.start("file-new-music", "File new music",
+                                 filing.file_job(ctx, scan, items, lock, clears=clears))
         except JobBusy as exc:
             lock.release()
             raise HTTPException(409, str(exc))

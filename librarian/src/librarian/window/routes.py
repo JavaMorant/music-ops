@@ -132,7 +132,7 @@ _DB_WORDS = {
 def describe_run(j) -> dict:
     moved = sum(1 for a in j.actions if a.action.kind == "move" and a.status == "done")
     aside = sum(1 for a in j.actions if a.action.kind == "quarantine" and a.status == "done")
-    back = sum(1 for a in j.actions if a.status == "reverted" and a.action.kind != "copy_in")
+    back = sum(1 for a in j.actions if a.status == "reverted" and a.action.kind not in ("copy_in", "hold"))
     from .filing import describe_copy_ins
 
     parts = describe_copy_ins(j)
