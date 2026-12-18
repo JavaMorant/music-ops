@@ -259,8 +259,11 @@ def _id_order(i: str) -> tuple:
 
 
 def shown_first(e: PlayEntry) -> tuple:
-    """P2: more cues, then more plays, then inside the library, then the lower id."""
-    return (-e.cues, -e.plays, 0 if e.place == LIBRARY else 1, _id_order(e.id))
+    """P2a: first the entries inside the library or a source folder, and only when there are
+    none, the rest; within each, P2's order: more cues, then more plays, then inside the
+    library, then the lower id."""
+    return (0 if e.place in (LIBRARY, SOURCE) else 1,
+            -e.cues, -e.plays, 0 if e.place == LIBRARY else 1, _id_order(e.id))
 
 
 def fold(entries: Iterable[PlayEntry], *, choose: Callable[[PlayEntry], tuple] = shown_first) -> Folded:

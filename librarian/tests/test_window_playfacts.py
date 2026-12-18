@@ -143,6 +143,19 @@ def test_the_shown_entry_more_cues_then_plays_then_library_then_lower_id():
     assert list(f.recordings) == ["9"]  # 9 is lower than 12 as a number
 
 
+def test_the_shown_entry_is_chosen_first_among_the_entries_in_the_library_or_a_source_folder():
+    """P2a: an entry elsewhere wins only when no entry is in the library or a source folder,
+    however many cues or plays it has; among those inside, P2's order holds."""
+    f = fold([E(5, cues=4, plays=9), E(6, place=P.SOURCE), E(7, place=P.LIBRARY)])
+    assert list(f.recordings) == ["7"] and f.recordings["7"].entries == ["7", "6", "5"]
+    f = fold([E(5, cues=4, plays=9), E(6, cues=1, place=P.SOURCE), E(7, place=P.LIBRARY)])
+    assert list(f.recordings) == ["6"]  # more cues, both inside
+    f = fold([E(5, cues=4, plays=9), E(6, cues=1, place=P.SOURCE)])
+    assert list(f.recordings) == ["6"]
+    f = fold([E(5, cues=1), E(6, plays=1), E(4)])
+    assert list(f.recordings) == ["5"]  # none inside: P2's order among the rest
+
+
 def test_plays_and_history_are_summed_over_the_entries():
     r = next(iter(fold([E(1, plays=3, history=2, cues=1), E(2, plays=1, history=1)]).recordings.values()))
     assert (r.id, r.entries, r.plays, r.history) == ("1", ["1", "2"], 4, 3)
