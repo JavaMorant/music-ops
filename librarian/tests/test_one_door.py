@@ -37,18 +37,42 @@ ALLOW = {
     ("run_rb_sync.py", "main"),
     ("run_pulse_usb.py", "parse_pdb"),
 }
-_COMMANDS = ("rekordcrate", "sqlcipher", "RC", "SQLCIPHER")
+_COMMANDS = ("rekordcrate", "sqlcipher", "sqlite3", "RC", "SQLCIPHER")
+_RUNNERS = {"subprocess.run", "subprocess.Popen", "subprocess.call", "subprocess.check_call",
+            "subprocess.check_output", "subprocess.getoutput", "subprocess.getstatusoutput",
+            "os.system", "os.popen"}
 
 
-def _opens_database(call: ast.Call) -> bool:
-    f = call.func
-    name = f.attr if isinstance(f, ast.Attribute) else f.id if isinstance(f, ast.Name) else ""
-    if name == "Rekordbox6Database":
+def _aliases(tree) -> tuple[dict, dict]:
+    """What each imported name stands for, so an alias (``import sqlite3 as sq``,
+    ``from sqlite3 import connect``, ``... Rekordbox6Database as DB``) is seen too."""
+    mods, names = {}, {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for a in node.names:
+                mods[a.asname or a.name.split(".")[0]] = a.name if a.asname else a.name.split(".")[0]
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            for a in node.names:
+                names[a.asname or a.name] = f"{node.module.split('.')[0]}.{a.name}"
+    return mods, names
+
+
+def _qualified(f, mods: dict, names: dict) -> str:
+    if isinstance(f, ast.Name):
+        return names.get(f.id, f.id)
+    if isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name):
+        return f"{mods.get(f.value.id, names.get(f.value.id, f.value.id))}.{f.attr}"
+    return f.attr if isinstance(f, ast.Attribute) else ""
+
+
+def _opens_database(call: ast.Call, mods: dict | None = None, names: dict | None = None) -> bool:
+    q = _qualified(call.func, mods or {}, names or {})
+    last = q.rsplit(".", 1)[-1]
+    if last in ("Rekordbox6Database", "create_engine"):
         return True
-    if (name == "connect" and isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name)
-            and f.value.id in ("sqlite3", "sqlcipher3")):
+    if q in ("sqlite3.connect", "sqlcipher3.connect"):
         return True
-    if isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) and f.value.id == "subprocess":
+    if q in _RUNNERS:
         text = " ".join(ast.unparse(a) for a in call.args)
         return any(tok in text for tok in _COMMANDS)
     return False
@@ -57,15 +81,17 @@ def _opens_database(call: ast.Call) -> bool:
 def database_opens(source: str, filename: str) -> list[tuple[str, str, int]]:
     """(file, enclosing function, line) of every call that opens a database."""
     found = []
+    tree = ast.parse(source)
+    mods, names = _aliases(tree)
 
     def walk(node, func: str) -> None:
         for child in ast.iter_child_nodes(node):
             inner = child.name if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) else func
-            if isinstance(child, ast.Call) and _opens_database(child):
+            if isinstance(child, ast.Call) and _opens_database(child, mods, names):
                 found.append((filename, func, child.lineno))
             walk(child, inner)
 
-    walk(ast.parse(source), "<module>")
+    walk(tree, "<module>")
     return found
 
 
@@ -84,6 +110,44 @@ def test_the_detector_sees_each_kind_of_open():
            "def e():\n    subprocess.run(['/opt/sqlcipher/bin/sqlcipher', p])\n"
            "def f():\n    print('master.db export.pdb exportLibrary.db')\n")
     assert [f for _, f, _ in database_opens(src, "x.py")] == ["a", "b", "c", "d", "e"]
+
+
+@pytest.mark.parametrize("src", [
+    "import sqlite3 as sq\ndef f():\n    sq.connect('x')\n",
+    "from sqlite3 import connect\ndef f():\n    connect('x')\n",
+    "from sqlcipher3 import connect as c\ndef f():\n    c('x')\n",
+    "from pyrekordbox import Rekordbox6Database as DB\ndef f():\n    DB()\n",
+    "from sqlalchemy import create_engine\ndef f():\n    create_engine('sqlite:///x')\n",
+    "import sqlalchemy\ndef f():\n    sqlalchemy.create_engine('sqlite:///x')\n",
+    "import subprocess\ndef f():\n    subprocess.run(['sqlite3', p])\n",
+    "from subprocess import run\ndef f():\n    run([RC, 'dump-pdb', p])\n",
+    "import subprocess as sp\ndef f():\n    sp.check_output([SQLCIPHER, p])\n",
+    "import os\ndef f():\n    os.system('rekordcrate dump-pdb ' + p)\n",
+])
+def test_the_detector_sees_aliased_and_indirect_opens(src):
+    assert [f for _, f, _ in database_opens(src, "x.py")] == ["f"]
+
+
+def test_plain_sql_readers_refuse_anything_but_a_copy(tmp_path, monkeypatch):
+    """rb_db's own SQL openers (reader, _connect, Snapshot) only open copies: a file in
+    the temp folder or a run's verified backup, never the live library; and a Snapshot
+    only ever removes its own temp folder."""
+    live = build_db(tmp_path / "Pioneer" / "rekordbox", xml=True)
+    monkeypatch.setattr(rb_db.tempfile, "gettempdir", lambda: str(tmp_path / "private-tmp"))
+    before = _unchanged(live)
+    with pytest.raises(rb_db.RbError, match="only reads copies"):
+        with rb_db.reader(live):
+            pass
+    with pytest.raises(rb_db.RbError, match="only reads copies"):
+        rb_db._connect(live)
+    with pytest.raises(rb_db.RbError, match="only reads copies"):
+        rb_db.Snapshot(live.parent, live)
+    assert live.parent.is_dir() and _unchanged(live) == before
+    backup = tmp_path / "runs" / "20261218-000000-abcdef" / "rekordbox-db"
+    backup.mkdir(parents=True)
+    rb_db._copy_plain(live, backup / "master.db")
+    with rb_db.reader(backup / "master.db") as q:  # a run's backup is a copy
+        assert q("PRAGMA integrity_check")[0][0] == "ok"
 
 
 def test_one_door_source_test():

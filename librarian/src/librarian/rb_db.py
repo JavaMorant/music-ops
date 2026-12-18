@@ -63,6 +63,8 @@ from .rb_probes import Probes, real_probes
 KNOWN_FINGERPRINTS = {"2733b542f808b6a3": "Rekordbox 7.2.14 (47 tables, 752 columns), 17 Dec 2026"}
 SWAP_TMP_PREFIX = ".librarian-swap-"  # no master.db* pattern matches it
 SCRATCH_PREFIX = "librarian-rb-scratch-"
+SNAP_PREFIX = "librarian-rb-snap-"
+BACKUP_DIR = "rekordbox-db"  # a run's (or an undo's) backup folder
 XML_NAME = "masterPlaylists6.xml"
 OUT_SWAPPED, OUT_NOT_SWAPPED, OUT_UNDO_PARTIAL = "swapped", "not swapped", "undo-partial"
 GB = 1 << 30
@@ -177,9 +179,21 @@ def _key() -> str:
     return deobfuscate(BLOB)
 
 
+def _in_temp(path: Path) -> bool:
+    return os.path.realpath(path).startswith(os.path.realpath(tempfile.gettempdir()) + os.sep)
+
+
+def _assert_copy(path: Path) -> None:
+    """Plain SQL opens only copies: a file in the temp folder (snapshot, scratch) or a
+    run's verified backup (``<run>/rekordbox-db/``). Never the live library (W1)."""
+    if not (_in_temp(path) or Path(path).parent.name == BACKUP_DIR):
+        raise RbError(f"internal: the librarian only reads copies of a Rekordbox library, not {path}")
+
+
 def _connect(path: Path):
     """A plain SQL connection to a COPY: sqlcipher3 for his encrypted file, sqlite3 for
     the unencrypted test database. Never a pyrekordbox database (W1)."""
+    _assert_copy(path)
     if _is_encrypted(path):
         import sqlcipher3
 
@@ -204,6 +218,10 @@ class Snapshot:
     """A private copy of the live library, read with plain SQL (W2)."""
 
     def __init__(self, folder: Path, path: Path) -> None:
+        # It removes its folder on close, so it must be a snapshot folder of its own.
+        if not (_in_temp(folder) and Path(folder).name.startswith(SNAP_PREFIX)
+                and Path(path).parent == Path(folder)):
+            raise RbError(f"internal: the librarian only reads copies of a Rekordbox library, not {path}")
         self.folder, self.path = folder, path
         self._con = _connect(path)
 
@@ -240,7 +258,7 @@ def snapshot(live_db: Path, *, tries: int = 3) -> Snapshot:
     the copy. The live file is never opened with SQLite."""
     live_db = Path(live_db)
     for _ in range(tries):
-        folder = Path(tempfile.mkdtemp(prefix="librarian-rb-snap-"))
+        folder = Path(tempfile.mkdtemp(prefix=SNAP_PREFIX))
         before = _stat_sig(live_db)
         for suffix in ("", "-wal", "-shm"):
             src = live_db.with_name(live_db.name + suffix)
@@ -581,7 +599,7 @@ class DbRun:
     def prepare(self) -> None:
         """Guard a, b, c, f -> backup and proof -> guard d, e on the backup -> scratch."""
         check_live(self.live_db, self.probes, backup_dir=self.run_dir)
-        self.section.update(backup(self.live_db, self.run_dir / "rekordbox-db"))
+        self.section.update(backup(self.live_db, self.run_dir / BACKUP_DIR))
         with reader(Path(self.section["backup"])) as q:
             fp, found = row_refusals(q, self.known)
             if found:
