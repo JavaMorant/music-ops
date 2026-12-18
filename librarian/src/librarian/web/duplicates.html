@@ -36,7 +36,8 @@ const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) =>
 const PAGE = 100;  // group lines shown at a time: a large library never builds thousands of rows at once
 let page = null, poll = null;
 const open = new Set();
-const shown = { groups: PAGE, pairs: PAGE, twins: PAGE };
+const shown = { groups: PAGE, pairs: PAGE, twins: PAGE, preview: PAGE };
+let lastPreview = null;
 
 async function api(path, opts) {
   let r;
@@ -261,17 +262,19 @@ async function buildPreview() {
 }
 
 function showPreview(p, scroll) {
+  if (p !== lastPreview) { lastPreview = p; shown.preview = PAGE; }
   const probs = p.problems.length ? `<div class="banner warm"><div>${p.problems.map(esc).join("<br>")}</div></div>` : "";
   const table = p.items.length ? `<table><thead><tr><th>Set aside (never deleted)</th><th style="width:28px"></th>
-      <th>The copy that stays</th><th style="width:76px">Size</th><th style="width:250px">Rekordbox</th></tr></thead><tbody>${p.items.map((i) => `<tr>
+      <th>The copy that stays</th><th style="width:76px">Size</th><th style="width:250px">Rekordbox</th></tr></thead><tbody>${p.items.slice(0, shown.preview).map((i) => `<tr>
       <td><div class="fname">${esc(i.file.name)}</div><div class="faint">${esc(i.file.folder)}</div></td><td class="arrow">→</td>
       <td><div class="fname">${esc(i.keep.name)}</div><div class="faint">${esc(i.keep.folder)}</div></td>
       <td>${size(i.size)}</td><td class="reason">${esc(i.rekordbox)}</td></tr>`).join("")}
-      <tr class="total"><td colspan="3">Total</td><td>${size(p.size)}</td><td></td></tr></tbody></table>` : "";
+      <tr class="total"><td colspan="3">Total${p.items.length > shown.preview ? ` (all ${p.items.length} files)` : ""}</td><td>${size(p.size)}</td><td></td></tr></tbody></table>${more("preview", p.items.length)}` : "";
   $("preview").innerHTML = `<section class="panel group" id="previewPanel"><h2>Preview <span class="n">${p.count}</span>
       <span class="note">${esc(p.message)}</span></h2>${probs}${table}
       <div class="row" style="margin-top:14px"><button disabled title="${esc(p.apply.message)}">Set aside ${plural(p.count, "file")}</button>
       <span class="muted">${esc(p.apply.message)}</span></div></section>`;
+  $("preview").querySelectorAll("[data-more]").forEach((el) => { el.onclick = () => { shown.preview += PAGE; showPreview(lastPreview, false); }; });
   if (scroll) $("previewPanel").scrollIntoView({ behavior: "smooth", block: "start" });
 }
 

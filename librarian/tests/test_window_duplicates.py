@@ -381,6 +381,10 @@ def test_home_card_navigation_and_page(tmp_path, home, lib, live):
                   "Two Rekordbox entries, one file", "/api/duplicates/preview", "set aside (never deleted)"):
         assert words in page, words
     assert "quarantine" not in page.lower()
+    # a large result: 100 lines at a time, rows built only for an opened group, the preview paged too
+    for paged in ("const PAGE = 100", "scan.groups.slice(0, shown.groups)", "scan.pairs.slice(0, shown.pairs)",
+                  "p.items.slice(0, shown.preview)", 'open.has(g.id) ? groupBody(g) : ""'):
+        assert paged in page, paged
     home_page = client.get("/home.html").text
     assert "dupCard(home.duplicates" in home_page and 'class="card soon" id="dupCard"' not in home_page
     assert "dedupe.html" not in nav and "dedupe.html" not in home_page and "dedupe.html" not in page
