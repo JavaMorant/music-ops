@@ -2,6 +2,29 @@
 
 Newest first. Times come from the clock.
 
+## Fri 18 Dec 2026 04:56: on mains ("PLUGED IN GO"); gate review back, fix round and Duplicates page running
+
+- Step 2 (Rekordbox writer), `feat/librarian-rb-db` at 7134e02: the Opus recheck closed all eight earlier findings and
+  found one more undo fault. The lead's gate review (one Fable agent, full result in
+  `~/dev/librarian-build/notes/rb-gate-fable.json`) says NOT READY YET, three must-fix, all small, none reachable in
+  the one-file first run: (1) an undo must decide from the disk before it moves anything, so one file that cannot go
+  back no longer stalls it; (2) one lock between processes, so a second command cannot "settle" a run still working;
+  (3) the old direct writers in `rekordbox_sync.py` are retired. Six should-fix, four taken. Checked and sound: the
+  whole first-run cycle on a copy (16 of 16), exFAT, a drive pulled at six points, no switch that skips the guard or
+  the backup, no secret in any log. Fix round plus recheck: run `wf_5b838bbb-350`. Then the lead runs the gate's
+  scripts himself, merges into `main`, and merges the writer into the window branch.
+- The runbook for the supervised first run is written: `~/dev/librarian-build/out/step2/first-run-runbook.md`
+  (with `first_run_check.py`). It needs him, the SSD, Rekordbox closed, sticks unplugged, mains.
+- Step 3 (the window), `feat/librarian-window` at 787b7f4 (pushed): slice 1 passed its recheck; slice 2a (New music up
+  to the preview) is built, suite 715 passed, screenshots in `~/dev/librarian-build/out/window/slice2/`; slice 3a
+  (Duplicates up to the preview) is building, run `wf_606ecc55-149`. Still to build after the writer merges: 2b
+  (filing: the COPY-IN action, Rekordbox edits, undo) and 3b (setting aside: writer edits 6 and 7), then each slice's
+  review.
+- Each worktree's test runs now have their own temp folder (`lpy-rb`, `lpy-win`): the two suites were removing each
+  other's working copies.
+- Open question for him: database backups (88 MB each, holding his Rekordbox account's sign-in row) pile up in the
+  runs folder on the SSD he carries. Default if he says nothing: keep them all, as now.
+
 ## Fri 18 Dec 2026 03:46: stopped at 17% battery (nobody plugged in); both lanes at clean points, pushed
 
 - Step 2 (Rekordbox writer), `feat/librarian-rb-db` at 7134e02: the second builder confirmed its list; the independent
