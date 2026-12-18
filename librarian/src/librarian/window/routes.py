@@ -309,6 +309,33 @@ def list_window_runs(ctx: WindowContext, *, settle: bool = True) -> dict:
             "runs_dir": str(runs_dir)}
 
 
+# --- an undo that stopped (after the second safety gate) -----------------------------------
+UNDO_STOPPED = "The undo stopped partway: {cause} {todo}"
+UNDO_AT_SWAP = ("The undo was interrupted at its last step, while it put your Rekordbox library back: {cause} "
+                "{todo}")
+UNDO_TODO_DRIVE = ("Plug the drive back in, then open the Runs page: it checks the run first, and then offers Undo "
+                   "if anything is left to put back.")
+UNDO_TODO = "Open the Runs page: it checks the run first, and then offers Undo if anything is left to put back."
+
+
+def _drive_away(ctx: WindowContext) -> bool:
+    return ctx.library is not None and not Path(ctx.library).is_dir()
+
+
+def undo_stopped_words(ctx: WindowContext, exc: BaseException, *, at_swap: bool = False) -> str:
+    """The sentence when an undo stops after it began (a drive that dropped out, a disk that
+    refused): of the same kind as an apply's (G10, G12), never raw errno text, and never
+    "did not run" for an undo whose swap may have happened."""
+    from .filing import plain_cause
+
+    root = exc
+    while root.__cause__ is not None:  # the disk's own error, under the engine's wrappers
+        root = root.__cause__
+    cause = plain_cause(root if isinstance(root, OSError) else (exc.__cause__ or exc), ctx.library)
+    todo = UNDO_TODO_DRIVE if _drive_away(ctx) else UNDO_TODO
+    return (UNDO_AT_SWAP if at_swap else UNDO_STOPPED).format(cause=cause, todo=todo)
+
+
 # --- the jobs this slice can start --------------------------------------------------------
 def refresh_job(ctx: WindowContext):
     def run(h):
@@ -510,7 +537,7 @@ def install(app: FastAPI, ctx: WindowContext) -> None:
 
     @app.post("/api/window/undo")
     def window_undo(req: UndoRequest) -> dict:
-        from ..engine import EngineError, UndoPartialError, undo_run
+        from ..engine import DbSwapError, EngineError, UndoPartialError, undo_run
 
         state, sentence = ctx.library_state()
         if state != "ready":
@@ -536,10 +563,16 @@ def install(app: FastAPI, ctx: WindowContext) -> None:
                 raise HTTPException(409, refusal)
             j = undo_run(req.run_id, ctx.runs_dir(), library_root=ctx.library, rb_live=ctx.rb_live,
                          rb_probes=ctx.probes)
+        except HTTPException:
+            raise
+        except DbSwapError as exc:  # at or after the swap: it may have happened, so never "did not run"
+            raise HTTPException(409, undo_stopped_words(ctx, exc, at_swap=True))
         except UndoPartialError as exc:  # it ran and stopped partway: its own words say what to do
-            raise HTTPException(409, str(exc))
+            raise HTTPException(409, undo_stopped_words(ctx, exc) if _drive_away(ctx) else str(exc))
         except EngineError as exc:
             raise HTTPException(409, f"The undo did not run: {exc}")
+        except Exception as exc:  # the drive dropped out, or the disk refused: a sentence, never a raw error
+            raise HTTPException(409, undo_stopped_words(ctx, exc))
         finally:
             lock.release()
         from .undowords import undo_view
