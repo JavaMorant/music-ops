@@ -56,6 +56,7 @@ class WindowContext:
     duplicates: object = None  # duplicates.DupScan: the last Duplicates scan
     duplicates_preview: dict | None = None  # the last preview: {"id", "scan_id", "items": [AsideItem]}
     duplicates_result: dict | None = None  # the last setting aside's result (D4), until the next one or undo
+    apply_lock: object = None  # the app's one apply lock (held while a change is applied or undone)
     _cache: MetaCache | None = None
 
     @classmethod
@@ -134,6 +135,32 @@ BROKEN_WORDS = ("Its record cannot be read, so it cannot be undone, and neither 
                 "(in Finder, Cmd-Shift-. shows hidden folders), for example to the Desktop, then reload this page.")
 
 
+# A run that is working right now (G5, G8, G10): its record looks unfinished only because it
+# has not finished yet. Never "stopped partway", and its Undo waits for it.
+WORKING_APPLY = "Working: it is being applied right now. Wait for it to finish, then reload the page."
+WORKING_UNDO = "Working: it is being undone right now. Wait for it to finish, then reload the page."
+WORKING_REKORDBOX = "Rekordbox is updated as its last step."
+WAIT_FOR_IT = "A change is being made right now. Undo is offered here when it has finished: reload the page then."
+
+
+def _looks_unfinished(j) -> bool:
+    """Does the run's record say it, or an undo of it, has not finished?"""
+    db = j.rekordbox_db or {}
+    open_db = bool(j.rekordbox_db) and (db.get("outcome") is None
+                                        or any(u.get("outcome") is None for u in db.get("undos") or []))
+    return j.status == "applying" or open_db or any(a.status == "reverted" for a in j.actions)
+
+
+def _working(j) -> str:
+    """"undo" when the record shows an undo under way (an open undo, files already back),
+    else "apply"."""
+    db = j.rekordbox_db or {}
+    if any(u.get("outcome") is None for u in db.get("undos") or []) or any(
+            a.status == "reverted" for a in j.actions):
+        return "undo"
+    return "apply"
+
+
 def _status_words(j) -> str:
     """The run's state. After an undo, what the undo did, from its record (U2): never
     "the rest was put back" when nothing was."""
@@ -148,9 +175,10 @@ def _status_words(j) -> str:
     return _STATUS_WORDS.get(j.status, j.status)
 
 
-def describe_run(j, *, home: Path | None = None) -> dict:
+def describe_run(j, *, home: Path | None = None, working: str | None = None) -> dict:
     """One run on the Runs page: what the run did ("what"), its state and, after an undo,
-    what the undo did and, in an expander, each file it could not put back and why."""
+    what the undo did and, in an expander, each file it could not put back and why.
+    ``working`` ("apply" or "undo"): the run is being applied or undone right now (G8)."""
     from .filing import describe_copy_ins
     from .undowords import lines, notes, rekordbox_after_undo, undo_question
 
@@ -164,7 +192,9 @@ def describe_run(j, *, home: Path | None = None) -> dict:
     if aside:
         parts.append(f"set aside {aside} file{'s' if aside != 1 else ''} (never deleted)")
     pending = sum(1 for a in j.actions if a.status == "pending")
-    if pending and j.status == "applying":
+    if pending and j.status == "applying" and working == "apply":
+        parts.append(f"{pending} more change{'s' if pending != 1 else ''} to make")
+    elif pending and j.status == "applying":
         parts.append(f"{pending} change{'s' if pending != 1 else ''} not confirmed: {'they' if pending != 1 else 'it'} "
                      "may have been made before the run stopped")
     if not parts and j.status != "applying":
@@ -190,11 +220,15 @@ def describe_run(j, *, home: Path | None = None) -> dict:
     from .setwrite import set_run_words  # Sets (S7): a set written into Rekordbox says so
 
     what, rb, status = set_run_words(j, what, rb, _status_words(j))
+    if working:  # what it has done so far stands; its state is "working", never "stopped partway"
+        status = WORKING_UNDO if working == "undo" else WORKING_APPLY
+        if working == "apply" and db is not None:
+            rb = WORKING_REKORDBOX
     created = _when(j.created) or j.created
     undone = j.status == "undone"
     return {"run_id": j.run_id, "status": j.status, "when": created,
-            "status_words": status, "what": what, "rekordbox": rb,
-            "unfinished": j.status == "applying" or bool(db and db.get("outcome") is None),
+            "status_words": status, "what": what, "rekordbox": rb, "running": bool(working),
+            "unfinished": not working and (j.status == "applying" or bool(db and db.get("outcome") is None)),
             "broken": False, "undoable": False, "undo_refusal": None,
             "undo_question": None if undone else undo_question(j),
             "undo_lines": [x for x in lines(j, home=home) if not x["back"]] if undone else [],
@@ -217,15 +251,32 @@ def list_window_runs(ctx: WindowContext, *, settle: bool = True) -> dict:
     if state != "ready":
         return {"state": state, "message": sentence, "runs": [], "settled": []}
     runs_dir = ctx.runs_dir()
+    # A change this app is applying or undoing right now holds its apply lock: nothing is
+    # settled meanwhile (the run in flight is not unfinished, W10), and Undo waits for it.
+    busy = ctx.apply_lock is not None and ctx.apply_lock.locked()
     settled: list[str] = []
-    if settle:
+    if settle and not busy:
         try:
             settled = rb_run.settle_unfinished(runs_dir, live=ctx.rb_live)
         except Exception as exc:  # never a refusal for good (W10): show it and carry on
             settled = [f"Unfinished runs could not be checked just now ({exc}). Reload the page to try again."]
     broken: list = []
     journals = list_runs(runs_dir, broken=broken) if runs_dir.is_dir() else []
-    rows = [describe_run(j, home=ctx.home) for j in journals]
+    # The run in flight, if any, is the newest one not undone (an apply records its run
+    # before it moves anything; an undo is of the newest run): when its record looks
+    # unfinished and a change is being made right now, by this app or by another librarian
+    # command (it holds the Rekordbox library's lock), it is working, not stopped.
+    newest = max((j for j in journals if j.status != UNDONE), key=lambda j: j.run_id, default=None)
+    if newest is not None and broken and max(Path(b.path).parent.name for b in broken) > newest.run_id:
+        newest = None  # a newer run whose record cannot be read: nothing is offered (below)
+    working = None
+    if newest is not None and _looks_unfinished(newest):
+        try:
+            busy = busy or rb_run.running_now(ctx.rb_live)
+        except Exception:
+            pass
+        working = _working(newest) if busy else None
+    rows = [describe_run(j, home=ctx.home, working=working if j is newest else None) for j in journals]
     for b in broken:
         rid = Path(b.path).parent.name
         rows.append({"run_id": rid, "status": "broken", "when": _when(rid),
@@ -242,6 +293,9 @@ def list_window_runs(ctx: WindowContext, *, settle: bool = True) -> dict:
             break
         if r["status"] != UNDONE:
             r["undoable"] = True
+            if busy:  # the Undo route would refuse: a change is being made right now
+                r["undo_refusal"] = WAIT_FOR_IT
+                break
             # The check the Undo route makes: when it would refuse, the pages show
             # the refusal sentence in place of the Undo button.
             try:
@@ -306,6 +360,7 @@ class UndoRequest(BaseModel):
 
 def install(app: FastAPI, ctx: WindowContext) -> None:
     app.state.window = ctx
+    ctx.apply_lock = app.state.librarian.apply_lock  # Runs and Home ask it whether a change is working now
 
     @app.middleware("http")
     async def _seen(request: Request, call_next):

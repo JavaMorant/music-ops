@@ -66,6 +66,7 @@ async function api(path, opts) {
 function badge(r) {
   if (r.broken) return '<span class="badge bad">cannot be read</span>';
   if (r.status === "undone") return '<span class="badge dim">undone</span>';
+  if (r.running) return '<span class="badge warm">working</span>';
   if (r.unfinished) return '<span class="badge warm">unfinished</span>';
   return '<span class="badge ok">done</span>';
 }
