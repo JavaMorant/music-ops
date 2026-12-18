@@ -969,11 +969,11 @@ def _undo_run(run_id: str, runs_dir: Path, run_dir: Path, *, library_root, rb_li
                 _undo_copy_in(entry, copy_backs[i], journal, root)
             continue
         if db_report is None and _applied(entry):
-            if (journal.rekordbox_db is not None and entry.status == DONE
-                    and entry.action.src.exists() and not entry.action.dest.exists()):
-                # W13: a second undo must be safe to run. Done, source there and
-                # destination gone = already put back by an undo that died before
-                # it could say so (a database run that was never swapped).
+            if entry.status == DONE and entry.action.src.exists() and not entry.action.dest.exists():
+                # W13 and U1: a second undo must be safe to run, with or without a
+                # Rekordbox library. Done, source there and destination gone = already
+                # put back by an undo that died before it could say so (a file-only
+                # run, or a database run that was never swapped).
                 entry.status = REVERTED
                 write_journal(journal)
                 continue
