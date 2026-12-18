@@ -2,6 +2,17 @@
 
 Newest first. Times come from the clock.
 
+## Fri 18 Dec 2026 17:33: battery 15%; the SSD ejected cleanly by the lead; nothing running
+
+- The battery fell from 29% at 16:58 to 15% at 17:31 with no agent running (the SSD attached, his other programs
+  open). No answer from him since "plugged in my ssd". Nothing had a file open on the SSD, so the lead ejected it with
+  `diskutil eject` (not forced; "Disk /dev/disk6 ejected") at 17:32, so that a flat battery cannot catch his library
+  drive mounted. A notification on the Mac says so and asks for power. To use the drive again he unplugs it and
+  plugs it back in.
+- State unchanged from the block below: `feat/librarian-window` at 365acb8 and `main`'s notes are pushed; the
+  restart is `gate2-fix2.js` on mains. A watch (`work/battery-watch-mains-back.sh`) wakes the lead when mains power
+  is back, if this session is still alive; otherwise start from `NEXT-SESSION.md`.
+
 ## Fri 18 Dec 2026 16:58: stopped at 30% battery; the gate's fixes are pushed; the recheck is owed
 
 - `feat/librarian-window` at 365acb8, pushed. Run `wf_40b92e5c-983`: the fixer built every ruling of "After the
