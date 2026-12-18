@@ -2,6 +2,30 @@
 
 Newest first. Times come from the clock.
 
+## Fri 18 Dec 2026 13:06: "nothing left behind" fixed and worded; the latch builder running; the Mac on battery
+
+- `feat/librarian-window` at 8d5dc80, pushed. The lead's own run of the suite: 1069 passed, 3 skipped, 2 expected
+  failures. Run `wf_722d8f09-e56` has ended. Its fix round fixed both must-fix findings of the review (75c4240: at
+  apply, a copy that would now leave more cues behind than its preview showed is left out; 9741bc1: the engine works
+  out the audio of both files itself, under the lock, before anything is made, and checks both files again just
+  before the swap) and four smaller points. Its words pass (de29af4 to 8d5dc80) names tracks, playlists, My Tags and
+  history lists by their names, never by a database ID, gives folders in short form and sizes one way, and makes
+  Home's Undo ask the run's own question. Screenshots: `~/dev/librarian-build/out/window/follow/` and `words/`.
+- `feat/librarian-sets-history` at cb919fd, pushed: the four follow-up rulings are built (P2a, P2b, P2c, S2a; the
+  builder's suite run 1063 passed). On a copy of his database "Not played yet" lists 191 recordings and the Sets
+  pool holds 8,408 tracks.
+- Running now, run `wf_e2b1622d-652` (script `~/dev/librarian-build/work/ruled-merge.js`, started with
+  `only: 'ruled'`): one builder for the rulings that followed the review (the audio identity moves into the core and
+  covers the playback headers; nothing may change after the preview; the probes never crash; real kills in the
+  suite) and the first-run latch G14.
+- Then, in order: the lead's suite run and push; the merge builder (the same script with `only: 'merge'` and `prev`
+  set to the first builder's report); the lead's checks of the merged app; the safety gate
+  (`~/dev/librarian-build/work/gate2.js`, Fable with an Opus fallback), its fixes and recheck; the merge into `main`.
+- Power: the Mac went on battery at 12:27 (100% then, 99% at 13:06). A background watch wakes the lead at 30%;
+  everything is pushed before that.
+
+The table and the ETA below (in the 11:38 block) are unchanged.
+
 ## Fri 18 Dec 2026 11:38: Sets and History built and reviewed; "nothing left behind" reviewed, in its fix round
 
 - Sets and History: `feat/librarian-sets-history` at 993b484, pushed (run `wf_342a18be-882`: two builders, one
