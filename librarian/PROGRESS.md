@@ -2,6 +2,38 @@
 
 Newest first. Times come from the clock.
 
+## Fri 18 Dec 2026 16:08: the gate says ready for the supervised first run; its fixes running; a read-only pass on his real library
+
+- The second safety gate (Fable, run `wf_02be9655-e80`, at c30ae1b): verdict "ready for the supervised first run".
+  It found no path that loses, overwrites or deletes a file, leaves a Rekordbox entry at a missing file or on other
+  audio, loses or doubles a cue, My Tag, history entry, playlist place, play or rating, strands a run or an undo, or
+  changes anything without the guard, backup, verify, swap, lock and latch. Evidence: his first batch on a copy of
+  his database (179 Downloads pairs applied and undone, checked by content); 132 real kills and 66 drive pulls at
+  every step of an apply and an undo; 25 states after a Rekordbox or Finder session; the proof and path attacks; the
+  latch and 17 closed addresses in 11 spellings. Result: `~/dev/librarian-build/out/gate2/gate-result.txt`.
+- It found 2 must-fix (both false sentences: a run still working is called "stopped partway" with Undo offered; a
+  wrong sentence after a partial undo of two Downloads copies of one library copy), 7 should-fix and 7 points for the
+  lead. Rulings: `window-rulings.md`, "After the second safety gate" (G16 a page's run makes no hidden second copy of
+  a file it only moves; no sentence says "freeing"; G17 the library is never a drive's top folder or a Rekordbox
+  export; the icon runs a pinned checkout; a drive that drops out during an undo gets a sentence).
+- Running now, run `wf_40b92e5c-983` (`~/dev/librarian-build/work/gate2-fix.js`): one Opus fixer for the findings
+  and those rulings, then an Opus recheck with the gate's own scripts. The first fixer was stopped after a few
+  minutes so that one round covers the rulings too; its uncommitted start is in the worktree for the new one.
+- His SSD was plugged in at about 15:55. A read-only pass through the real app on his real library and Downloads
+  (the guard refusing every write; the latch off; a private copy of the database, since removed): library check
+  8,940 tracks in 3 s; first New music scan 40 s; all 195 copies he already has can be cleared in one preview with no
+  cue left behind (168 where his entry takes the library copy, 22 plain, 5 not in Rekordbox; 1.8 GB); 14 new tracks
+  (13 need a genre chosen); Duplicates 5 s: 157 true copies in 144 groups (1.0 GB), 46 doubtful pairs, 49 files with
+  two entries; Sets pool 8,408, a 90-minute set in under a second; History 39 sessions. Nothing changed on the SSD,
+  in Downloads or in Rekordbox (counts and the database hash equal before and after). Record:
+  `~/dev/librarian-build/work/dryrun/out/dryrun-summary.md`.
+- Then: the lead's suite run and push; the first-run sheet (`work/runbook.js`, with the gate's additions in
+  `out/gate2/gate-result.txt`); the merge into `main`; the pinned checkout for the icon.
+- Power: on battery since 12:27; 54% at 16:07, falling about 25% an hour with the SSD attached. He was asked to plug
+  in. The watch stops the lead at 30%.
+
+The table and the ETA below (in the 11:38 block) are unchanged.
+
 ## Fri 18 Dec 2026 15:23: the old pages closed in the app; the safety gate running
 
 - `feat/librarian-window` at c30ae1b, pushed. The lead's own run of the suite: 1262 passed, 3 skipped, 1 expected
