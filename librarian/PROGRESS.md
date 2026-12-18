@@ -2,6 +2,32 @@
 
 Newest first. Times come from the clock.
 
+## Fri 18 Dec 2026 16:58: stopped at 30% battery; the gate's fixes are pushed; the recheck is owed
+
+- `feat/librarian-window` at 365acb8, pushed. Run `wf_40b92e5c-983`: the fixer built every ruling of "After the
+  second safety gate" in eight commits (3e5a5cd a run still working is said to be working; 9266761 the words after a
+  partial undo of two copies of one library copy; 18a7cfc G16 no hidden second copy of a file a page only moves;
+  8bc18f3 no sentence says "freeing"; d4af649 G17 the library is never a drive's top folder or a Rekordbox export;
+  b14cb0f `app-bundle` prints the folder and commit the icon will run; a30c593 a drive that drops out during an undo
+  gets a sentence; 365acb8 smaller words). Its report: `~/dev/librarian-build/out/gate2/fixer-report.txt`.
+- NOT yet done on those commits: the lead's own suite run, and the independent recheck (stopped as it began, on
+  purpose, at 30% battery).
+- One test fails while his SSD is plugged in (`tests/test_rb_db_real.py`, the real run that relinks doubled rows:
+  it takes real paths from the copy of his database and expects no file there; the engine rightly refuses to
+  overwrite his real file, and the guard blocks every write). The fixer's suite runs: 1295 passed, 1 failed (that
+  test), 3 skipped, 1 expected failure. Ruled: tests never depend on his drives (`window-rulings.md`, "After the
+  gate's fix round", with two more small rulings: a drive that drops out during an apply gets a sentence; G17a what
+  the folder picker offers).
+- TO RESTART, on mains: `Workflow({scriptPath: '~/dev/librarian-build/work/gate2-fix2.js'})` (no arguments): one
+  Opus fixer for those three rulings, then the Opus recheck of everything since c30ae1b with the gate's own scripts.
+  Then: the lead's suite run and push; `work/runbook.js` with
+  `args: {tip, additions_file: '~/dev/librarian-build/out/gate2/gate-result.txt', notes}`; the merge into `main`; the
+  pinned checkout for the icon.
+- A watch (`work/battery-watch-low.sh`) wakes the lead when mains power is back or the battery reaches 15%.
+- Power: on battery since 12:27; 29% now. His SSD is still plugged in.
+
+The table and the ETA below (in the 11:38 block) are unchanged.
+
 ## Fri 18 Dec 2026 16:08: the gate says ready for the supervised first run; its fixes running; a read-only pass on his real library
 
 - The second safety gate (Fable, run `wf_02be9655-e80`, at c30ae1b): verdict "ready for the supervised first run".

@@ -1,8 +1,8 @@
 # Librarian December build: next session
 
 START HERE: read `librarian/PROGRESS.md` (newest first), then the Decision Spec at
-`~/Skye/00-Inbox/grill-dj-librarian-app-2026-12-17.md`. Written Fri 18 Dec 2026 15:25. He is travelling: the Mac is
-with him (on battery since 12:27 on 18 Dec); the SSD and the sticks are not connected.
+`~/Skye/00-Inbox/grill-dj-librarian-app-2026-12-17.md`. Written Fri 18 Dec 2026 16:58. He is travelling: the Mac is
+with him (on battery since 12:27 on 18 Dec); he plugged the SSD in at about 15:55 on 18 Dec; the sticks are not connected.
 
 ## State
 
@@ -13,7 +13,7 @@ with him (on battery since 12:27 on 18 Dec); the SSD and the sticks are not conn
   comes first: `~/dev/librarian-build/out/step2/first-run-runbook.md` (with `first_run_check.py`). It needs him at the
   Mac for about twenty minutes, the SSD plugged in, Rekordbox closed, the sticks unplugged, mains power.
 - Steps 3 and 4, the app: ONE branch now, `feat/librarian-window` in `~/dev/music-ops-wt-lib-win` (wrapper
-  `~/dev/librarian-build/bin/lpy-win`), pushed at c30ae1b (the lead's suite run: 1262 passed, 3 skipped, 1 expected
+  `~/dev/librarian-build/bin/lpy-win`), pushed at 365acb8 (the lead's last own suite run was at c30ae1b: 1262 passed, 3 skipped, 1 expected
   failure). `feat/librarian-sets-history` (cb919fd) is merged into it (merge commit 15563f4); its worktree
   `~/dev/music-ops-wt-lib-sets` is no longer needed. Rules: `~/dev/librarian-build/notes/window-rulings.md` (read its
   last five sections first, from "Nothing he made in Rekordbox is left behind" to "After the latch builder") and
@@ -25,21 +25,28 @@ with him (on battery since 12:27 on 18 Dec); the SSD and the sticks are not conn
     hand); the old pages closed inside the app (G15) and `librarian serve` closed (G15a); nothing in the package can
     replace a file; the Dock icon's script (`librarian app-bundle`, install steps in
     `~/dev/librarian-build/notes/install-checklist.md`).
-  - Running when this was written: run `wf_02be9655-e80`, script `~/dev/librarian-build/work/gate2.js` with
-    `args: {tip: 'c30ae1b', notes: ...}` (the notes are in `work/gate2-notes.md`): the second safety gate (Fable, with
-    an Opus fallback), an Opus fix round, an Opus recheck. If it was cut off: its scripts and records are in
-    `~/dev/librarian-build/work/gate2/`; start the script again with that run id and the same arguments (finished
-    agents come back from the journal), or read `git -C ~/dev/music-ops-wt-lib-win log` for what the fixer committed.
-- After the gate, in order:
-  1. Read the gate's result (`notes/showres.py` on that run's `journal.jsonl`: labels `gate:fable`, `fix:gate`,
-     `recheck:gate`); rule on what it left for the lead; run the suite; push.
-  2. The sheet for the first run: `~/dev/librarian-build/work/runbook.js` with
-     `args: {tip, additions_file, notes}` (save the gate's `runbook_additions` and findings to a file first). It writes
-     `~/dev/librarian-build/out/first-run/runbook.md`, `first_run_check.py` and `rehearsal.md`; a second reader
-     follows the sheet cold; the writer mends.
-  3. Merge `feat/librarian-window` into `main`; run the suite there; push. Update `install-checklist.md` for the latch
-     (Home shows its line until the first run is done; the lead sets it by hand, then the app is restarted).
-  4. With him (about 45 minutes at the Mac, SSD plugged in, sticks out, on mains): a dry look through the app with
+  - STOPPED at 30% battery on 18 Dec at 16:57, nothing running. The second safety gate (Fable, run
+    `wf_02be9655-e80`, at c30ae1b) said "ready for the supervised first run"; its result is in
+    `~/dev/librarian-build/out/gate2/gate-result.txt` (with the additions for the first-run sheet). The fixer's eight
+    commits (to 365acb8) are pushed; its report is `out/gate2/fixer-report.txt`. Owed on them: the lead's own suite
+    run and the independent recheck.
+  - One test fails while his SSD is plugged in (`tests/test_rb_db_real.py`, the real run that relinks doubled rows);
+    it is the first of three small rulings in `window-rulings.md`, "After the gate's fix round".
+- To restart, on mains, in order:
+  1. `Workflow({scriptPath: '~/dev/librarian-build/work/gate2-fix2.js'})`, no arguments: one Opus fixer for the
+     three small rulings, then the Opus recheck of everything since c30ae1b with the gate's own scripts.
+  2. Read both reports (`notes/showres.py` on that run's `journal.jsonl`: labels `fix2:gate`, `recheck:gate`); rule
+     on what is left; run the suite (`cd ~/dev/music-ops-wt-lib-win/librarian && ~/dev/librarian-build/bin/lpy-win -m
+     pytest -q -p no:cacheprovider`); push.
+  3. The sheet for the first run: `~/dev/librarian-build/work/runbook.js` with `args: {tip: <the rechecked commit>,
+     additions_file: '/Users/awandedibidi/dev/librarian-build/out/gate2/gate-result.txt', notes: ...}`. In the notes
+     say: the gate's check script is `work/gate2/first_run_check2.py`; on his data only 4 pairs match L8 exactly;
+     the icon runs a pinned checkout with its own venv (install checklist step 1), not the gate's PYTHONPATH line;
+     a read-only pass on his real library is recorded in `work/dryrun/out/dryrun-summary.md` (first scan 40 s, all
+     195 copies clearable with no cue left behind).
+  4. Merge `feat/librarian-window` into `main`; run the suite there; push. Tag the commit; make the pinned checkout
+     `~/dev/librarian-app` at that tag with its own venv.
+  5. With him (about 45 minutes at the Mac, SSD plugged in, sticks out, on mains): a dry look through the app with
      the latch off; the supervised first run by the sheet; the latch set by hand; one copy cleared and one set written
      through the app, each looked at in Rekordbox and undone; then the first real batches of his Downloads.
 - The worktrees `~/dev/music-ops-wt-lib`, `~/dev/music-ops-wt-lib-rb` and `~/dev/music-ops-wt-lib-sets` are no longer
