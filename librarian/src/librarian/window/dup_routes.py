@@ -5,9 +5,10 @@ behind the same Host and Origin guard (G3). With the library away every scan,
 change and preview is refused with the plug-in sentence and nothing is created
 (G12); the last scan is not shown until the drive is back.
 
-For the next part (setting aside, D4): ``ctx.duplicates_preview["items"]`` holds
-the ``duplicates.AsideItem`` list of the last preview (its id is the preview's id),
-and ``duplicates.preview(scan)`` builds it again from the ticks.
+Setting aside (D4) starts from ``ctx.duplicates_preview["items"]`` (the
+``duplicates.AsideItem`` list of the last preview; its id is the preview's id) as a
+job under the apply lock (``setaside.setaside_job``); its result is kept in
+``ctx.duplicates_result`` until the next one or an undo.
 """
 
 from __future__ import annotations
@@ -19,7 +20,8 @@ from uuid import uuid4
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 
-from .duplicates import APPLY_LATER, DupError, choose_keeper, preview, scan_duplicates, tick_copy, tick_pair
+from . import filing, setaside
+from .duplicates import DupError, choose_keeper, preview, scan_duplicates, tick_copy, tick_pair
 from .jobs import JobBusy
 from .nm_routes import ensure_index
 
@@ -71,6 +73,10 @@ class KeepRequest(BaseModel):
     file_id: str
 
 
+class ApplyRequest(BaseModel):
+    preview_id: str
+
+
 def _ready(ctx) -> None:
     state, sentence = ctx.library_state()
     if state != "ready":
@@ -95,6 +101,7 @@ def install_duplicates(app: FastAPI, ctx) -> None:
         shown = pv["view"] if pv and scan is not None and pv.get("scan_id") == scan.id else None
         return {"state": state, "message": sentence if state != "ready" else "",
                 "scan": scan.to_dict() if scan else None, "preview": shown,
+                "result": ctx.duplicates_result if state == "ready" else None,
                 "job": job.to_dict() if job else None}
 
     @app.post("/api/duplicates/scan")
@@ -146,9 +153,34 @@ def install_duplicates(app: FastAPI, ctx) -> None:
                     "message": (f"{n} file{'s' if n != 1 else ''} would be set aside (never deleted), freeing "
                                 f"{_size(total)}." if n
                                 else "Nothing is ticked. Tick the copies to set aside, then build the preview again."),
-                    "apply": {"enabled": False, "message": APPLY_LATER}}
+                    "apply": filing.apply_view(n, filing.guard_now(ctx), doing="setting aside")}
             # Kept until a tick changes or the next scan: a reopened page shows it again,
-            # and setting aside (the next part) starts from its items.
+            # and setting aside starts from its items.
             ctx.duplicates_preview = {"id": pid, "scan_id": scan.id, "items": items, "made": time.time(),
                                       "view": view}
         return view
+
+    @app.post("/api/duplicates/apply")
+    def duplicates_apply(req: ApplyRequest) -> dict:
+        """Set the preview's copies aside (D4): a job, under the apply lock, that checks
+        the ticks and the preview again first. Refused plainly when the preview is not
+        the current one."""
+        _ready(ctx)
+        with _LOCK:
+            pv, scan = ctx.duplicates_preview, ctx.duplicates
+            if pv is None or scan is None or pv["id"] != req.preview_id or pv["scan_id"] != scan.id:
+                raise HTTPException(409, "The preview has changed since it was shown. Build the preview again, "
+                                         "then set aside.")
+            items = list(pv["items"])
+        if not items:
+            raise HTTPException(409, "Nothing is ticked. Tick the copies to set aside, then build the preview again.")
+        lock = app.state.librarian.apply_lock
+        if not lock.acquire(blocking=False):
+            raise HTTPException(409, "Another change is being applied. Wait for it to finish, then try again.")
+        try:
+            job = ctx.jobs.start("set-aside-duplicates", "Set duplicates aside",
+                                 setaside.setaside_job(ctx, scan, items, lock))
+        except JobBusy as exc:
+            lock.release()
+            raise HTTPException(409, str(exc))
+        return job.to_dict()

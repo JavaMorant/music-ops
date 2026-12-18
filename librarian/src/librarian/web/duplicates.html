@@ -17,13 +17,14 @@
   <p class="lede">True copies of the same recording in your library, with the copy that stays. Intros, edits, remixes and other versions are never counted as copies. Ticked copies are set aside (never deleted), and nothing moves until you apply.</p>
   <div id="msg"></div>
   <div id="job"></div>
+  <div id="result"></div>
   <div class="panel" id="top"><div class="muted">Reading…</div></div>
   <div id="preview"></div>
   <div id="groups"></div>
   <div class="applybar" id="bar" hidden>
     <span id="barCount" class="muted"></span>
     <span class="spacer"></span>
-    <span class="faint">Setting aside arrives with the next update.</span>
+    <span class="faint">Build the preview to see each copy beside the copy that stays, then set them aside.</span>
     <button class="secondary" id="previewBtn">Build preview</button>
   </div>
 </main>
@@ -37,7 +38,7 @@ const PAGE = 100;  // group lines shown at a time: a large library never builds 
 let page = null, poll = null;
 const open = new Set();
 const shown = { groups: PAGE, pairs: PAGE, twins: PAGE, preview: PAGE };
-let lastPreview = null;
+let lastPreview = null, shownPreview = null;
 
 async function api(path, opts) {
   let r;
@@ -261,8 +262,21 @@ async function buildPreview() {
   try { showPreview(await post("/api/duplicates/preview"), true); } catch (e) { say("bad", e.message); }
 }
 
+function applyBar(p) {
+  const g = p.apply.guard || { found: false, ok: true, reasons: [] };
+  const refused = g.found && !g.ok;
+  const words = refused
+    ? `<div class="banner warm" style="margin:0;flex:1"><div><b>Rekordbox must be closed before setting aside.</b><ul>${
+        g.reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul></div></div>`
+    : `<span class="muted" style="flex:1">${esc((g.reasons || [])[0] || p.apply.message)}</span>`;
+  return `<div class="row" style="margin-top:14px;align-items:flex-start">
+      <button id="applyBtn" ${p.apply.enabled ? "" : `disabled title="${esc(p.apply.message)}"`}>Set aside ${plural(p.count, "file")}</button>
+      ${words}${refused ? '<button class="secondary small" id="checkAgain">Check again</button>' : ""}</div>`;
+}
+
 function showPreview(p, scroll) {
   if (p !== lastPreview) { lastPreview = p; shown.preview = PAGE; }
+  shownPreview = p;
   const probs = p.problems.length ? `<div class="banner warm"><div>${p.problems.map(esc).join("<br>")}</div></div>` : "";
   const table = p.items.length ? `<table><thead><tr><th>Set aside (never deleted)</th><th style="width:28px"></th>
       <th>The copy that stays</th><th style="width:76px">Size</th><th style="width:250px">Rekordbox</th></tr></thead><tbody>${p.items.slice(0, shown.preview).map((i) => `<tr>
@@ -272,10 +286,67 @@ function showPreview(p, scroll) {
       <tr class="total"><td colspan="3">Total${p.items.length > shown.preview ? ` (all ${p.items.length} files)` : ""}</td><td>${size(p.size)}</td><td></td></tr></tbody></table>${more("preview", p.items.length)}` : "";
   $("preview").innerHTML = `<section class="panel group" id="previewPanel"><h2>Preview <span class="n">${p.count}</span>
       <span class="note">${esc(p.message)}</span></h2>${probs}${table}
-      <div class="row" style="margin-top:14px"><button disabled title="${esc(p.apply.message)}">Set aside ${plural(p.count, "file")}</button>
-      <span class="muted">${esc(p.apply.message)}</span></div></section>`;
+      <div id="applyBar">${applyBar(p)}</div>
+      <div class="faint" style="margin-top:8px">Each ticked copy moves into your library's set-aside folder (never deleted). In Rekordbox its entry follows it, and its playlist places, plays and rating move to the copy that stays. Setting aside can be undone.</div></section>`;
   $("preview").querySelectorAll("[data-more]").forEach((el) => { el.onclick = () => { shown.preview += PAGE; showPreview(lastPreview, false); }; });
+  wireApply();
   if (scroll) $("previewPanel").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function wireApply() {
+  if ($("applyBtn")) $("applyBtn").onclick = applyPreview;
+  if ($("checkAgain")) $("checkAgain").onclick = checkAgain;
+}
+
+async function checkAgain() {
+  try {
+    const g = await api("/api/rekordbox/guard");
+    const p = shownPreview;
+    p.apply.guard = g;
+    p.apply.enabled = p.count > 0 && g.ok;
+    $("applyBar").innerHTML = applyBar(p);
+    wireApply();
+    say(g.ok ? "ok" : "warm", g.ok ? "Rekordbox is closed now: you can set the copies aside." : "Rekordbox is still not ready: see the reasons below the preview.");
+  } catch (e) { say("bad", e.message); }
+}
+
+async function applyPreview() {
+  const p = shownPreview;
+  if (!p || !confirm(`Set ${plural(p.count, "file")} aside? They move into your library's set-aside folder; nothing is deleted, and you can undo it.`)) return;
+  say("", "");
+  try { await post("/api/duplicates/apply", { preview_id: p.id }); clearPreview(); watchJob(); }
+  catch (e) { say("bad", e.message); }
+}
+
+// --- the result of setting aside (D4) ------------------------------------------------------------------
+function showResult(r) {
+  if (!r) { $("result").innerHTML = ""; return; }
+  const kind = r.ok ? "ok" : r.partial ? "bad" : "warm";
+  const head = r.ok ? r.headline : r.message;
+  const files = (r.files || []).length ? `<details><summary class="muted">Show each copy</summary><table><thead><tr><th>Set aside</th><th>From</th><th>The copy that stays</th></tr></thead><tbody>${
+      r.files.map((f) => `<tr><td>${esc(f.name)}</td><td class="muted">${esc(f.folder)}</td><td>${esc(f.keep)}</td></tr>`).join("")}</tbody></table></details>` : "";
+  const lines = [r.where, r.rekordbox, ...(r.reasons || []), ...(r.notes || [])].filter(Boolean)
+    .map((x) => `<div class="reason">${esc(x)}</div>`).join("");
+  const left = r.left_alone_count ? `<details open><summary class="muted">Left alone: ${plural(r.left_alone_count, "file")}, with the reason</summary>
+      <table><thead><tr><th>File</th><th>Why</th></tr></thead><tbody>${r.left_alone.map((x) =>
+        `<tr><td>${esc(x.name)}</td><td class="reason">${esc(x.why)}</td></tr>`).join("")}</tbody></table>${
+        r.left_alone_count > r.left_alone.length ? `<div class="faint">and ${r.left_alone_count - r.left_alone.length} more</div>` : ""}</details>` : "";
+  const undo = r.run_id && r.undo ? `<button class="secondary" id="undoAside">Undo this</button>` : "";
+  $("result").innerHTML = `<section class="panel group" id="resultPanel"><h2>${r.ok ? "Set aside" : "Not set aside"}
+      <span class="note">${esc(when(r.finished))}</span></h2>
+      <div class="banner ${kind}" style="margin:0 0 10px">${esc(head)}</div>${lines}${files}${left}
+      <div class="row" style="margin-top:12px">${undo}<span class="spacer"></span>${r.run_id ? `<span class="faint mono">${esc(r.run_id)}</span>` : ""}</div></section>`;
+  if ($("undoAside")) $("undoAside").onclick = () => undoAside(r.run_id);
+}
+
+async function undoAside(runId) {
+  if (!confirm("Undo this? The set-aside copies go back where they were, and in Rekordbox their playlist places, plays and ratings go back to them. Nothing is deleted.")) return;
+  try {
+    const r = await post("/api/window/undo", { run_id: runId });
+    say("ok", [r.message, ...(r.notes || [])].join(" "));
+    $("result").innerHTML = "";
+  } catch (e) { say("bad", e.message); }
+  watchJob();
 }
 
 // --- the scan job ------------------------------------------------------------------------------------
@@ -285,6 +356,7 @@ function jobStrip(j) {
   $("job").innerHTML = `<div class="panel"><div class="row"><b>${esc(j.title)}</b>
       <span class="muted">${esc(p.label)}${p.total ? ` · ${p.done} of ${p.total}` : ""}</span><span class="spacer"></span>
       ${j.cancellable ? `<button class="secondary small" id="jobCancel" ${j.cancel_asked ? "disabled" : ""}>${j.cancel_asked ? "Stopping…" : "Cancel"}</button>` : ""}</div>
+      ${!j.cancellable && j.kind === "set-aside-duplicates" ? '<div class="muted" style="margin-top:6px">Setting aside cannot be stopped once it has started changing things. It finishes by itself, and you can undo it afterwards.</div>' : ""}
       <div class="bar" style="margin-top:10px"><span style="width:${pct}%"></span></div></div>`;
   if ($("jobCancel")) $("jobCancel").onclick = async () => {
     try { await api(`/api/jobs/${j.id}/cancel`, { method: "POST" }); } catch (e) { say("bad", e.message); }
@@ -297,6 +369,7 @@ async function watchJob() {
   try {
     const { job } = await api("/api/jobs/current");
     if (jobStrip(job)) { if ($("scanBtn")) $("scanBtn").disabled = true; poll = setTimeout(watchJob, 400); return; }
+    if (job && job.kind === "set-aside-duplicates" && job.state === "failed") say("bad", `Setting aside stopped: ${job.error}`);
     if (job && job.kind === "scan-duplicates") {
       if (job.state === "failed") say("bad", `The scan stopped: ${job.error}`);
       if (job.state === "cancelled") say("warm", "Scan cancelled. Nothing was changed.");
@@ -316,7 +389,7 @@ async function load() {
   // ?open=g1,p1 opens those groups (a link from elsewhere, and the screenshots)
   const want = new URLSearchParams(location.search).get("open");
   if (want) want.split(",").forEach((x) => open.add(x));
-  topPanel(); groups();
+  topPanel(); groups(); showResult(page.result);
   if (page.preview) showPreview(page.preview, false);
 }
 

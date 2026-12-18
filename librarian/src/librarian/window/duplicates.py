@@ -15,8 +15,8 @@ scan, in three groups:
 The routes un-tick and tick copies, choose another copy to stay (refused when a
 copy the Collection knows would be set aside in favour of one it does not know),
 tick one of a doubtful pair, and build the preview: every file to set aside, the
-copy that stays and one line about Rekordbox. Nothing here moves or writes a file
-(setting aside, D4, is the next part).
+copy that stays and one line about Rekordbox. Nothing here moves or writes a file:
+setting aside (D4) is ``setaside.py``.
 """
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ from ..dedup_v2 import FileInfo, plan_groups
 from .metacache import is_cloud_only
 from .rbfacts import key as rb_key
 
-APPLY_LATER = "Setting aside arrives with the next update."
+APPLY_LATER = "Build the preview, then set the ticked copies aside from it."
 LINE_BOTH = "Its playlist places, plays and rating move to the copy that stays."
 LINE_NOT_IN = "Not in your Collection."
 LINE_NO_RB = "No Rekordbox library on this Mac: only the file is set aside."

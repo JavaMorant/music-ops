@@ -120,7 +120,7 @@ def test_scan_finds_true_copies_a_doubtful_pair_and_two_entries_one_file(tmp_pat
     t = scan["twins"][0]
     assert t["name"] == "Rio Lane - Harbour.mp3" and t["folder"] == "House" and t["in_library"]
     assert [e["id"] for e in t["entries"]] == ["4", "5"] and [e["plays"] for e in t["entries"]] == [2, 7]
-    assert scan["apply"] == {"enabled": False, "message": "Setting aside arrives with the next update."}
+    assert scan["apply"] == {"enabled": False, "message": D.APPLY_LATER}
 
 
 def test_the_versions_in_the_fixture_are_different_by_the_rules(lib):
@@ -222,7 +222,7 @@ def test_preview_lines_total_and_apply_waits(tmp_path, home, lib, live):
     sizes = {f["id"]: f["size"] for f in scan["files"].values()}
     assert v["size"] == sum(i["size"] for i in v["items"]) == sum(sizes[i["file"]["id"]] for i in v["items"])
     assert v["message"].startswith("3 files would be set aside (never deleted), freeing ")
-    assert v["apply"] == {"enabled": False, "message": "Setting aside arrives with the next update."}
+    assert v["apply"]["enabled"] and v["apply"]["guard"]["ok"] and v["apply"]["message"].startswith("Rekordbox is closed")
     assert client.get("/api/duplicates").json()["preview"]["id"] == v["id"]
     items = ctx.duplicates_preview["items"]
     assert {i.rb_track_id for i in items} == {"1", None} and {i.rb_keep_id for i in items} == {"2", "3"}
@@ -377,7 +377,7 @@ def test_home_card_navigation_and_page(tmp_path, home, lib, live):
     assert '["dupes", "/duplicates.html"' in nav
     page = client.get("/duplicates.html").text
     assert '<nav class="tabs" id="nav" data-active="dupes">' in page and "https://" not in page
-    for words in ("Setting aside arrives with the next update", "True copies", "Check these",
+    for words in ("/api/duplicates/apply", "True copies", "Check these",
                   "Two Rekordbox entries, one file", "/api/duplicates/preview", "set aside (never deleted)"):
         assert words in page, words
     assert "quarantine" not in page.lower()

@@ -55,12 +55,12 @@ def guard_now(ctx) -> dict:
     return {"found": True, "ok": ok, "reasons": reasons}
 
 
-def apply_view(n: int, guard: dict) -> dict:
+def apply_view(n: int, guard: dict, *, doing: str = "filing") -> dict:
     """What the preview's Apply button shows."""
     if not n:
         return {"enabled": False, "message": "Nothing is ticked.", "guard": guard}
     if not guard["ok"]:
-        return {"enabled": False, "message": "Rekordbox must be closed before filing. " + guard["reasons"][0],
+        return {"enabled": False, "message": f"Rekordbox must be closed before {doing}. " + guard["reasons"][0],
                 "guard": guard}
     return {"enabled": True, "message": guard["reasons"][0], "guard": guard}
 

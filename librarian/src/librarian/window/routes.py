@@ -55,6 +55,7 @@ class WindowContext:
     newmusic_result: dict | None = None  # the last filing's result (N7), until the next filing or undo
     duplicates: object = None  # duplicates.DupScan: the last Duplicates scan
     duplicates_preview: dict | None = None  # the last preview: {"id", "scan_id", "items": [AsideItem]}
+    duplicates_result: dict | None = None  # the last setting aside's result (D4), until the next one or undo
     _cache: MetaCache | None = None
 
     @classmethod
@@ -95,7 +96,7 @@ class WindowContext:
         self.settings.library = Path(path)
         self.library_check = None
         self.index = self.newmusic = self.newmusic_preview = self.newmusic_result = None
-        self.duplicates = self.duplicates_preview = None
+        self.duplicates = self.duplicates_preview = self.duplicates_result = None
         if self._cache is not None:
             try:
                 self._cache.close()
@@ -157,6 +158,12 @@ def describe_run(j) -> dict:
         last = (db.get("undos") or [{}])[-1]
         if j.status == "undone" and last.get("outcome") == "swapped":
             rb = "Rekordbox was put back too."
+        elif db.get("outcome") == "swapped":
+            from .setaside import describe_rekordbox_edits
+
+            more = describe_rekordbox_edits(db)
+            if more:
+                rb = f"{rb} {more}"
     created = _when(j.created) or j.created
     return {"run_id": j.run_id, "status": j.status, "when": created,
             "status_words": _STATUS_WORDS.get(j.status, j.status), "what": what, "rekordbox": rb,
@@ -444,7 +451,7 @@ def install(app: FastAPI, ctx: WindowContext) -> None:
         msg = (f"Undone: {back} file{'s' if back != 1 else ''} put back." if back
                else "Undone. It had not moved anything, so nothing needed putting back.")
         notes = list(j.undo_notes)
-        if any(a.action.kind == "copy_in" for a in j.actions):
+        if any(a.action.kind in ("copy_in", "hold") for a in j.actions):
             from .filing import describe_undo
             from .nm_routes import scan_job
 
@@ -454,6 +461,18 @@ def install(app: FastAPI, ctx: WindowContext) -> None:
             ctx.index = ctx.newmusic = ctx.newmusic_preview = ctx.newmusic_result = None
             try:
                 ctx.jobs.start("scan-new-music", "Look for new music", scan_job(ctx, rebuild=True))
+            except JobBusy:
+                pass
+        elif any(a.action.kind == "quarantine" for a in j.actions):
+            from .dup_routes import scan_job as dup_scan_job
+            from .setaside import describe_undo as describe_aside_undo
+
+            d = describe_aside_undo(j)
+            msg, notes = d["message"], d["notes"]
+            # The library changed: read it again (the index and the Duplicates scan).
+            ctx.index = ctx.duplicates = ctx.duplicates_preview = ctx.duplicates_result = None
+            try:
+                ctx.jobs.start("scan-duplicates", "Look for duplicates", dup_scan_job(ctx, rebuild=True))
             except JobBusy:
                 pass
         elif j.rekordbox_db is not None:
