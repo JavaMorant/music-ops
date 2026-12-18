@@ -8,6 +8,15 @@ SHA-256, with the tags left out:
 * flac: the frames after the metadata blocks;
 * wav: the ``data`` chunk; aiff: the ``SSND`` chunk.
 
+The hash also covers what says how those bytes play (ruling L7a): for wav the ``fmt ``
+chunk, for aiff the ``COMM`` chunk, for flac STREAMINFO, for m4a the ``moov`` box without
+its tags (every child of ``moov`` but ``udta``, each whole); an mp3's frame headers are in
+its audio already. Each such part goes into the hash first, after its length; an mp3's
+hash is the plain SHA-256 of its audio. So the same data played at another sample rate is
+not the same audio, and a tag rewritten in place leaves the identity equal. An m4a whose
+``moov`` cannot be taken apart cleanly (none, two, or a child that does not fit) answers
+"cannot tell".
+
 It answers None, "cannot tell" (never a guess), for any other format, a file it cannot
 parse, an audio part shorter than half the file, a file that changed while it was read,
 and a cloud-only file, which is never opened (ruling G13). Two files hold the same audio
@@ -113,16 +122,18 @@ def _mp3(f, size: int):
         f.seek(start + n)
         if mpeg_frame_length(f.read(4)) is None:
             return None
-    return start, end - start
+    return start, end - start, []  # the frame headers that say how it plays are in the audio
 
 
 # --- m4a ------------------------------------------------------------------------------------------
-def _m4a(f, size: int):
-    pos, mdat, first = 0, [], None
-    while pos < size:
+def _boxes(f, pos: int, end: int, *, top: bool):
+    """The boxes from ``pos`` to ``end`` as ``(start, header length, size, kind)``, or None
+    when they do not fit exactly. Size 0 ("to the end of the file") only at the top."""
+    out = []
+    while pos < end:
         f.seek(pos)
         h = f.read(8)
-        if len(h) < 8:
+        if len(h) < 8 or pos + 8 > end:
             return None
         n, kind, hl = int.from_bytes(h[:4], "big"), h[4:8], 8
         if n == 1:
@@ -131,16 +142,29 @@ def _m4a(f, size: int):
                 return None
             n, hl = int.from_bytes(big, "big"), 16
         elif n == 0:
-            n = size - pos
-        if n < hl or pos + n > size:
+            if not top:
+                return None
+            n = end - pos
+        if n < hl or pos + n > end:
             return None
-        first = first or kind
-        if kind == b"mdat":
-            mdat.append((pos + hl, n - hl))
+        out.append((pos, hl, n, kind))
         pos += n
-    if first != b"ftyp" or len(mdat) != 1:
+    return out
+
+
+def _m4a(f, size: int):
+    top = _boxes(f, 0, size, top=True)
+    if not top or top[0][3] != b"ftyp":
         return None
-    return mdat[0]
+    mdat = [(p + hl, n - hl) for p, hl, n, kind in top if kind == b"mdat"]
+    moov = [(p + hl, p + n) for p, hl, n, kind in top if kind == b"moov"]
+    if len(mdat) != 1 or len(moov) != 1:
+        return None
+    children = _boxes(f, moov[0][0], moov[0][1], top=False)
+    if not children:
+        return None
+    # L7a: moov without its tags; each other child whole (its header says its kind and size)
+    return mdat[0][0], mdat[0][1], [(p, n) for p, _hl, n, kind in children if kind != b"udta"]
 
 
 # --- flac -----------------------------------------------------------------------------------------
@@ -148,7 +172,7 @@ def _flac(f, size: int):
     f.seek(0)
     if f.read(4) != b"fLaC":
         return None
-    pos, first = 4, True
+    pos, first, info = 4, True, None
     while True:
         f.seek(pos)
         h = f.read(4)
@@ -157,6 +181,10 @@ def _flac(f, size: int):
         kind = h[0] & 0x7F
         if kind == 127 or (first and kind != 0):  # STREAMINFO comes first
             return None
+        if first:
+            info = (pos + 4, int.from_bytes(h[1:4], "big"))  # L7a: its payload, without the "last" flag
+            if info[1] != 34:
+                return None
         first = False
         pos += 4 + int.from_bytes(h[1:4], "big")
         if pos > size:
@@ -167,7 +195,7 @@ def _flac(f, size: int):
     sync = f.read(2)
     if len(sync) < 2 or sync[0] != 0xFF or (sync[1] & 0xFE) != 0xF8:
         return None
-    return pos, size - pos
+    return pos, size - pos, [info]
 
 
 # --- wav and aiff ---------------------------------------------------------------------------------
@@ -179,20 +207,21 @@ def _chunks(f, size: int, *, magic: bytes, forms: tuple, order: str, audio: byte
     end = 8 + int.from_bytes(h[4:8], order)
     if end > size:
         return None
-    pos, found, seen = 12, [], set()
+    pos, found, how = 12, [], []
     while pos + 8 <= end:
         f.seek(pos)
         c = f.read(8)
         n = int.from_bytes(c[4:8], order)
         if pos + 8 + n > end:
             return None
-        seen.add(c[:4])
         if c[:4] == audio:
             found.append((pos + 8, n))
+        elif c[:4] == needs:
+            how.append((pos + 8, n))  # L7a: the chunk that says how the audio plays
         pos += 8 + n + (n & 1)
-    if needs not in seen or len(found) != 1:
+    if len(how) != 1 or len(found) != 1:
         return None
-    return found[0]
+    return found[0][0], found[0][1], how
 
 
 def _wav(f, size: int):
@@ -226,11 +255,18 @@ def audio_identity(path) -> Identity | None:
             span = find(f, size)
             if span is None:
                 return None
-            start, length = span
+            start, length, how = span
             if length <= 0 or start + length > size or 2 * length < size:
                 return None
+            h = hashlib.sha256()
+            for at, n in how:  # L7a: what says how the bytes play, each after its length
+                f.seek(at)
+                part = f.read(n)
+                if len(part) != n:
+                    return None
+                h.update(n.to_bytes(8, "big") + part)
             f.seek(start)
-            h, left = hashlib.sha256(), length
+            left = length
             while left:
                 block = f.read(min(CHUNK, left))
                 if not block:

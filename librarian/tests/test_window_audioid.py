@@ -44,15 +44,21 @@ def atom(kind: bytes, body: bytes) -> bytes:
     return struct.pack(">I", 8 + len(body)) + kind + body
 
 
-def m4a(path: Path, audio: bytes, *, moov: bytes = b"\0" * 40) -> Path:
+def m4a(path: Path, audio: bytes, *, moov: bytes | None = None, rate: int = 44100, tag: bytes = b"Ana Sol") -> Path:
+    """An m4a whose ``moov`` holds a movie header with the time scale (``rate``), a track and
+    the tags (``udta``), unless ``moov`` is given as it is."""
+    if moov is None:
+        moov = (atom(b"mvhd", bytes(12) + rate.to_bytes(4, "big") + bytes(84)) + atom(b"trak", atom(b"mdia", bytes(32)))
+                + atom(b"udta", atom(b"meta", bytes(4) + atom(b"ilst", tag))))
     path.write_bytes(atom(b"ftyp", b"M4A \0\0\0\0") + atom(b"moov", moov) + atom(b"mdat", audio))
     return path
 
 
-def flac(path: Path, audio: bytes, *, padding: int = 100) -> Path:
-    info = bytes([0x00]) + (34).to_bytes(3, "big") + bytes(34)
+def flac(path: Path, audio: bytes, *, padding: int = 100, rate: int = 44100, tag: bytes | None = None) -> Path:
+    info = bytes([0x00]) + (34).to_bytes(3, "big") + bytes(10) + (rate << 4).to_bytes(3, "big") + bytes(21)
+    comment = bytes([0x04]) + len(tag).to_bytes(3, "big") + tag if tag is not None else b""
     pad = bytes([0x81]) + padding.to_bytes(3, "big") + bytes(padding)
-    path.write_bytes(b"fLaC" + info + pad + b"\xff\xf8" + audio)
+    path.write_bytes(b"fLaC" + info + comment + pad + b"\xff\xf8" + audio)
     return path
 
 
@@ -60,14 +66,24 @@ def chunk(cid: bytes, body: bytes, order: str) -> bytes:
     return cid + len(body).to_bytes(4, order) + body + (b"\0" if len(body) & 1 else b"")
 
 
-def wav(path: Path, audio: bytes, *, extra: bytes = b"") -> Path:
-    body = b"WAVE" + chunk(b"fmt ", bytes(16), "little") + chunk(b"data", audio, "little") + extra
+def wav(path: Path, audio: bytes, *, extra: bytes = b"", rate: int = 44100, tag: bytes | None = None) -> Path:
+    fmt = struct.pack("<HHIIHH", 1, 2, rate, rate * 4, 4, 16)
+    info = chunk(b"LIST", b"INFO" + chunk(b"INAM", tag, "little"), "little") if tag is not None else b""
+    body = b"WAVE" + chunk(b"fmt ", fmt, "little") + info + chunk(b"data", audio, "little") + extra
     path.write_bytes(b"RIFF" + len(body).to_bytes(4, "little") + body)
     return path
 
 
-def aiff(path: Path, audio: bytes) -> Path:
-    body = b"AIFF" + chunk(b"COMM", bytes(18), "big") + chunk(b"SSND", bytes(8) + audio, "big")
+def _ext80(n: int) -> bytes:
+    """An 80-bit extended number, as AIFF writes its sample rate."""
+    e = n.bit_length() - 1
+    return (16383 + e).to_bytes(2, "big") + (n << (63 - e)).to_bytes(8, "big")
+
+
+def aiff(path: Path, audio: bytes, *, rate: int = 44100, tag: bytes | None = None) -> Path:
+    comm = (2).to_bytes(2, "big") + (len(audio) // 4).to_bytes(4, "big") + (16).to_bytes(2, "big") + _ext80(rate)
+    name = chunk(b"NAME", tag, "big") if tag is not None else b""
+    body = b"AIFF" + chunk(b"COMM", comm, "big") + name + chunk(b"SSND", bytes(8) + audio, "big")
     path.write_bytes(b"FORM" + len(body).to_bytes(4, "big") + body)
     return path
 
@@ -101,10 +117,11 @@ def test_m4a_flac_wav_and_aiff_find_their_audio(tmp_path):
         assert i is not None, name
         body = _span(p, i)
         assert audio in body and len(body) <= len(audio) + 10, name
-    # m4a: the payload of the mdat atom exactly; a tag change in moov moves it
-    a, b = m4a(tmp_path / "x.m4a", audio), m4a(tmp_path / "y.m4a", audio, moov=b"\1" * 40)
+    # m4a: the payload of the mdat atom exactly; a tag of the same length in moov's udta keeps
+    # the identity, a longer one moves the audio
+    a, b = m4a(tmp_path / "x.m4a", audio), m4a(tmp_path / "y.m4a", audio, tag=b"Kaya Mo")
     assert _span(a, audio_identity(a)) == audio and same_audio(audio_identity(a), audio_identity(b))
-    c = m4a(tmp_path / "z.m4a", audio, moov=b"\1" * 60)
+    c = m4a(tmp_path / "z.m4a", audio, tag=b"Ana Sol and friends")
     assert audio_identity(c).audio_start != audio_identity(a).audio_start
     assert not same_audio(audio_identity(a), audio_identity(c))
     # wav: a tag chunk after the data does not move it
@@ -112,6 +129,76 @@ def test_m4a_flac_wav_and_aiff_find_their_audio(tmp_path):
     assert audio_identity(w1).audio_start == audio_identity(w2).audio_start
     assert audio_identity(w1).sha256 == audio_identity(w2).sha256  # sizes differ, so not the same file
     assert not same_audio(audio_identity(w1), audio_identity(w2))
+
+
+FORMATS = (("wav", wav), ("aiff", aiff), ("flac", flac), ("m4a", m4a))
+
+
+def test_the_same_data_at_another_sample_rate_is_not_the_same_audio(tmp_path):
+    """L7a: the identity also covers what says how the audio bytes play (wav's "fmt ", aiff's
+    COMM, flac's STREAMINFO, m4a's moov without its tags): the same data at 44.1 and at
+    48 kHz, same size and same place, is not the same audio."""
+    audio = bytes(range(256)) * 40
+    for name, make in FORMATS:
+        a, b = make(tmp_path / f"a.{name}", audio, rate=44100), make(tmp_path / f"b.{name}", audio, rate=48000)
+        ia, ib = audio_identity(a), audio_identity(b)
+        assert ia is not None and ib is not None, name
+        assert (ia.size, ia.audio_start, ia.audio_length) == (ib.size, ib.audio_start, ib.audio_length), name
+        assert _span(a, ia) == _span(b, ib), name  # the very same data bytes
+        assert ia.sha256 != ib.sha256 and not same_audio(ia, ib), name
+
+
+def test_a_tag_rewrite_of_the_same_length_leaves_the_identity_equal(tmp_path):
+    """L7a: the tags stay out (wav LIST, aiff NAME, flac VORBIS_COMMENT, m4a udta)."""
+    audio = bytes(range(256)) * 40
+    for name, make in FORMATS:
+        a = make(tmp_path / f"a.{name}", audio, tag=b"Ana Sol - Song")
+        b = make(tmp_path / f"b.{name}", audio, tag=b"Kaya Mo - Glow")
+        assert a.read_bytes() != b.read_bytes(), name
+        assert same_audio(audio_identity(a), audio_identity(b)), name
+
+
+def test_an_m4a_whose_moov_cannot_be_read_cleanly_is_cannot_tell(tmp_path):
+    """L7a: when moov cannot be taken apart cleanly, an m4a answers "cannot tell"."""
+    audio = bytes(range(256)) * 40
+    ftyp, mdat = atom(b"ftyp", b"M4A \0\0\0\0"), atom(b"mdat", audio)
+    good = atom(b"moov", atom(b"mvhd", bytes(100)))
+    cases = {
+        "no moov": ftyp + mdat,
+        "two moov": ftyp + good + good + mdat,
+        "a child past its end": ftyp + atom(b"moov", struct.pack(">I", 500) + b"mvhd" + bytes(40)) + mdat,
+        "a child of size 0": ftyp + atom(b"moov", bytes(8) + bytes(32)) + mdat,
+        "a child too small": ftyp + atom(b"moov", struct.pack(">I", 4) + b"mvhd" + bytes(32)) + mdat,
+    }
+    for why, data in cases.items():
+        p = tmp_path / f"{why}.m4a"
+        p.write_bytes(data)
+        assert audio_identity(p) is None, why
+    p = tmp_path / "fine.m4a"
+    p.write_bytes(ftyp + good + mdat)
+    assert audio_identity(p) is not None
+
+
+def test_the_cache_never_answers_with_an_identity_worked_out_before_l7a(tmp_path):
+    """A cache row from before L7a (its hash covered the audio data only) is never used."""
+    import sqlite3
+
+    from librarian.paths import norm_key
+
+    p = wav(tmp_path / "a.wav", bytes(range(256)) * 40)
+    cache = MetaCache(tmp_path / "support" / "c.sqlite")
+    cache.close()
+    st = p.stat()
+    con = sqlite3.connect(tmp_path / "support" / "c.sqlite")
+    con.execute("CREATE TABLE IF NOT EXISTS ident (key TEXT PRIMARY KEY, path TEXT, size INTEGER, "
+                "mtime_ns INTEGER, start INTEGER, length INTEGER, sha256 TEXT)")  # as the app made it before L7a
+    con.execute("INSERT OR REPLACE INTO ident VALUES (?,?,?,?,?,?,?)",
+                (norm_key(p), str(p), st.st_size, st.st_mtime_ns, 0, st.st_size, "0" * 64))
+    con.commit()
+    con.close()
+    cache = MetaCache(tmp_path / "support" / "c.sqlite")
+    assert cache.identity(p) == audio_identity(p) and cache.identified == 1
+    cache.close()
 
 
 def test_a_tag_rewritten_with_mutagen_leaves_the_identity_equal(tmp_path):

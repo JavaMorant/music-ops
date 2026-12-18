@@ -23,6 +23,7 @@ from ..paths import norm_key
 CACHE_NAME = "metadata-cache.sqlite"
 SF_DATALESS = 0x40000000  # macOS: the file's bytes are not on this Mac (iCloud placeholder)
 CLOUD_ONLY = "in iCloud, not on this Mac"
+IDENT = "ident_l7a"  # the audio identities (L7, L7a)
 FIELDS = ("artist", "title", "genre", "bpm", "key", "bitrate_kbps", "lossless", "length_s")
 
 
@@ -72,9 +73,11 @@ class MetaCache:
             "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, path TEXT, size INTEGER, "
             "mtime_ns INTEGER, artist TEXT, title TEXT, genre TEXT, bpm TEXT, key_ TEXT, "
             "bitrate_kbps INTEGER, lossless INTEGER, length_s REAL)")
-        # L7: where the audio starts, its length and its SHA-256 (NULLs: "cannot tell")
+        # L7: where the audio starts, its length and its SHA-256 (NULLs: "cannot tell"). Its own
+        # table since L7a (the hash covers how the bytes play too): rows of the older table
+        # "ident" are never read, so no answer worked out the old way is used again.
         self._con.execute(
-            "CREATE TABLE IF NOT EXISTS ident (key TEXT PRIMARY KEY, path TEXT, size INTEGER, "
+            f"CREATE TABLE IF NOT EXISTS {IDENT} (key TEXT PRIMARY KEY, path TEXT, size INTEGER, "
             "mtime_ns INTEGER, start INTEGER, length INTEGER, sha256 TEXT)")
         self._con.commit()
         self.identified = 0  # how many files had their audio read (tests use it)
@@ -120,10 +123,10 @@ class MetaCache:
         return {**base, **vals, "cloud": False, "cached": False}
 
     def identity(self, path: Path, *, identify: Callable | None = None):
-        """``audioid.audio_identity`` of ``path`` through the cache (window ruling L7), by
+        """``librarian.audioid.audio_identity`` of ``path`` through the cache (window ruling L7), by
         (path, size, modified time): a file whose size or time has changed is worked out
         again. None ("cannot tell") is kept too. A cloud-only file is never opened."""
-        from .audioid import Identity, audio_identity
+        from ..audioid import Identity, audio_identity
 
         path = Path(path)
         try:
@@ -134,7 +137,7 @@ class MetaCache:
             return None
         k = norm_key(path)
         with self._lock:
-            row = self._con.execute("SELECT size, mtime_ns, start, length, sha256 FROM ident WHERE key = ?",
+            row = self._con.execute(f"SELECT size, mtime_ns, start, length, sha256 FROM {IDENT} WHERE key = ?",
                                     (k,)).fetchone()
         if row is not None and row[0] == st.st_size and row[1] == st.st_mtime_ns:
             return Identity(row[0], row[1], row[2], row[3], row[4]) if row[4] else None
@@ -142,7 +145,7 @@ class MetaCache:
         got = (identify or audio_identity)(path)
         size, mtime = (got.size, got.mtime_ns) if got is not None else (st.st_size, st.st_mtime_ns)
         with self._lock:
-            self._con.execute("INSERT OR REPLACE INTO ident VALUES (?,?,?,?,?,?,?)",
+            self._con.execute(f"INSERT OR REPLACE INTO {IDENT} VALUES (?,?,?,?,?,?,?)",
                               (k, str(path), size, mtime, got.audio_start if got else None,
                                got.audio_length if got else None, got.sha256 if got else None))
             self._con.commit()
