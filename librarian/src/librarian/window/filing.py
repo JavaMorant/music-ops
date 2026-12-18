@@ -344,10 +344,10 @@ def describe_filing(j, *, rekordbox: bool, known: dict, left: list[dict], notice
             "undo_question": undo_question(j), "finished": time.time()}
 
 
-def file_job(ctx, scan, items, lock, clears=()):
+def file_job(ctx, scan, items, lock, clears=(), preview_id: str | None = None):
     """The job that files the preview's items. ``lock`` (the app's apply lock) is held
     by the route for this job and released here when it ends."""
-    from .nm_routes import scan_job
+    from .nm_routes import _LOCK, scan_job
 
     def run(h):
         try:
@@ -361,6 +361,10 @@ def file_job(ctx, scan, items, lock, clears=()):
                 scan_job(ctx, rebuild=True)(h)
             except Exception:  # the result stands; the page offers Scan
                 ctx.index = ctx.newmusic = ctx.newmusic_preview = None
+        elif result.get("stale"):  # a line changed since the preview: it goes, with its button
+            with _LOCK:
+                if ctx.newmusic_preview is not None and ctx.newmusic_preview.get("id") == preview_id:
+                    ctx.newmusic_preview = None
         return result
     return run
 
@@ -389,7 +393,8 @@ def _file(ctx, scan, items, h, clears=()) -> dict:
                    else "Nothing was cleared: none of the ticked copies can be cleared now." if not items
                    else "Nothing was filed or cleared: none of the ticked tracks or copies can be handled now.")
         return {"ok": False, "message": message + " The reasons are under Left alone.",
-                "left_alone": left[:LEFT_ALONE_SHOWN], "left_alone_count": len(left), "finished": time.time()}
+                "left_alone": left[:LEFT_ALONE_SHOWN], "left_alone_count": len(left),
+                "stale": len(left_out) + len(clear_out), "finished": time.time()}
     run_id = new_run_id()
     plan = build_plan(ctx, good, known, rekordbox=rekordbox, clears=cleared, run_id=run_id)
     left_cues = sum(now.lacking for _c, now in cleared if rekordbox and now.kind == PLAIN)

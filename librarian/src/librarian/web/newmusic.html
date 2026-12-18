@@ -434,6 +434,7 @@ async function load() {
   topPanel(); genresNote(); groups(); showResult(page.result);
   // A preview built before (and still current) is shown again, above the groups.
   if (page.preview) showPreview(page.preview, false);
+  else { shownPreview = null; clearPreview(); }
 }
 
 $("previewBtn").onclick = buildPreview;

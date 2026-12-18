@@ -176,7 +176,7 @@ def install_duplicates(app: FastAPI, ctx) -> None:
             raise HTTPException(409, "Another change is being applied. Wait for it to finish, then try again.")
         try:
             job = ctx.jobs.start("set-aside-duplicates", "Set duplicates aside",
-                                 setaside.setaside_job(ctx, scan, items, lock))
+                                 setaside.setaside_job(ctx, scan, items, lock, preview_id=pv["id"]))
         except JobBusy as exc:
             lock.release()
             raise HTTPException(409, str(exc))

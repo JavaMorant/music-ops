@@ -205,10 +205,10 @@ def _keep_name(entry) -> str:
     return r.removeprefix("a true copy of ").split(" (set aside")[0] if r.startswith("a true copy of ") else ""
 
 
-def setaside_job(ctx, scan, items, lock):
+def setaside_job(ctx, scan, items, lock, preview_id: str | None = None):
     """The job that sets the preview's copies aside. ``lock`` (the app's apply lock) is
     held by the route for this job and released here when it ends."""
-    from .dup_routes import scan_job
+    from .dup_routes import _LOCK, scan_job
 
     def run(h):
         try:
@@ -222,6 +222,10 @@ def setaside_job(ctx, scan, items, lock):
                 scan_job(ctx, rebuild=True)(h)
             except Exception:  # the result stands; the page offers Scan
                 ctx.index = ctx.duplicates = ctx.duplicates_preview = None
+        elif result.get("stale"):  # a line changed since the preview: it goes, with its button
+            with _LOCK:
+                if ctx.duplicates_preview is not None and ctx.duplicates_preview.get("id") == preview_id:
+                    ctx.duplicates_preview = None
         return result
     return run
 
@@ -243,11 +247,12 @@ def _set_aside(ctx, scan, items, h) -> dict:
     rekordbox = guard["found"]
     if rekordbox and (ctx.facts.current() is None or ctx.facts.state != "ready"):
         return {"ok": False, "message": RB_UNREADABLE, "finished": time.time()}
-    good, left = revalidate(ctx, items)
-    left += unticked(scan, {str(it.src) for it in items})
+    good, left_out = revalidate(ctx, items)
+    left = left_out + unticked(scan, {str(it.src) for it in items})
     if not good:
         return {"ok": False, "message": "Nothing was set aside: none of the ticked copies can be set aside now.",
-                "left_alone": left[:LEFT_ALONE_SHOWN], "left_alone_count": len(left), "finished": time.time()}
+                "left_alone": left[:LEFT_ALONE_SHOWN], "left_alone_count": len(left), "stale": len(left_out),
+                "finished": time.time()}
     plan, info = build_plan(ctx, good, rekordbox=rekordbox)
     sizes = {str(it.src): it.size for it, _a, _k in good}
     h.point_of_no_return()

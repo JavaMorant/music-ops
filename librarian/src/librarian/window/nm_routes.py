@@ -250,7 +250,7 @@ def install_newmusic(app: FastAPI, ctx) -> None:
             raise HTTPException(409, "Another change is being applied. Wait for it to finish, then try again.")
         try:
             job = ctx.jobs.start("file-new-music", "File new music",
-                                 filing.file_job(ctx, scan, items, lock, clears=clears))
+                                 filing.file_job(ctx, scan, items, lock, clears=clears, preview_id=pv["id"]))
         except JobBusy as exc:
             lock.release()
             raise HTTPException(409, str(exc))

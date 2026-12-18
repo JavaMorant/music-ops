@@ -412,6 +412,7 @@ async function load() {
   if (want) want.split(",").forEach((x) => open.add(x));
   topPanel(); groups(); showResult(page.result);
   if (page.preview) showPreview(page.preview, false);
+  else { shownPreview = null; clearPreview(); }
 }
 
 $("previewBtn").onclick = buildPreview;

@@ -226,3 +226,30 @@ def test_l4a_an_unchanged_line_is_set_aside_as_the_preview_said(tmp_path, home, 
     assert r["ok"] and r["set_aside"] == 2
     assert ("1 cue stayed with the spare entry in the set-aside folder, as the preview said: cues do not move."
             in r["notes"])
+
+
+def test_a_preview_that_the_apply_found_stale_is_dropped_with_its_button(tmp_path, home, lib, live):
+    """Window rulings, "A preview that an apply found stale is dropped", on Duplicates: the
+    only ticked copy's line changed since the preview, so nothing was set aside; the page
+    shows the result and the old preview goes with its button."""
+    from test_window_setaside import _wait_long
+
+    client, ctx = _client(tmp_path, library=lib, live=live, home=home)
+    _scan(client)
+    p = client.post("/api/duplicates/preview").json()
+    c = sqlite3.connect(live)  # Hip-Hop's entry leaves the Collection after the preview
+    for t in ("djmdSongPlaylist", "djmdSongMyTag", "djmdSongHistory"):
+        c.execute(f"DELETE FROM {t} WHERE ContentID = '3'")
+    c.execute("DELETE FROM djmdContent WHERE ID = '3'")
+    c.commit()
+    c.close()
+    j = client.post("/api/duplicates/apply", json={"preview_id": p["id"]})
+    r = _wait_long(client, j.json()["id"])["result"]
+    assert not r["ok"] and r["stale"] == 1 and "run_id" not in r
+    page = client.get("/api/duplicates").json()
+    assert page["result"] == r and page["preview"] is None
+    again = client.post("/api/duplicates/apply", json={"preview_id": p["id"]})
+    assert again.status_code == 409 and "Build the preview again" in again.json()["detail"]
+    html = client.get("/duplicates.html").text
+    load = html[html.index("async function load()"):]
+    assert "if (page.preview) showPreview(page.preview, false);\n  else { shownPreview = null; clearPreview(); }" in load

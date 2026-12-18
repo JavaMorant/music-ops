@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 from mutagen.easyid3 import EasyID3
-from rb_testdb import _remove_scratch_folders, add_entry, add_track, ins  # noqa: F401  (autouse fixture)
+from rb_testdb import _remove_scratch_folders, add_entry, add_track, fake_probes, ins  # noqa: F401  (autouse fixture)
 from test_window_clear import _entries, _file, _idle, _q
 from test_window_newmusic import PL_HOUSE, _rows, _scan, dj_library, home, mp3  # noqa: F401  (fixtures)
 from test_window_routes import _client
@@ -623,3 +623,46 @@ def test_undo_words_when_the_holding_folder_was_emptied_and_the_library_copy_is_
     assert line["todo"] == ("Your library copy (Ana Sol - Song.mp3) is no longer in your library either, so "
                             "Rekordbox shows the entry you use as missing: put your library copy back where it was, "
                             "or in Rekordbox use Relocate on that track.")
+
+
+def test_a_preview_that_the_apply_found_stale_is_dropped_with_its_button(tmp_path, home, pair):
+    """Window rulings, "A preview that an apply found stale is dropped": when an apply leaves a
+    line out because it changed since the preview, the page shows the result and the old
+    preview goes with its button; he builds a new one."""
+    lib, live, a, b = pair
+    mp3(b, 240.1, artist="Ana Sol", title="Song", genre="House")
+    client, ctx = _client(tmp_path, library=lib, live=live, home=home)
+    row = _rows(_scan(client))[SONG]
+    client.post(f"/api/newmusic/rows/{row['id']}/clear", json={"ticked": True})
+    p = client.post("/api/newmusic/preview").json()
+    c = sqlite3.connect(live)  # a Rekordbox session after the preview: he deletes that cue
+    c.execute("DELETE FROM djmdCue WHERE ID = 'cue-20'")
+    c.commit()
+    c.close()
+    r = _file(client, p["id"])
+    assert not r["ok"] and r["stale"] == 1 and "run_id" not in r
+    page = client.get("/api/newmusic").json()
+    assert page["result"] == r and page["preview"] is None  # the result, and no old preview or button
+    again = client.post("/api/newmusic/apply", json={"preview_id": p["id"]})
+    assert again.status_code == 409 and "Build the preview again" in again.json()["detail"]
+    p2 = client.post("/api/newmusic/preview").json()  # he builds a new one: it shows the line as it is now
+    assert p2["id"] != p["id"] and [x["lacking"] for x in p2["clears"]] == [0]
+    assert client.get("/api/newmusic").json()["preview"]["id"] == p2["id"]
+    # The page draws what the server says: no preview, no button (it never keeps one of its own).
+    html = client.get("/newmusic.html").text
+    load = html[html.index("async function load()"):]
+    assert "if (page.preview) showPreview(page.preview, false);\n  else { shownPreview = null; clearPreview(); }" in load
+
+
+def test_a_refusal_that_is_not_about_the_lines_keeps_the_preview(tmp_path, home, pair):
+    """Rekordbox open at apply: nothing on the preview changed, so it stays for "Check again"."""
+    lib, live, a, b = pair
+    mp3(b, 240.1, artist="Ana Sol", title="Song", genre="House")
+    client, ctx = _client(tmp_path, library=lib, live=live, home=home)
+    row = _rows(_scan(client))[SONG]
+    client.post(f"/api/newmusic/rows/{row['id']}/clear", json={"ticked": True})
+    p = client.post("/api/newmusic/preview").json()
+    ctx.probes = fake_probes(processes=["rekordbox"])
+    r = _file(client, p["id"])
+    assert not r["ok"] and not r.get("stale") and "Rekordbox must be closed" in r["message"]
+    assert client.get("/api/newmusic").json()["preview"]["id"] == p["id"]
