@@ -150,6 +150,7 @@ class UndoPlan:
     kept_why: list[list[str]] = field(default_factory=list)    # [new path, reason] per file kept (U2)
     about_files: list[str] = field(default_factory=list)       # the sentences of left_alone that name a file
     entry_away: list[str] = field(default_factory=list)        # edit 10 files kept whose moved row is not on the library copy (U2)
+    spare_unlisted: list[str] = field(default_factory=list)    # files kept with no entry left at their place (U2)
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -329,6 +330,8 @@ def plan_undo(section: dict, q, copy_ins: dict | None = None, *, where=None) -> 
         part = parts[i] = UndoPlan()
         if r["type"] == "take_library_copy":
             _Planner.take_library_copy(part, q, r, index)
+            if part.files_kept and not _listed_at(q, r.get("spare_ids") or [], r["new_path"]):
+                part.spare_unlisted.append(r["new_path"])
             if part.files_kept:
                 name = Path(r["new_path"]).name
                 told.add(name)
@@ -348,6 +351,8 @@ def plan_undo(section: dict, q, copy_ins: dict | None = None, *, where=None) -> 
                 part.kept_why.append([r["new_path"], copy.get("code") or ""])
         if not part.files_kept:
             _Planner.relink(part, q, r, index, copied_in=copy is not None)
+        if part.files_kept and not _listed_at(q, [row["id"] for row in r["rows"]], r["new_path"]):
+            part.spare_unlisted.append(r["new_path"])
         if part.files_kept:
             staying.update({str(row["id"]): Path(r["new_path"]).name for row in r["rows"]})
             kept_new.update({str(row["id"]): Path(r["new_path"]).name
@@ -388,6 +393,16 @@ def plan_undo(section: dict, q, copy_ins: dict | None = None, *, where=None) -> 
     plan.left_alone = list(dict.fromkeys(plan.left_alone))  # one sentence per thing (one per history row repeats)
     plan.notes = list(dict.fromkeys(plan.notes))
     return plan
+
+
+def _listed_at(q, ids, place: str) -> bool:
+    """Does Rekordbox still list one of these rows at ``place`` (so it shows as missing when
+    the file there is gone)? Read on the undo's backup: as he left it before the undo."""
+    for i in ids:
+        cur = _one(q, "SELECT FolderPath FROM djmdContent WHERE ID = :i", {"i": i})
+        if cur is not None and cur[0] and same_place(cur[0], place):
+            return True
+    return False
 
 
 def _stays_with(r: dict, staying: dict[str, str], kept_new: dict[str, str]) -> str | None:

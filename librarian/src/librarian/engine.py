@@ -1171,12 +1171,15 @@ def _undo_report(journal: Journal, reasons: dict[int, str], db_report: dict | No
                for r in section.get("edits") or [] if r["type"] in ("relink", "take_library_copy")}
     took_copy = {_norm(Path(r["new_path"])) for r in section.get("edits") or [] if r["type"] == "take_library_copy"}
     away = {_norm(Path(p)) for p in (db_report or {}).get("entry_away") or []}  # the entry he uses is elsewhere now
+    unlisted = {_norm(Path(p)) for p in (db_report or {}).get("spare_unlisted") or []}  # no entry left at the place
     files = []
     for i, e in enumerate(journal.actions):
         a, c = e.action, e.copy or {}
         back = e.status == REVERTED
         if not back and not (applied(e) or i in reasons):
             continue  # never moved: nothing to say
+        if back and a.kind == COPY_IN and c.get("step") == "copying" and not c.get("unfinished"):
+            continue  # stopped before its copy began: nothing was ever in the library (U2)
         f = {"name": a.src.name, "kind": a.kind, "back": back, "src": str(a.src), "dest": str(a.dest)}
         if a.library_copy is not None:
             f["library_copy"] = str(a.library_copy)
@@ -1194,6 +1197,8 @@ def _undo_report(journal: Journal, reasons: dict[int, str], db_report: dict | No
             # W14.10: the entry he uses (cues, playlists, history) stays on his library copy
             f["entry_on_library_copy"] = (_norm(a.dest) in took_copy and section.get("outcome") == "swapped"
                                           and _norm(a.dest) not in away)
+            if _norm(a.dest) in unlisted:  # he deleted (or relocated) its entries in Rekordbox since
+                f["spare_unlisted"] = True
         files.append(f)
     about = set((db_report or {}).get("about_files") or [])
     notes = [n for n in (db_report or {}).get("left_alone") or [] if n not in about]

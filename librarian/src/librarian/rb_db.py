@@ -675,7 +675,8 @@ def swap(live_db: Path, scratch: Path, section: dict, record: Callable[[dict], N
         section["outcome"], section["temp_file"] = OUT_SWAPPED, None
         record(section)
     except BaseException as exc:
-        raise RbSwapError(f"The swap of your Rekordbox library was interrupted ({exc}). Do not "
+        said = exc.strerror if isinstance(exc, OSError) and exc.strerror else exc  # the disk's answer, no errno or path
+        raise RbSwapError(f"The swap of your Rekordbox library was interrupted ({said}). Do not "
                           "press Undo: check the run, which settles it from the library's hashes.") from exc
     after = live_refusals(live_db, probes, space=False)
     if after:

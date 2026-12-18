@@ -324,7 +324,8 @@ def notes(j) -> list[str]:
             text = "; ".join(said) + "."
             out.append(text[0].upper() + text[1:])
     gone = [f for f in rep["files"] if not f["back"] and f.get("reason") == GONE and f["kind"] in FOLDER
-            and rep["rekordbox"]["changed_by_run"] and norm_key(Path(f["dest"])) in spare]
+            and rep["rekordbox"]["changed_by_run"] and norm_key(Path(f["dest"])) in spare
+            and not f.get("spare_unlisted")]
     if gone:
         folders = sorted({FOLDER[f["kind"]] for f in gone})
         n = len(gone)
