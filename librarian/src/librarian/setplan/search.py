@@ -6,6 +6,8 @@ Sets page's pool) and by its path otherwise (the command line's file pool), so
 locks and must-plays name an entry ID there (Sets ruling S5). A candidate that
 carries a ``song`` key is never proposed beside another candidate of the same
 song (S2): only fixed places (must-plays and locks) may share a song. A candidate
+that carries ``song_marks`` and ``song_hits`` (the Sets page's pool, S2a) is kept out
+by those instead: it may not take a place once a placed one took a mark it hits. A candidate
 that carries ``genres`` (his genre names) fits a genre block when the block is one
 of them; otherwise its tag genre and the adjacency table decide, as before.
 """
@@ -44,15 +46,25 @@ def ident(c) -> str:
     return str(eid) if eid else str(c.path)
 
 
-def song_token(c):
-    """The token that keeps two versions of one song apart (S2), or None."""
+def _song_key(c) -> frozenset:
     s = getattr(c, "song", None)
-    return ("song", s) if s else None
+    return frozenset({("song", s)}) if s else frozenset()
+
+
+def song_marks(c) -> frozenset:
+    """What a placed candidate takes, so another version of its song stays out (S2, S2a)."""
+    m = getattr(c, "song_marks", None)
+    return m if m is not None else _song_key(c)
+
+
+def song_clash(c, used) -> bool:
+    """Is ``c`` another version of a song already taken in ``used`` (S2, S2a)?"""
+    h = getattr(c, "song_hits", None)
+    return not (h if h is not None else _song_key(c)).isdisjoint(used)
 
 
 def _taken(c) -> set:
-    t = song_token(c)
-    return {ident(c), t} if t else {ident(c)}
+    return {ident(c), *song_marks(c)}
 
 
 def _in_block(genre: str, block: str | None, adjacency: dict) -> bool:
@@ -114,7 +126,7 @@ class _State:
 
 def _candidates(state, prev, ctx, block, rising, pool, spec, adjacency, anchor_ids):
     avail = [c for c in pool if ident(c) not in state.used and ident(c) not in anchor_ids
-             and (song_token(c) is None or song_token(c) not in state.used)
+             and not song_clash(c, state.used)
              and fits(c, block, adjacency)]
     recent6 = set(state.artists)
     # Hard no-repeat window; empty artist never poisons the window (untagged
@@ -299,7 +311,7 @@ def build_set(pool, spec: GigSpec, follows: dict | None = None,
         else:
             reason = why
             others = [c for c in pool if ident(c) not in all_used
-                      and (song_token(c) is None or song_token(c) not in all_used)
+                      and not song_clash(c, all_used)
                       and fits(c, block, adjacency)]
             ranked = sorted((score_slot(c, prev, ctx) + (c,) for c in others),
                             key=lambda r: r[0], reverse=True)

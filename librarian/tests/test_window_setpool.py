@@ -254,3 +254,75 @@ def test_a_candidates_genre_outside_his_genres_is_its_library_entrys():
     pool = SP.build_pool(_pf([lib_copy, dl_copy]), _facts(), library=LIB, sources=[DL])
     c = pool.candidate("1")
     assert c.entry_id == "2" and c.genre == "Afro House"
+
+
+# --- S2a: one version of a song per set, read widely ------------------------------------------------
+@pytest.mark.parametrize("a, b, same", [
+    (("Ann & Bea", "Gold"), ("Bea", "Gold (Remix)"), True),
+    (("Ann feat. Cee", "Gold"), ("Cee", "Gold"), True),
+    (("Ann ft Cee", "Gold"), ("Cee", "Gold (Extended Mix)"), True),
+    (("Ann featuring Cee", "Gold"), ("Cee", "Gold"), True),
+    (("Ann x Bea", "Gold"), ("Bea", "Gold"), True),
+    (("Ann, Dee", "Gold"), ("Dee", "Gold"), True),
+    (("Ann and Bea", "Gold"), ("BEA", "Gold"), True),
+    (("Ann vs Bea", "Gold"), ("Bea", "Gold"), True),
+    (("Ann vs. Bea", "Gold"), ("Ann", "Gold"), True),
+    ((None, "Gold"), ("Ann", "Gold (Intro)"), True),      # no artist on one side
+    ((None, "Gold"), (None, "Gold"), True),
+    (("Ann", "Gold"), ("Bea", "Gold"), False),
+    (("Ann & Bea", "Gold"), ("Cee x Dee", "Gold"), False),
+    (("Ann", "Gold"), ("Ann", "Silver"), False),
+    (("Xander", "Gold"), ("Ander", "Gold"), False),        # " x " only with spaces round it
+    (("Featherstone", "Gold"), ("Stone", "Gold"), False),  # "feat" only as a word
+    (("Sandy", "Gold"), ("Sy", "Gold"), False),            # " and " only with spaces round it
+    ((None, "Intro"), ("Ann", "Intro"), False),            # no clear song: never the same
+])
+def test_one_version_of_a_song_read_widely(a, b, same):
+    x = _e(1, LIB / "x.mp3", a[1], a[0], aid=a[0] or None)
+    y = _e(2, LIB / "y.mp3", b[1], b[0], aid=b[0] or None)
+    assert SP.same_song(SP.set_song(x), SP.set_song(y)) is same
+    assert SP.same_song(SP.set_song(y), SP.set_song(x)) is same
+    sx, sy = SP.set_song(x), SP.set_song(y)  # the engine's marks say the same, both ways
+    assert bool(SP.song_hits(sx) & SP.song_marks(sy)) is same and bool(SP.song_hits(sy) & SP.song_marks(sx)) is same
+
+
+def test_the_wide_reading_leaves_the_duplicate_rules_alone():
+    x, y = _e(1, LIB / "x.mp3", "Gold", "Ann & Bea"), _e(2, LIB / "y.mp3", "Gold", "Bea")
+    assert SP.song_of(x) != SP.song_of(y)  # the duplicate rules' song still needs the same artist
+    assert SP.same_song(SP.set_song(x), SP.set_song(y))
+
+
+def test_the_file_name_gives_the_artist_when_rekordbox_has_none():
+    named = _e(1, LIB / "Cee & Dee - Rain (Dirty).mp3", "Rain (Dirty)", artist=None, aid=None)
+    assert SP.set_song(named)[1] == {"cee", "dee"}
+    assert SP.same_song(SP.set_song(named), SP.set_song(_e(2, LIB / "y.mp3", "Rain", artist="Dee")))
+    assert not SP.same_song(SP.set_song(named), SP.set_song(_e(3, LIB / "z.mp3", "Rain", artist="Eve")))
+
+
+def _wide_pool():
+    es = [_e(i, LIB / "House" / f"t{i}.mp3", f"Track {i}", artist=f"A{i}", tempo=118.0 + i,
+             key=["Am", "Em", "C", "G"][i % 4]) for i in range(1, 25)]
+    es += [_e(41, LIB / "House" / "gold1.mp3", "Gold (Intro Clean)", artist="Gee & Kay", tempo=122.0, plays=9),
+           _e(42, LIB / "House" / "gold2.mp3", "Gold (Extended)", artist="Kay feat. Lu", tempo=122.0, plays=9,
+              length=300),
+           _e(43, LIB / "House" / "gold3.mp3", "Gold", artist=None, aid=None, tempo=122.0, plays=9, length=200)]
+    return SP.build_pool(_pf(es), _facts(GENRE_TREE), library=LIB, sources=[DL],
+                         genres=SP.his_set_genres(_facts(GENRE_TREE), "DJ Library", LIB, [e.path for e in es])[0])
+
+
+def test_never_two_versions_of_one_song_read_widely_in_a_proposal():
+    pool = _wide_pool()
+    for seed in range(6):
+        plan = build_set(pool.candidates, GigSpec(minutes=60, seed=seed, freshness=0.0), pool.follows,
+                         beam_width=4)
+        ids = _ids(plan)
+        assert len(ids) == 20 and len({"41", "42", "43"} & set(ids)) == 1
+        for s in plan.slots:  # the one in the set is used; the other two are its song
+            assert not {a["candidate"].entry_id for a in s.alternates} & {"41", "42", "43"}
+
+
+def test_must_plays_of_one_song_read_widely_are_all_played_and_keep_out_the_rest():
+    pool = _wide_pool()
+    plan = build_set(pool.candidates, GigSpec(minutes=30), pool.follows, must=["41", "42"])
+    ids = _ids(plan)
+    assert {"41", "42"} <= set(ids) and "43" not in ids and not plan.unmatched

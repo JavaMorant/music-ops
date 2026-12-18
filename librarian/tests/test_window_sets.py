@@ -155,6 +155,24 @@ def test_a_second_version_of_a_song_in_the_set_is_never_offered():
     assert "92" not in {a["id"] for a in S.alternates(d, pool, i, ids[i], k=100)}
 
 
+def test_a_second_version_of_a_song_read_widely_is_never_offered():
+    """S2a: "Gold" by "Gee & Kay" in the set keeps out "Gold (Extended)" by Kay and an untagged "Gold"."""
+    gold = [PlayEntry(id="91", path=str(LIB / "House" / "g1.mp3"), title="Gold (Intro)", artist="Gee & Kay",
+                      artist_id="g", tempo=120.0, key="Am", length=240, plays=50),
+            PlayEntry(id="92", path=str(LIB / "House" / "g2.mp3"), title="Gold (Extended)", artist="Kay",
+                      artist_id="k", tempo=120.0, key="Am", length=300, plays=50),
+            PlayEntry(id="93", path=str(LIB / "House" / "g3.mp3"), title="Gold", artist=None,
+                      artist_id=None, tempo=120.0, key="Am", length=200, plays=50)]
+    facts = _facts(30, extra=gold)
+    pool = _pool(facts)
+    d = S.Draft(id="d", name="F", minutes=15, must=["91"])
+    S.propose(d, pool, again=False)
+    ids = [p["id"] for p in d.places]
+    assert "91" in ids and not {"92", "93"} & set(ids)
+    i = ids.index("91") + 1 if ids.index("91") + 1 < len(ids) else ids.index("91") - 1
+    assert not {"92", "93"} & {a["id"] for a in S.alternates(d, pool, i, ids[i], k=100)}
+
+
 def test_removed_tracks_stay_out_and_a_removed_must_play_is_no_longer_a_must():
     facts = _facts(50)
     pool = _pool(facts)

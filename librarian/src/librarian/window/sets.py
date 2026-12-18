@@ -28,7 +28,7 @@ from uuid import uuid4
 
 from .. import camelot
 from ..setplan.score import anchor_affinity, score_slot
-from ..setplan.search import build_set, fits, slot_ctx, song_token
+from ..setplan.search import build_set, fits, slot_ctx, song_clash, song_marks
 from ..setplan.spec import GigSpec
 from . import setpool as SP
 from .settings import support_dir
@@ -428,7 +428,7 @@ def alternates(d: Draft, pool: SP.Pool, i: int, entry_id: str, *, k: int = SWAP_
     n = len(d.places)
     others = [c for j, c in enumerate(cands) if j != i and c is not None]
     taken = {c.entry_id for c in others} | {str(entry_id)}
-    songs = {song_token(c) for c in others if song_token(c)}
+    songs = set().union(*(song_marks(c) for c in others))
     removed = {id(c) for c in (pool.candidate(x) for x in d.removed) if c is not None}
     prev = next((c for c in reversed(cands[:i]) if c is not None), None)
     nxt = next((c for c in cands[i + 1:] if c is not None), None)
@@ -437,7 +437,7 @@ def alternates(d: Draft, pool: SP.Pool, i: int, entry_id: str, *, k: int = SWAP_
     ctx, block, _rising = slot_ctx(i, max(n, 2), pool.candidates, spec, pool.follows, {}, max_plays, recent)
     scored = []
     for c in pool.candidates:
-        if c.entry_id in taken or id(c) in removed or (song_token(c) and song_token(c) in songs):
+        if c.entry_id in taken or id(c) in removed or song_clash(c, songs):
             continue
         if not fits(c, block, {}):
             continue

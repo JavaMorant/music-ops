@@ -14,8 +14,12 @@ one of them, P2a); a file with two Rekordbox
 entries (the writer adds tracks by entry, and two entries on one file are not told
 apart in a playlist).
 
-A candidate also carries its song: the duplicate rules' core title with its artist
-(S2), so the search never proposes two versions of one song; and the set of his
+A candidate also carries its song, read widely for this rule only (S2a, never for
+the duplicate rules): two candidates are one song when their core titles are equal
+and either has no artist, or their artists share a name once each is split at "&",
+",", " x ", " and ", "feat", "ft" and "vs". The search never proposes two versions of
+one song (S2), through the marks a placed candidate takes and the marks that keep a
+candidate out (``song_marks``, ``song_hits``). And it carries the set of his
 genres it belongs to (N4a): through the genre's playlist, the genre's folder in the
 library, or Rekordbox's Genre of any of its entries.
 """
@@ -23,6 +27,8 @@ library, or Rekordbox's Genre of any of its entries.
 from __future__ import annotations
 
 import os
+import re
+import unicodedata
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -59,7 +65,9 @@ class SetCandidate(Candidate):
     entry_id: str = ""
     key_name: str | None = None          # the key as Rekordbox writes it ("Fm", "8A")
     rb_genre: str | None = None          # the shown entry's own Rekordbox Genre
-    song: tuple | None = None            # (artist, core title): one version of a song per set (S2)
+    song: tuple | None = None            # (core title, artist names): one version of a song per set (S2a)
+    song_marks: frozenset = frozenset()  # what it takes when placed (S2a)
+    song_hits: frozenset = frozenset()   # what keeps it out when another candidate took it (S2a)
     genres: frozenset = frozenset()      # his genres it belongs to (N4a)
     rating: int = 0
     cues: int = 0
@@ -171,6 +179,63 @@ def song_of(e) -> tuple | None:
     return (artist, d.core) if artist else None
 
 
+# --- S2a: one version of a song per set, read widely (beside the pool, never in the duplicate rules) ---
+_ARTIST_SPLIT = re.compile(r"&|,|\s+x\s+|\s+and\s+|\b(?:featuring|feat|ft|vs)\b\.?", re.I)
+
+
+def artist_names(artist: str | None) -> frozenset:
+    """The names in an artist field, split at "&", ",", " x ", " and ", "feat", "ft" and
+    "vs" (whole words), each in the duplicate rules' text form. Empty when there is none."""
+    out = set()
+    for part in _ARTIST_SPLIT.split(unicodedata.normalize("NFKC", artist or "")):
+        k = V.norm_text(part)
+        if k and k not in V.MISSING_ARTISTS and not k.isdigit():
+            out.add(k)
+    return frozenset(out)
+
+
+def set_song(e) -> tuple | None:
+    """(core title, artist names) of an entry for the one-version rule (S2a), or None when it
+    has no clear song (no title, or a title like "Intro"). The names are Rekordbox's artist's,
+    else those of the "Artist - Title" part of the file's name; they may be empty."""
+    if not e.title:
+        return None
+    stem = Path(e.path).stem
+    d = V.describe(e.title, stem)
+    if d.core is None or d.generic:
+        return None
+    names = artist_names(e.artist)
+    if not names:
+        clean = V.clean_stem(stem)
+        names = artist_names(clean.split(" - ", 1)[0]) if " - " in clean else frozenset()
+    return (d.core, names)
+
+
+def same_song(a: tuple | None, b: tuple | None) -> bool:
+    """S2a: equal core titles, and either has no artist or their artists share a name."""
+    if a is None or b is None or a[0] != b[0]:
+        return False
+    return not a[1] or not b[1] or bool(a[1] & b[1])
+
+
+def song_marks(song: tuple | None) -> frozenset:
+    """What a placed candidate takes: its core title, and each of its names (or "no artist")."""
+    if song is None:
+        return frozenset()
+    core, names = song
+    return frozenset({("core", core)} | ({("name", core, n) for n in names} if names else {("anon", core)}))
+
+
+def song_hits(song: tuple | None) -> frozenset:
+    """What keeps a candidate out once taken: with no artist, any version of its core title;
+    with artists, a version with no artist or one sharing a name. ``song_hits(a) & song_marks(b)``
+    is not empty exactly when ``same_song(a, b)``."""
+    if song is None:
+        return frozenset()
+    core, names = song
+    return frozenset({("anon", core)} | {("name", core, n) for n in names}) if names else frozenset({("core", core)})
+
+
 def follows_of(pf) -> dict[str, Counter]:
     """How often each recording was played straight after another, from his sessions
     (history lists in order; a recording after itself is not counted)."""
@@ -252,6 +317,7 @@ def build_base(pf, facts, *, library: Path | None, sources=(), genres: list[Genr
             pool.why[rec.id] = why
             continue
         entries = [pf.entries[i] for i in ids]
+        song = set_song(e)
         mine = []
         for g, pl_ids, prefix, gkey in members:
             if (any(i in pl_ids for i in ids) or (prefix and any(_under(prefix, x.path) for x in entries))
@@ -261,7 +327,8 @@ def build_base(pf, facts, *, library: Path | None, sources=(), genres: list[Genr
             path=Path(e.path), artist=e.artist or "", title=e.title or Path(e.path).stem,
             genre=mine[0] if mine else (rec.genre or ""), bpm=e.tempo, camelot=camelot.parse_key(e.key),
             length_s=float(e.length) if e.length else None, norm_key=rec.id, low_bitrate=False,
-            plays=rec.plays, entry_id=e.id, key_name=e.key, rb_genre=e.genre, song=song_of(e),
+            plays=rec.plays, entry_id=e.id, key_name=e.key, rb_genre=e.genre, song=song,
+            song_marks=song_marks(song), song_hits=song_hits(song),
             genres=frozenset(mine), rating=e.rating, cues=e.cues, history=rec.history, place=e.place,
             entries=tuple(ids))
         pool.order[id(c)] = len(pool.order)
@@ -277,4 +344,5 @@ def build_base(pf, facts, *, library: Path | None, sources=(), genres: list[Genr
 
 
 __all__ = ["SetCandidate", "Genre", "Pool", "build_pool", "build_base", "with_must", "his_set_genres", "song_of", "follows_of",
+           "set_song", "same_song", "song_marks", "song_hits", "artist_names",
            "reason_words", "REASONS", "NO_TEMPO_KEY", "LENGTH", "PLACE", "TWO_ENTRIES", "GONE"]
