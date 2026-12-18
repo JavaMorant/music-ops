@@ -141,7 +141,8 @@ def test_db_run_refuses_when_the_librarys_drive_is_gone(tmp_path, live):
 
 @pytest.mark.parametrize("edit,match", [
     ({"type": "relink", "old_path": "/x", "new_path": "/y"}, "relinks follow the file moves"),
-    ({"type": "merge_stats"}, "may list only"),
+    ({"type": "merge_stats"}, "malformed"),
+    ({"type": "track_move"}, "may list only"),
     ({"type": "genre", "colour": "red"}, "malformed"),
 ])
 def test_plan_edits_refuse_what_the_rulings_do_not_allow(lib, live, runs, edit, match):

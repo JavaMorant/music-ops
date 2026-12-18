@@ -300,16 +300,27 @@ class _Planner:
     def repoint(plan: UndoPlan, q, r: dict) -> None:
         cur = _one(q, "SELECT ContentID FROM djmdSongPlaylist WHERE ID = :i", {"i": r["entry_id"]})
         if r["mode"] == "in_place":
-            if cur is not None and cur[0] == r["keeper_id"]:
+            if _one(q, "SELECT ID FROM djmdContent WHERE ID = :i", {"i": r["dropped_id"]}) is None:
+                plan.left_alone.append(f"Track {r['dropped_id']} was deleted in Rekordbox since the run, so its "
+                                       f"place in playlist {r['playlist_id']} stays with track {r['keeper_id']}.")
+            elif cur is not None and cur[0] == r["keeper_id"]:
                 plan.reversals.append({"type": "repoint_back", "entry_id": r["entry_id"],
                                        "from_id": r["keeper_id"], "to_id": r["dropped_id"]})
             else:
                 plan.left_alone.append(f"Playlist entry {r['entry_id']} was changed since the run.")
-        elif cur is None:
+        elif cur is not None:
+            plan.left_alone.append(f"Playlist entry {r['entry_id']} is already back.")
+        elif _one(q, "SELECT ID FROM djmdPlaylist WHERE ID = :p", {"p": r["playlist_id"]}) is None:
+            plan.left_alone.append(f"Playlist {r['playlist_id']} was deleted in Rekordbox since the run, so track "
+                                   f"{r['dropped_id']} was not put back in it.")
+        elif _one(q, "SELECT ID FROM djmdContent WHERE ID = :i", {"i": r["dropped_id"]}) is None:
+            plan.left_alone.append(f"Track {r['dropped_id']} was deleted in Rekordbox since the run, so its place "
+                                   f"in playlist {r['playlist_id']} was not put back.")
+        else:
             plan.reversals.append({"type": "entry_reinsert", "row": r["removed_row"],
                                    "playlist_id": r["playlist_id"], "track_no": r["track_no"]})
-        else:
-            plan.left_alone.append(f"Playlist entry {r['entry_id']} is already back.")
+            plan.notes.append(f"Track {r['dropped_id']} goes back into playlist {r['playlist_id']} at place "
+                              f"{r['track_no']}; the tracks after it move down one place.")
 
     @staticmethod
     def merge_stats(plan: UndoPlan, q, r: dict) -> None:

@@ -27,13 +27,16 @@ Journal records (W12), one dict per edit, all IDs as strings:
   playlist_add   playlist_id, track_id, entry_id, track_no, skipped
   playlist_create playlist_id, parent_id, name, created
   track_add      path, track_id, title
-  repoint (6, built with the duplicates step) entry_id, playlist_id, dropped_id, keeper_id,
+  repoint (6)    one per playlist entry: entry_id, playlist_id, dropped_id, keeper_id,
                  mode "in_place" | "removed", track_no, removed_row (every column, mode
-                 "removed" only)
-  merge_stats (7, built later) dropped_id, keeper_id, plays_added, old_rating, merged_rating
+                 "removed" only), renumbered (mode "removed"), keeper_choice (when the
+                 copy that stays has two rows)
+  merge_stats (7) one per copy that stays: dropped_id (the first), dropped_ids, keeper_id,
+                 plays_added, old_plays, old_rating, merged_rating, keeper_choice
 Reversal records written by an undo: relink_rows (rows as relink), genre_back (as genre),
 entry_remove {entry_id, playlist_id, track_no}, repoint_back {entry_id, from_id, to_id},
-stats_back {track_id, plays_subtract, rating_from, rating_to}, entry_reinsert {row}.
+stats_back {track_id, plays_subtract, rating_from, rating_to}, entry_reinsert {row,
+playlist_id, track_no; placed_at, appended, shifted once applied}.
 """
 
 from __future__ import annotations
@@ -54,9 +57,9 @@ from uuid import uuid4
 
 from . import __version__
 from .rb_edits import (  # noqa: F401  (re-exported: the edit types live beside the door)
-    ADD_DEFAULTS, ADD_SUFFIXES, EDIT_TYPES, AddToPlaylist, AddTrack, CreatePlaylist, PathIndex, RbError,
-    Relink, SetGenre, _Edits, _REVERSALS, _text, edit_from_dict, edit_to_dict, expected_counts, fold, holds,
-    is_noop, nfc, place, same_place,
+    ADD_DEFAULTS, ADD_SUFFIXES, EDIT_TYPES, AddToPlaylist, AddTrack, CreatePlaylist, MergeStats, MovePlaces,
+    PathIndex, RbError, Relink, SetGenre, _Edits, _REVERSALS, _text, edit_from_dict, edit_to_dict,
+    expected_counts, fold, holds, is_noop, nfc, place, same_place,
 )
 from .rb_probes import Probes, real_probes
 
@@ -337,6 +340,21 @@ def counts(q) -> dict[str, int]:
     return {k: q(f'SELECT count(*) FROM "{t}"')[0][0] for k, t in COUNT_TABLES.items()}
 
 
+NEVER_CHANGED = ("djmdCue", "djmdSongMyTag", "djmdSongHistory")  # W8, W14: cues, My Tags, history
+
+
+def side_digest(q) -> dict[str, str]:
+    """SHA-256 per table over every row, every column, in ID order, of the tables no
+    edit may change: verify compares the backup's with the updated copy's (W8)."""
+    out = {}
+    for t in NEVER_CHANGED:
+        h = hashlib.sha256()
+        for row in q(f'SELECT * FROM "{t}" ORDER BY ID'):
+            h.update(repr(tuple(row)).encode())
+        out[t] = h.hexdigest()
+    return out
+
+
 # --- the guard (W4) ---------------------------------------------------------------
 _OPEN_RB: list = []  # the one pyrekordbox database this process may hold (W1)
 
@@ -546,7 +564,8 @@ def run_edits(db_path: Path, items: list, *, commit: bool) -> list[dict]:
                 kind = item["type"] if isinstance(item, dict) else item.type
                 if kind not in (_REVERSALS if isinstance(item, dict) else EDIT_TYPES):
                     raise RbError(f"internal: {kind!r} cannot be applied here")
-                records.append(getattr(ed, kind)(item))
+                done = getattr(ed, kind)(item)
+                records += done if isinstance(done, list) else [done]  # edit 6: one record per entry
             db.flush()
             q = lambda sql, p=None: db.session.execute(_text(sql), p or {}).fetchall()  # noqa: E731
             bad = [f"{r['type']} {i + 1}" for i, r in enumerate(records) if holds(q, r) is False]
@@ -576,9 +595,12 @@ def rehearse(live_db: Path, items: list) -> list[dict]:
 
 
 # --- verify and swap (W8) ------------------------------------------------------------------
-def verify(scratch: Path, records: list[dict], before_counts: dict, moved=()) -> dict:
+def verify(scratch: Path, records: list[dict], before_counts: dict, moved=(),
+           before_side: dict | None = None) -> dict:
     """W8's checks on the committed scratch copy. ``moved`` is (from, to) per file moved;
-    no row may still point at a ``from``. Raises RbNotSwapped listing every problem."""
+    no row may still point at a ``from``. ``before_side`` (``side_digest`` of the backup)
+    proves that no cue, My Tag or history row changed. Raises RbNotSwapped listing every
+    problem."""
     scratch, problems = Path(scratch), []
     left = [n for n in os.listdir(scratch.parent) if n.startswith(scratch.name + "-")]
     if left:
@@ -590,6 +612,10 @@ def verify(scratch: Path, records: list[dict], before_counts: dict, moved=()) ->
         for k in COUNT_TABLES:
             if after[k] != exp[k]:
                 problems.append(f"{k}: expected {exp[k]}, found {after[k]}.")
+        if before_side is not None:
+            now = side_digest(q)
+            problems += [f"rows of {t} changed, and they never may." for t in NEVER_CHANGED
+                         if now[t] != before_side.get(t)]
         for i, r in enumerate(records):
             if not is_noop(r) and holds(q, r) is not True:
                 problems.append(f"edit {i + 1} ({r['type']}) does not read back as intended.")
@@ -681,6 +707,7 @@ class DbRun:
         self.section = new_section(kind, self.live_db, self.probes)
         self.scratch: Path | None = None
         self.before_counts: dict = {}
+        self.before_side: dict | None = None
 
     def prepare(self) -> None:
         """Guard a, b, c, f -> backup and proof -> guard d, e on the backup -> scratch."""
@@ -692,6 +719,7 @@ class DbRun:
             if found:
                 raise found[0]
             self.before_counts = counts(q)
+            self.before_side = side_digest(q)
         self.section["fingerprint"] = fp
         self.scratch = make_scratch(Path(self.section["backup"]), self.section["before_hash"])
         self.record(self.section)
@@ -711,7 +739,7 @@ class DbRun:
 
     def verify(self, moved=()) -> dict:
         key = "edits" if self.section["kind"] == "run" else "reversals"
-        return verify(self.scratch, self.section.get(key, []), self.before_counts, moved)
+        return verify(self.scratch, self.section.get(key, []), self.before_counts, moved, self.before_side)
 
     def swap(self) -> list[str]:
         return swap(self.live_db, self.scratch, self.section, self.record, self.probes)

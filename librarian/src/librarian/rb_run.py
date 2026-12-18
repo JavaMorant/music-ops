@@ -29,7 +29,8 @@ from .paths import db_runs_dir
 from .rb_db import OUT_NOT_SWAPPED, OUT_SWAPPED, OUT_UNDO_PARTIAL, DbRun, Relink, fold
 from .rb_probes import Probes, real_probes
 
-EXPLICIT_TYPES = ("genre", "playlist_add", "playlist_create", "track_add")
+EXPLICIT_TYPES = ("genre", "playlist_add", "playlist_create", "track_add", "repoint", "merge_stats")
+ASIDE_KINDS = ("quarantine", "hold")  # the moves whose rows edits 6 and 7 may take from
 
 
 def _engine_error(msg: str):
@@ -164,8 +165,31 @@ def plan_edits(plan) -> list:
                     raise _engine_error(f"The file to add must already be in its final place: {p}")
             if not _within(plan.library_root, p):
                 raise _engine_error(f"The file to add is outside the library {plan.library_root}: {p}")
+        if kind in ("repoint", "merge_stats"):
+            _check_aside_edit(plan, edit, srcs, dests)
         explicit.append(edit)
     return [Relink(str(a.src), str(a.dest)) for a in plan.actions] + explicit
+
+
+def _check_aside_edit(plan, edit, srcs: set, dests: set) -> None:
+    """Edits 6 and 7 take only from a copy this run sets aside (its rows have followed
+    it, so they are named by its new place) and give only to a copy that stays: a file
+    in the library, there now, that this run does not move (W14.6, W14.7, W15)."""
+    from .engine import _within
+
+    aside = {fold(a.dest) for a in plan.actions if a.kind in ASIDE_KINDS}
+    froms = [edit.dropped_path] if edit.type == "repoint" else list(edit.dropped_paths)
+    if not froms:
+        raise _engine_error("A merge of plays and rating names no copy to take them from.")
+    for p in froms:
+        if fold(p) not in aside:
+            raise _engine_error(f"Playlist places, plays and rating are moved only from a copy this run sets "
+                                f"aside, named by its new place: {p}")
+    keep = Path(edit.keeper_path)
+    if fold(keep) in srcs or fold(keep) in dests:
+        raise _engine_error(f"The copy that stays is moved by this run, so nothing can move to it: {keep}")
+    if not _within(plan.library_root, keep) or not keep.is_file():
+        raise _engine_error(f"The copy that stays must be a file in your library: {keep}")
 
 
 def check_runs_folder(plan, runs_dir: Path) -> Path:
@@ -391,7 +415,13 @@ def undo_db(journal: Journal, runs_dir: Path, *, move_back, live: Path | None = 
         with run.read_backup() as q:
             plan = rb_undo.plan_undo(section, q, copy_ins=copy_ins)
         run.section["undo_plan"] = plan.to_dict()
-        run.apply(plan.reversals)  # journals the reversal list and the after-hash first
+        done = run.apply(plan.reversals)  # journals the reversal list and the after-hash first
+        for r in done:  # W13: a playlist now shorter than the old number gets it at its end, and says so
+            if r["type"] == "entry_reinsert" and r.get("appended"):
+                plan.left_alone.append(f"Track {r['row'].get('ContentID')} went back at the end of playlist "
+                                       f"{r['playlist_id']} (place {r['placed_at']}, not {r['track_no']}): the "
+                                       "playlist is shorter now than when it was taken out.")
+        run.section["undo_plan"] = plan.to_dict()
     except Exception as exc:
         run.close()
         del undos[idx:]  # a refusal, never an undo-partial (its backup copy is kept, W5)

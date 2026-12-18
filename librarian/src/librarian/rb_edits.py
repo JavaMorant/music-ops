@@ -131,7 +131,35 @@ class AddTrack:
     type = "track_add"
 
 
-EDIT_TYPES = {c.type: c for c in (Relink, SetGenre, AddToPlaylist, CreatePlaylist, AddTrack)}
+@dataclass(frozen=True)
+class MovePlaces:
+    """6. Move a set-aside copy's playlist places to the copy that stays (W14.6, W13).
+
+    ``dropped_path`` is where the set-aside file's rows point when the edit runs: its
+    place in the set-aside (or holding) folder, since its rows have followed it there
+    first. Every row at that path is handled; ``keeper_path`` names the copy that stays
+    (one of its rows is chosen, ``_Edits.keeper``). Each entry's track is changed in
+    place, so its position is kept; where the playlist already holds the copy that
+    stays, the entry is removed by hand and the later entries renumbered. One journal
+    record per entry ("repoint")."""
+    dropped_path: str
+    keeper_path: str
+    type = "repoint"
+
+
+@dataclass(frozen=True)
+class MergeStats:
+    """7. Merge the play count (sum) and rating (the higher) of every row of the
+    set-aside copies into the row of the copy that stays (W14.7, W13). One edit per
+    copy that stays, naming every set-aside copy merged into it, so the undo can take
+    back exactly what was added."""
+    dropped_paths: list
+    keeper_path: str
+    type = "merge_stats"
+
+
+EDIT_TYPES = {c.type: c for c in (Relink, SetGenre, AddToPlaylist, CreatePlaylist, AddTrack, MovePlaces,
+                                  MergeStats)}
 
 
 def edit_to_dict(edit) -> dict:
@@ -140,7 +168,19 @@ def edit_to_dict(edit) -> dict:
 
 def edit_from_dict(data: dict):
     data = dict(data)
-    return EDIT_TYPES[data.pop("type")](**data)
+    kind = data.pop("type")
+    if kind == "merge_stats" and "dropped_paths" in data:
+        data["dropped_paths"] = list(data["dropped_paths"])
+    return EDIT_TYPES[kind](**data)
+
+
+ENTRY_COLUMNS = ("ID", "PlaylistID", "ContentID", "TrackNo", "UUID", "rb_data_status", "rb_local_data_status",
+                 "rb_local_deleted", "rb_local_synced", "usn", "rb_local_usn", "created_at", "updated_at")
+
+
+def _id_key(cid: str):
+    """Lower ID first: numerically when both are numbers (his IDs are numbers as text)."""
+    return (0, int(cid), "") if str(cid).isdigit() else (1, 0, str(cid))
 
 
 def _tag_title(path: Path) -> str | None:
@@ -167,6 +207,12 @@ class _Edits:
         db.generate_unused_id = lambda *a, **k: str(gen(*a, **k))
         self.touched: set = set()  # one edit per field per row, so every edit reads back
         self.index = PathIndex(db.session.execute(_text("SELECT ID, FolderPath FROM djmdContent")))
+        self.keepers: dict[str, dict] = {}  # copy that stays (folded path) -> its chosen row
+
+    def sql(self, statement: str, params: dict | None = None) -> list:
+        """Plain SQL through pyrekordbox's own session, after flushing what is pending."""
+        self.db.flush()
+        return self.db.session.execute(_text(statement), params or {}).fetchall()
 
     def content(self, cid):
         return self.db.query(self.t.DjmdContent).filter_by(ID=str(cid)).one_or_none()
@@ -288,6 +334,98 @@ class _Edits:
             rec["source"] = str(e.source)
         return rec
 
+    # -- edits 6 and 7 (the duplicates step) ----------------------------------------------
+    def keeper(self, path) -> dict:
+        """The row of the copy that stays. With two rows (W14.6, W14.7): the one with
+        cues, else the one in more playlists, else the lower ID; the journal says which."""
+        k = fold(path)
+        if k in self.keepers:
+            return self.keepers[k]
+        ids = sorted(self.index.at(path), key=_id_key)
+        if not ids:
+            raise RbError(f"The copy that stays ({path}) is not in your Rekordbox Collection, so nothing can "
+                          "move to it. Scan again.")
+        facts = [(cid, self.sql("SELECT count(*) FROM djmdCue WHERE ContentID = :c", {"c": cid})[0][0],
+                  self.sql("SELECT count(DISTINCT PlaylistID) FROM djmdSongPlaylist WHERE ContentID = :c",
+                           {"c": cid})[0][0]) for cid in ids]
+        facts.sort(key=lambda f: (-(f[1] > 0), -f[2], _id_key(f[0])))
+        best, choice = facts[0], None
+        if len(facts) > 1:
+            nxt = facts[1]
+            why = ("it has cues" if (best[1] > 0) != (nxt[1] > 0)
+                   else "it is in more playlists" if best[2] != nxt[2] else "it has the lower ID")
+            choice = (f"The copy that stays has {len(facts)} Rekordbox entries ({', '.join(f[0] for f in facts)}); "
+                      f"entry {best[0]} was used: {why}.")
+        self.keepers[k] = {"id": best[0], "ids": ids, "choice": choice}
+        return self.keepers[k]
+
+    def _dropped_rows(self, path, keeper: dict) -> list[str]:
+        ids = sorted(self.index.at(path), key=_id_key)
+        if set(ids) & set(keeper["ids"]):
+            raise RbError(f"{path} is the copy that stays as well as a copy set aside; nothing was changed.")
+        return ids
+
+    def repoint(self, e: MovePlaces) -> list[dict]:
+        """6, per playlist entry of every row of the set-aside copy: the entry's track is
+        set to the copy that stays (position kept), or, where the playlist already holds
+        the copy that stays, the entry is removed by hand (never ``remove_from_playlist``,
+        which commits), the later entries renumbered, and the removed row journaled in full."""
+        S = self.t.DjmdSongPlaylist
+        k = self.keeper(e.keeper_path)
+        marks = {f"k{i}": cid for i, cid in enumerate(k["ids"])}
+        among = ", ".join(f":{m}" for m in marks)
+        out = []
+        for did in self._dropped_rows(e.dropped_path, k):
+            entries = self.sql("SELECT ID FROM djmdSongPlaylist WHERE ContentID = :c ORDER BY PlaylistID, TrackNo, ID",
+                               {"c": did})
+            for (eid,) in entries:
+                eid = str(eid)
+                self.touch("entry", eid)
+                song = self.db.query(S).filter_by(ID=eid).one()
+                pid, no = str(song.PlaylistID), song.TrackNo
+                rec = {"type": "repoint", "entry_id": eid, "playlist_id": pid, "dropped_id": did,
+                       "keeper_id": k["id"], "track_no": no}
+                if k["choice"]:
+                    rec["keeper_choice"] = k["choice"]
+                there = self.sql(f"SELECT count(*) FROM djmdSongPlaylist WHERE PlaylistID = :p AND ContentID IN ({among})",
+                                 {"p": pid, **marks})[0][0]
+                if there:
+                    row = dict(self.db.session.execute(_text("SELECT * FROM djmdSongPlaylist WHERE ID = :i"),
+                                                       {"i": eid}).mappings().one())
+                    self.db.delete(song)
+                    self.db.flush()
+                    rec.update(mode="removed", removed_row=row, renumbered=self.renumber_after(pid, no, -1))
+                else:
+                    song.ContentID = k["id"]
+                    rec["mode"] = "in_place"
+                out.append(rec)
+        return out
+
+    def merge_stats(self, e: MergeStats) -> list[dict]:
+        """7: the play counts of every row of the set-aside copies are added to the row
+        that stays, and its rating becomes the highest of them all."""
+        k = self.keeper(e.keeper_path)
+        dropped: list[str] = []
+        for p in e.dropped_paths:
+            dropped += [d for d in self._dropped_rows(p, k) if d not in dropped]
+        if not dropped:
+            return []
+        self.touch("stats", k["id"])
+        c = self.content(k["id"])
+        old_plays, old_rating = int(c.DJPlayCount or 0), int(c.Rating or 0)
+        rows = [self.content(d) for d in dropped]
+        added = sum(int(r.DJPlayCount or 0) for r in rows)
+        merged = max([old_rating] + [int(r.Rating or 0) for r in rows])
+        if added:
+            c.DJPlayCount = old_plays + added
+        if merged != old_rating:
+            c.Rating = merged
+        rec = {"type": "merge_stats", "dropped_id": dropped[0], "dropped_ids": dropped, "keeper_id": k["id"],
+               "plays_added": added, "old_plays": old_plays, "old_rating": old_rating, "merged_rating": merged}
+        if k["choice"]:
+            rec["keeper_choice"] = k["choice"]
+        return [rec]
+
     # -- reversals written by an undo (decided in rb_undo) --------------------------------
     def relink_rows(self, r: dict) -> dict:
         for row in r["rows"]:
@@ -320,7 +458,27 @@ class _Edits:
         return r
 
     def entry_reinsert(self, r: dict) -> dict:
-        raise RbError("Putting back a removed playlist entry is built with the duplicates step.")
+        """W13, the inverse of 6's removal: the journaled row goes back at its old number
+        and the later entries shift up by one; when the playlist is now shorter than that,
+        it is appended at the end and the record says so."""
+        row = dict(r["row"])
+        cols = {c[1] for c in self.sql('PRAGMA table_info("djmdSongPlaylist")')}
+        bad = [c for c in row if c not in cols]
+        if bad or not row.get("ID") or not row.get("PlaylistID"):
+            raise RbError(f"internal: the journaled playlist entry cannot be put back ({', '.join(bad) or 'no ID'}).")
+        if self.sql("SELECT count(*) FROM djmdSongPlaylist WHERE ID = :i", {"i": row["ID"]})[0][0]:
+            raise RbError(f"internal: playlist entry {row['ID']} is already there.")
+        pid = str(row["PlaylistID"])
+        want = int(r.get("track_no") or row.get("TrackNo") or 1)
+        n = self.sql("SELECT count(*) FROM djmdSongPlaylist WHERE PlaylistID = :p", {"p": pid})[0][0]
+        no = min(want, n + 1)
+        shifted = self.renumber_after(pid, no - 1, +1)
+        row["TrackNo"] = no
+        names = list(row)
+        self.db.flush()
+        self.db.session.execute(_text(f'INSERT INTO djmdSongPlaylist ({", ".join(f"{c}" for c in names)}) '
+                                      f'VALUES ({", ".join(f":{c}" for c in names)})'), row)
+        return {**r, "placed_at": no, "appended": no != want, "shifted": shifted}
 
 
 _REVERSALS = {"relink_rows", "genre_back", "entry_remove", "repoint_back", "stats_back", "entry_reinsert"}
@@ -375,6 +533,8 @@ def holds(q, r: dict) -> bool | None:
         return one("SELECT ID FROM djmdContent WHERE ID = :i AND FolderPath = :f",
                    {"i": r["track_id"], "f": r["path"]}) is not None
     if t == "entry_remove":
+        return one("SELECT ID FROM djmdSongPlaylist WHERE ID = :i", {"i": r["entry_id"]}) is None
+    if t == "repoint" and r.get("mode") == "removed":
         return one("SELECT ID FROM djmdSongPlaylist WHERE ID = :i", {"i": r["entry_id"]}) is None
     if t in ("repoint", "repoint_back"):
         to = r.get("to_id", r.get("keeper_id"))

@@ -314,7 +314,9 @@ def test_inverses_of_edits_6_and_7(runs, lib, live):
         {"type": "merge_stats", "dropped_id": "2", "keeper_id": "1", "plays_added": 2, "old_rating": 3,
          "merged_rating": 5},
         {"type": "repoint", "entry_id": "gone", "playlist_id": HOUSE_PLAYLIST, "dropped_id": "2",
-         "keeper_id": "1", "mode": "removed", "track_no": 1, "removed_row": {"ID": "gone", "ContentID": "2"}},
+         "keeper_id": "1", "mode": "removed", "track_no": 1,
+         "removed_row": {"ID": "gone", "PlaylistID": HOUSE_PLAYLIST, "ContentID": "2", "TrackNo": 1, "UUID": "u-gone",
+                         "created_at": "2026-12-17 10:00:00.000 +00:00", "updated_at": "2026-12-17 10:00:00.000 +00:00"}},
     ]
     with rb_db.snapshot(live) as snap:
         plan = rb_undo.plan_undo({"edits": edits}, snap.query)
@@ -323,12 +325,13 @@ def test_inverses_of_edits_6_and_7(runs, lib, live):
                                  "rating_from": 5, "rating_to": 3}
     undo = runs.new("undo")
     undo.prepare()
-    undo.apply(plan.reversals[1:])
+    undo.apply(plan.reversals)
     with rb_db.reader(undo.scratch) as q:
         assert q("SELECT DJPlayCount, Rating FROM djmdContent WHERE ID = '1'")[0] == (5, 3)
         assert q("SELECT ContentID FROM djmdSongPlaylist WHERE ID = 'e-keep'")[0][0] == "2"
-    with pytest.raises(RbError, match="duplicates step"):
-        undo.apply(plan.reversals[:1], commit=False)
+        # the removed entry is back at its old number, the later ones one further down
+        assert q("SELECT ID, TrackNo FROM djmdSongPlaylist ORDER BY TrackNo") == [
+            ("gone", 1), (f"e-{HOUSE_PLAYLIST}-3", 2), ("e-keep", 3)]
     undo.close()
 
 
