@@ -142,8 +142,12 @@ details.group[open] > summary { margin-bottom:4px; }
 
 /* ── the Duplicates page ─────────────────────────────────────────────────── */
 .fname { overflow-wrap:anywhere; }
-.stars { color:var(--warm); letter-spacing:1px; }
-.faint .stars, td .faint { letter-spacing:1px; }
+.rating { white-space:nowrap; }
+.stars { color:var(--warm); letter-spacing:1px; font-size:12px; }
+.stars.off { color:var(--line-2); }
+.nowrap { white-space:nowrap; }
+.dgroup .badge, .dgroup button { white-space:nowrap; }
+.ticknote { flex:none; color:var(--warm); font-size:12px; }
 details.dgroup { border-top:1px solid var(--line); }
 details.dgroup:first-child { border-top:0; }
 details.dgroup > summary { list-style:none; cursor:pointer; display:flex; gap:10px; align-items:baseline;

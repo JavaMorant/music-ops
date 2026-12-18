@@ -69,7 +69,7 @@ function num(v) { return v == null ? "–" : String(v); }
 function stars(v) {
   if (v == null) return '<span class="faint">–</span>';
   if (!v) return '<span class="faint">none</span>';
-  return `<span class="stars">${"★".repeat(v)}</span><span class="faint">${"★".repeat(Math.max(0, 5 - v))}</span>`;
+  return `<span class="rating"><span class="stars">${"★".repeat(v)}</span><span class="stars off">${"★".repeat(Math.max(0, 5 - v))}</span></span>`;
 }
 function fmt(f) { return `${esc(f.format)}${f.lossless ? "" : f.bitrate ? ` · ${f.bitrate}k` : ""}`; }
 const F = (id) => page.scan.files[id];
@@ -112,9 +112,9 @@ function fileCells(f) {
     <td class="muted">${esc(f.folder)}<div>${rb}</div></td><td>${mins(f.length_s)}</td><td>${fmt(f)}</td><td>${size(f.size)}</td>
     <td>${num(f.cues)}</td><td>${num(f.playlists)}</td><td>${num(f.plays)}</td><td>${stars(f.rating)}</td>`;
 }
-const FILE_HEAD = `<th>Track</th><th style="width:132px">Folder</th><th style="width:56px">Length</th>
-  <th style="width:84px">Format</th><th style="width:70px">Size</th><th style="width:46px">Cues</th>
-  <th style="width:50px">Lists</th><th style="width:50px">Plays</th><th style="width:74px">Rating</th>`;
+const FILE_HEAD = `<th>Track</th><th style="width:132px">Folder</th><th style="width:64px">Length</th>
+  <th style="width:80px">Format</th><th style="width:70px">Size</th><th style="width:48px">Cues</th>
+  <th style="width:50px">Lists</th><th style="width:52px">Plays</th><th style="width:84px">Rating</th>`;
 
 function groupLine(g) {
   const keep = F(g.keep);
@@ -129,12 +129,12 @@ function groupBody(g) {
     const f = F(id), keep = id === g.keep;
     const left = keep ? '<span class="badge ok" title="The copy that stays">stays</span>'
       : `<input type="checkbox" data-gtick="${esc(g.id)}" data-file="${esc(id)}" ${g.ticked.includes(id) ? "checked" : ""} title="Set this copy aside (never deleted)">`;
-    const act = keep ? (id === g.suggested ? '<span class="faint">best copy</span>' : '<span class="faint">your choice</span>')
+    const act = keep ? (id === g.suggested ? '<span class="faint nowrap">best copy</span>' : '<span class="faint nowrap">your choice</span>')
       : `<button class="secondary small" data-keep="${esc(g.id)}" data-file="${esc(id)}">Keep this</button>`;
     return `<tr class="${keep ? "keeprow" : ""}"><td>${left}</td>${fileCells(f)}<td>${act}</td></tr>`;
   }).join("");
-  return `<div class="gbody">${g.reason ? `<div class="reason" style="margin-bottom:8px">${esc(g.reason)}.</div>` : ""}
-    <table><thead><tr><th style="width:58px"></th>${FILE_HEAD}<th style="width:96px"></th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  return `<div class="gbody">${g.reason ? `<div class="reason" style="margin-bottom:8px">${esc(g.reason)}</div>` : ""}
+    <table><thead><tr><th style="width:66px"></th>${FILE_HEAD}<th style="width:104px"></th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
 function groupHtml(g) {
@@ -157,9 +157,12 @@ function pairSide(p, id) {
 
 function pairHtml(p) {
   const a = F(p.a), b = F(p.b);
-  const tick = p.ticked ? `<span class="badge warm">${esc(F(p.ticked).name)} ticked</span>` : "";
+  // the same name twice: say which folder each is in
+  const same = a.name.toLowerCase() === b.name.toLowerCase();
+  const nm = (f) => esc(f.name) + (same ? ` <span class="faint">(${esc(f.folder)})</span>` : "");
+  const tick = p.ticked ? `<span class="ticknote">set aside: ${esc(F(p.ticked).name)}${same ? ` (${esc(F(p.ticked).folder)})` : ""}</span>` : "";
   return `<details class="dgroup" data-p="${esc(p.id)}" ${open.has(p.id) ? "open" : ""}><summary><span class="caret"></span>
-      <span class="gname">${esc(a.name)} <span class="faint">and</span> ${esc(b.name)}</span>
+      <span class="gname">${nm(a)} <span class="faint">and</span> ${nm(b)}</span>
       <span class="gfacts">${esc(p.reason)}</span>${tick}</summary>
       ${open.has(p.id) ? `<div class="gbody"><div class="reason warm" style="margin-bottom:10px">Maybe the same recording: ${esc(p.reason)}. Play both before ticking one.</div>
         <div class="sides">${pairSide(p, p.a)}${pairSide(p, p.b)}</div></div>` : ""}</details>`;
@@ -188,7 +191,7 @@ function groups() {
       ${scan.groups.length ? `<div id="glist">${scan.groups.slice(0, shown.groups).map(groupHtml).join("")}</div>${more("groups", scan.groups.length)}`
         : '<div class="muted">No true copies were found.</div>'}</section>`);
   parts.push(`<section class="panel group" id="pairs"><h2>Check these <span class="n">${scan.pairs.length}</span>
-      <span class="note">maybe the same recording, maybe not: nothing is ticked. Open a pair to compare.</span></h2>
+      <span class="note">maybe the same recording, maybe not: nothing is ticked until you choose. Open a pair to compare.</span></h2>
       ${scan.pairs.length ? `<div id="plist">${scan.pairs.slice(0, shown.pairs).map(pairHtml).join("")}</div>${more("pairs", scan.pairs.length)}`
         : '<div class="muted">Nothing doubtful was found.</div>'}</section>`);
   if (scan.twins.length || scan.facts_known) {

@@ -197,9 +197,35 @@ def with_facts(info: FileInfo, meta: dict, rb: dict | None, facts_known: bool) -
                                tagged=tagged)
 
 
+SAME_REASON = "The same recording: same artist, title and version, and the lengths match."
+_WORDS = [  # the duplicate rules' reasons, in G10 words
+    ("differs only by a credit/original-mix/year qualifier",
+     'the titles differ only by a credit, "original mix" or a year'),
+    ("audio vs video container", "one of them is a video file"),
+    ("AcoustID recordings differ or are unknown", "the audio fingerprints differ or are unknown"),
+    ("no artist and different filenames", "no artist tag, and the file names differ"),
+    ("generic title and different file sizes", "a very common title, and the file sizes differ"),
+    ("not provably the same", "not provably the same"),
+]
+
+
 def _plain(reason: str) -> str:
-    r = reason.removeprefix("possible duplicate: ")
+    """The rules' reason for a doubtful pair, in plain words."""
+    bits = []
+    for b in reason.removeprefix("possible duplicate: ").split("; "):
+        if b.startswith("length unknown"):
+            b = "a length could not be read"
+        b = dict(_WORDS).get(b, b)
+        bits.append(b)
+    r = "; ".join(bits)
     return r[:1].upper() + r[1:]
+
+
+def _label(scan: DupScan, fid: str, among) -> str:
+    """The file's name, with its folder when another file here has the same name."""
+    f = scan.files[fid]
+    twin = any(o != fid and scan.files[o].name.casefold() == f.name.casefold() for o in among)
+    return f"{f.name} (in {f.folder})" if twin else f.name
 
 
 def two_entries_one_file(facts, library: Path | None) -> list[Twin]:
@@ -237,8 +263,9 @@ def scan_duplicates(index, facts, *, progress: Callable[[int, int, str], None] =
     files: dict[str, DupFile] = {}
     groups: list[CopyGroup] = []
     pairs: list[Pair] = []
-    buckets = sorted((b for b in index.buckets.values() if sum(1 for t in b if not t.cloud) >= 2),
-                     key=lambda b: str(min(t.path for t in b)))
+    # in artist and title order, the way he reads his library
+    buckets = [b for _k, b in sorted(index.buckets.items(), key=lambda kv: tuple(str(x or "") for x in kv[0]))
+               if sum(1 for t in b if not t.cloud) >= 2]
     compared = 0
 
     def fid(t, info) -> str:
@@ -261,7 +288,7 @@ def scan_duplicates(index, facts, *, progress: Callable[[int, int, str], None] =
                 members = [g.keep] + list(g.drops)
                 fids = [fid(track[str(m.path)], m) for m in members]
                 groups.append(CopyGroup(f"g{len(groups) + 1}", fids, fids[0], fids[0], set(fids[1:]),
-                                        _plain(g.reason) if g.reason else ""))
+                                        SAME_REASON))
             for r in g.review:
                 a = fid(track[str(r.against.path)], r.against)
                 b = fid(track[str(r.file.path)], r.file)
@@ -280,8 +307,9 @@ class DupError(ValueError):
 def _collection_refusal(scan: DupScan, aside: str, keep: str) -> str | None:
     a, k = scan.files[aside], scan.files[keep]
     if a.in_collection and not k.in_collection:
-        return (f"{a.name} is in your Rekordbox Collection and {k.name} is not, so {a.name} cannot be set aside "
-                f"in favour of it. Keep {a.name} as the copy that stays, or add {k.name} to Rekordbox first.")
+        an, kn = _label(scan, aside, [keep]), _label(scan, keep, [aside])
+        return (f"{an} is in your Rekordbox Collection and {kn} is not, so {an} cannot be set aside "
+                f"in favour of it. Keep {an} as the copy that stays, or add {kn} to Rekordbox first.")
     return None
 
 
@@ -296,7 +324,7 @@ def problems(scan: DupScan) -> str | None:
         if p.ticked:
             k = p.other(p.ticked)
             if p.ticked in claimed and claimed[p.ticked] != k:
-                n, o = scan.files[p.ticked].name, scan.files[claimed[p.ticked]].name
+                n, o = _label(scan, p.ticked, [claimed[p.ticked]]), _label(scan, claimed[p.ticked], [p.ticked])
                 return (f"{n} is already ticked to be set aside in favour of {o}. "
                         "Un-tick it there first.")
             claimed[p.ticked] = k
@@ -305,7 +333,7 @@ def problems(scan: DupScan) -> str | None:
         if why:
             return why
         if k in claimed:
-            return (f"{scan.files[k].name} is the copy that stays for {scan.files[f].name}, so it cannot be set "
+            return (f"{_label(scan, k, [f])} is the copy that stays for {_label(scan, f, [k])}, so it cannot be set "
                     "aside too. Un-tick one of them first.")
     return None
 
@@ -345,10 +373,11 @@ def choose_keeper(scan: DupScan, gid: str, fid: str) -> dict:
     if fid == g.keep:
         return {"group": g.to_dict(scan), "counts": scan.counts()}
     new = scan.files[fid]
-    known = [scan.files[f] for f in g.files if f != fid and scan.files[f].in_collection]
+    known = [f for f in g.order() if f != fid and scan.files[f].in_collection]
     if not new.in_collection and known:
-        raise DupError(f"{new.name} is not in your Rekordbox Collection and {known[0].name} is, so "
-                       f"{known[0].name} cannot be set aside in favour of it. Keep a copy your Collection "
+        nn, kn = _label(scan, fid, g.files), _label(scan, known[0], g.files)
+        raise DupError(f"{nn} is not in your Rekordbox Collection and {kn} is, so "
+                       f"{kn} cannot be set aside in favour of it. Keep a copy your Collection "
                        "knows as the copy that stays.")
     old_keep, old_ticked = g.keep, set(g.ticked)
 

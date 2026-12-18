@@ -104,6 +104,7 @@ def test_scan_finds_true_copies_a_doubtful_pair_and_two_entries_one_file(tmp_pat
     assert keep["in_collection"] is True and keep["tagged"] is True and keep["format"] == "MP3"
     assert g["files"][0] == g["keep"] and sorted(g["ticked"]) == sorted(g["files"][1:])
     assert g["suggested"] == g["keep"]
+    assert g["reason"] == "The same recording: same artist, title and version, and the lengths match."
     other = files[("Amapiano", f"{ND}.mp3")]
     assert other["in_collection"] is False and other["cues"] == 0 and other["playlists"] == 0
     assert scan["counts"]["freed"] == sum(scan["files"][f]["size"] for f in g["ticked"]) > 0
@@ -169,7 +170,7 @@ def test_choose_another_copy_to_stay_and_the_refused_change(tmp_path, home, lib,
     # refused: the copy that stays would be one the Collection does not know
     r = client.post(f"/api/duplicates/groups/{g['id']}/keep", json={"file_id": outside})
     assert r.status_code == 409
-    assert r.json()["detail"] == (f"{ND}.mp3 is not in your Rekordbox Collection and {ND} (1).mp3 is, so "
+    assert r.json()["detail"] == (f"{ND}.mp3 (in Amapiano) is not in your Rekordbox Collection and {ND} (1).mp3 is, so "
                                   f"{ND} (1).mp3 cannot be set aside in favour of it. Keep a copy your Collection "
                                   "knows as the copy that stays.")
     assert client.get("/api/duplicates").json()["scan"]["groups"][0]["keep"] == old  # nothing changed
@@ -192,7 +193,10 @@ def test_tick_one_of_a_doubtful_pair(tmp_path, home, lib, live):
     unknown = p["b"] if known == p["a"] else p["a"]
     r = client.post(f"/api/duplicates/pairs/{p['id']}/tick", json={"file_id": known, "ticked": True})
     assert r.status_code == 409 and "is in your Rekordbox Collection and" in r.json()["detail"]
-    assert "Keep Tumi Vale - Sunday.mp3 as the copy that stays" in r.json()["detail"]
+    assert r.json()["detail"] == (
+        "Tumi Vale - Sunday.mp3 (in Amapiano) is in your Rekordbox Collection and Tumi Vale - Sunday.mp3 (in House) "
+        "is not, so Tumi Vale - Sunday.mp3 (in Amapiano) cannot be set aside in favour of it. Keep Tumi Vale - "
+        "Sunday.mp3 (in Amapiano) as the copy that stays, or add Tumi Vale - Sunday.mp3 (in House) to Rekordbox first.")
     r = client.post(f"/api/duplicates/pairs/{p['id']}/tick", json={"file_id": unknown, "ticked": True})
     assert r.status_code == 200 and r.json()["pair"]["ticked"] == unknown and r.json()["counts"]["ticked"] == 3
     r = client.post(f"/api/duplicates/pairs/{p['id']}/tick", json={"file_id": unknown, "ticked": False})
@@ -356,6 +360,8 @@ def test_a_scan_of_2000_records_takes_a_few_seconds():
     assert took < 5.0, took
     c = scan.counts()
     assert c["groups"] > 400 and c["pairs"] > 100 and len(scan.to_dict()["files"]) > 1000
+    names = [(scan.files[g.keep].info.artist.casefold(), scan.files[g.keep].info.title.casefold()) for g in scan.groups]
+    assert names == sorted(names, key=lambda n: (n[0], n[1]))  # artist and title order
 
 
 # --- Home and the page -----------------------------------------------------------------------------
@@ -378,3 +384,12 @@ def test_home_card_navigation_and_page(tmp_path, home, lib, live):
     home_page = client.get("/home.html").text
     assert "dupCard(home.duplicates" in home_page and 'class="card soon" id="dupCard"' not in home_page
     assert "dedupe.html" not in nav and "dedupe.html" not in home_page and "dedupe.html" not in page
+
+
+def test_reasons_are_plain_words():
+    assert D._plain("possible duplicate: length differs by 5.5s") == "Length differs by 5.5s"
+    assert D._plain("possible duplicate: differs only by a credit/original-mix/year qualifier; audio vs video container") \
+        == 'The titles differ only by a credit, "original mix" or a year; one of them is a video file'
+    assert D._plain("possible duplicate: length unknown (unknown vs 200.0s)") == "A length could not be read"
+    assert D._plain("possible duplicate: generic title and different file sizes; no artist and different filenames") \
+        == "A very common title, and the file sizes differ; no artist tag, and the file names differ"
