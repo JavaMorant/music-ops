@@ -446,3 +446,40 @@ def test_undone_copies_stay_on_the_library_drive_when_the_runs_folder_is_elsewhe
     undo_run(j.run_id, runs, library_root=lib)
     assert (lib / ".librarian-undone" / j.run_id / "House" / "Ana Sol - First.mp3").exists()
     assert pairs[0][0].exists() and not pairs[0][1].exists()
+
+
+# --- an undo that dies partway (W10, W13: the next undo finishes it) -------------------------
+@pytest.mark.parametrize("n", range(1, 21))
+def test_an_undo_that_dies_at_any_journal_write_is_finished_by_the_next(lib, dl, holding, runs, live,
+                                                                        monkeypatch, n):
+    pairs = _pairs(lib, dl)
+    j = apply_plan(_rb_plan(lib, dl, holding), runs, rb_live=live, rb_probes=fake_probes())
+    created = next(r for r in j.rekordbox_db["edits"] if r["type"] == "track_add")["track_id"]
+    real = engine.write_journal
+    count = {"n": 0}
+
+    def dies_at_n(journal):
+        count["n"] += 1
+        real(journal)
+        if count["n"] == n:
+            raise Crash()
+
+    monkeypatch.setattr(engine, "write_journal", dies_at_n)
+    monkeypatch.setattr(rb_run, "write_journal", dies_at_n)
+    try:
+        undo_run(j.run_id, runs, library_root=lib, rb_live=live, rb_probes=fake_probes())
+    except (Crash, engine.DbSwapError):  # (the swap turns a death inside it into DbSwapError)
+        pass
+    monkeypatch.setattr(engine, "write_journal", real)
+    monkeypatch.setattr(rb_run, "write_journal", real)
+    for _ in range(2):
+        try:
+            undo_run(j.run_id, runs, library_root=lib, rb_live=live, rb_probes=fake_probes())
+        except EngineError as exc:
+            assert "already been undone" in str(exc)
+    assert load_journal(j.run_dir).status == UNDONE
+    assert all(s.exists() and not d.exists() for s, d in pairs)
+    rows = _rows(live)
+    assert rb_db.fold(rows["1"][0]) == rb_db.fold(rows["2"][0]) == rb_db.fold(str(pairs[0][0]))
+    assert rows[created][0] == str(pairs[1][0])
+    assert _entries(live) == [("1", 1)]

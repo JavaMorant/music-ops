@@ -839,8 +839,14 @@ def _undo_run(run_id: str, runs_dir: Path, run_dir: Path, *, library_root, rb_li
                 return False
         return False
 
+    def _copy_in_seen(entry: JournalAction) -> bool:
+        """A copy-in this undo must account for: applied, or already put back by an
+        earlier undo that died before its database swap (its rows still follow the
+        library copy, so the next undo points them back; W10, W13)."""
+        return entry.action.kind == COPY_IN and (_applied(entry) or entry.status == REVERTED)
+
     for entry in journal.actions:
-        if _applied(entry) and entry.action.kind == COPY_IN:
+        if _copy_in_seen(entry):
             # A copy-in's original lives outside the library: only the library copy must
             # be inside it, and the original's holding place inside <holding>/<run id>.
             held = (entry.copy or {}).get("held")
@@ -869,8 +875,9 @@ def _undo_run(run_id: str, runs_dir: Path, run_dir: Path, *, library_root, rb_li
                           f"({journal.rekordbox['original']}); a database is never restored by copy")
 
     # Copy-ins: how each goes back is decided from the disk now, before anything moves.
-    copy_backs = {i: _copy_back(e) for i, e in enumerate(journal.actions)
-                  if e.action.kind == COPY_IN and _applied(e)}
+    copy_backs = {i: (_copy_back(e) if e.status != REVERTED
+                      else _CopyBack(e.action.src, e.action.dest, None, None, False))
+                  for i, e in enumerate(journal.actions) if _copy_in_seen(e)}
     by_dest = {(_norm(journal.actions[i].action.dest), _norm(journal.actions[i].action.src)): i for i in copy_backs}
     holds = {(_norm(e.action.dest), _norm(e.action.src)) for e in journal.actions if e.action.kind == HOLD}
 
