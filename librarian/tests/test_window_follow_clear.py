@@ -540,8 +540,14 @@ def test_the_undo_words_when_his_library_copy_has_gone_since(tmp_path, home, pai
     assert u["tone"] == "warm" and line["where"] == "in the holding folder"
     assert line["why"].startswith("Your library copy (Ana Sol - Song.mp3) is no longer in your library, so this copy "
                                   "was not put back")
-    assert "use Relocate on that track" in line["todo"]
+    assert line["todo"] == ("Rekordbox shows that track as missing until your library copy is back. Either put your "
+                            "library copy back where it was (Rekordbox then plays the track from it, with everything on "
+                            "its entry), or in Rekordbox use Relocate on that track and point it at this copy in the "
+                            "holding folder.")
     assert _state(live) == after
+    # the Runs page says the same, and never offers an Undo that cannot run (this run is undone)
+    run = client.get("/api/window/runs").json()["runs"][0]
+    assert run["status"] == "undone" and not run["undoable"] and run["undo_lines"][0]["todo"] == line["todo"]
 
 
 # --- the words after an undo, after a Rekordbox session (U2: true to what the undo did) ----------

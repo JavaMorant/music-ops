@@ -135,8 +135,11 @@ def _stayed_line(f: dict, *, library, home, linked: bool = False) -> dict:
             why = (f"Your library copy ({lib}) is no longer in your library, so this copy was not put back: the "
                    "Rekordbox entry you use, with its cues, playlist places, plays, rating, My Tags and history, "
                    "still points at your library copy's place.")
-            todo = ("Rekordbox shows that track as missing until your library copy is back: put it back where it "
-                    "was, or in Rekordbox use Relocate on that track and point it at this copy.")
+            # What he can do (ruling "the library copy gone at undo"). This run is undone now, so no
+            # Undo is offered again: putting the library copy back is enough on its own.
+            todo = ("Rekordbox shows that track as missing until your library copy is back. Either put your library "
+                    "copy back where it was (Rekordbox then plays the track from it, with everything on its entry), "
+                    "or in Rekordbox use Relocate on that track and point it at this copy in the holding folder.")
             return {"name": f["name"], "back": False, "where": where, "why": why, "todo": todo}
         else:
             why, todo = "It was not put back.", ""
