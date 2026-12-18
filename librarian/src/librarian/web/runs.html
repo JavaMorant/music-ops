@@ -17,7 +17,7 @@
   <p class="lede">Every change the librarian applied, newest first. The newest one can be undone: its files go back where they were, and when the run changed Rekordbox, Rekordbox goes back with it.</p>
   <div id="msg"></div>
   <div id="settled"></div>
-  <div class="panel"><ul class="runs" id="runs"><li class="muted">Reading…</li></ul></div>
+  <div class="panel" id="runsPanel"><ul class="runs" id="runs"><li class="muted">Reading…</li></ul></div>
 </main>
 <script src="/nav.js"></script>
 <script>
@@ -47,6 +47,8 @@ function badge(r) {
 async function load() {
   let d;
   try { d = await api("/api/window/runs"); } catch (e) { say("bad", e.message); return; }
+  // With the library away (or not chosen) the banner says so; no empty panel under it.
+  $("runsPanel").hidden = d.state !== "ready";
   if (d.state !== "ready") {
     say("warm", d.message);
     $("runs").innerHTML = "";
@@ -61,7 +63,8 @@ async function load() {
       <span class="body"><div class="row" style="gap:8px">${badge(r)}<span class="what">${esc(r.what)}</span></div>
         <div class="muted">${esc(r.status_words)}${r.rekordbox ? " " + esc(r.rekordbox) : ""}</div>
         <div class="id">${esc(r.run_id)}</div></span>
-      ${r.undoable ? `<button class="secondary small" data-undo="${esc(r.run_id)}">Undo</button>` : ""}
+      ${!r.undoable ? "" : r.undo_refusal ? `<span class="refusal">${esc(r.undo_refusal)}</span>`
+        : `<button class="secondary small" data-undo="${esc(r.run_id)}">Undo</button>`}
     </li>`).join("");
   document.querySelectorAll("[data-undo]").forEach((b) => { b.onclick = () => undo(b.dataset.undo); });
 }

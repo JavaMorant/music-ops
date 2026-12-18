@@ -45,6 +45,8 @@ async function api(path, opts) {
   return body;
 }
 function say(kind, text) { $("msg").innerHTML = text ? `<div class="banner ${kind}">${esc(text)}</div>` : ""; }
+// "1 playlist", "2 playlists": one word for one thing.
+function count(n, word) { return `${Number(n).toLocaleString()} ${word}${n === 1 ? "" : "s"}`; }
 function when(ts) {
   if (!ts) return "never";
   const d = new Date(ts * 1000);
@@ -61,7 +63,7 @@ function rbCard(rb) {
     const g = guard == null ? '<div class="faint">Checking whether Rekordbox can be updated…</div>'
       : guard.ok ? `<div class="muted">${esc(guard.reasons[0])}</div>`
       : `<div class="muted">Changes that update Rekordbox are on hold:</div><ul class="reasons">${guard.reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>`;
-    body = `<div class="row"><span class="big">${rb.tracks.toLocaleString()} tracks · ${rb.playlists.toLocaleString()} playlists</span>${badge}</div>
+    body = `<div class="row"><span class="big">${count(rb.tracks, "track")} · ${count(rb.playlists, "playlist")}</span>${badge}</div>
       <div class="muted">${esc(rb.message)} Last read ${esc(when(rb.read_at))}.</div>${g}`;
   }
   $("rbCard").innerHTML = `<h2>Rekordbox</h2>${body}
@@ -103,7 +105,8 @@ function runsList(runs, msg) {
       <span class="when">${esc(r.when)}</span>
       <span class="body"><div class="what">${esc(r.what)}</div>
         <div class="muted">${esc(r.status_words)}${r.rekordbox ? " " + esc(r.rekordbox) : ""}</div></span>
-      ${r.undoable ? `<button class="secondary small" data-undo="${esc(r.run_id)}">Undo</button>` : ""}
+      ${!r.undoable ? "" : r.undo_refusal ? `<span class="refusal">${esc(r.undo_refusal)}</span>`
+        : `<button class="secondary small" data-undo="${esc(r.run_id)}">Undo</button>`}
     </li>`).join("");
   document.querySelectorAll("[data-undo]").forEach((b) => { b.onclick = () => undo(b.dataset.undo); });
 }

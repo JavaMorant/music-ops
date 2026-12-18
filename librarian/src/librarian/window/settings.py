@@ -119,14 +119,29 @@ def save(settings: Settings, home: Path | None = None) -> Path:
     return path
 
 
+STEP_UP_SHARE = 0.3  # the folders beside a genre must hold this share of the tracks above it
+
+
+def _too_broad(folder: str, home: Path | None) -> bool:
+    """Where everything lives, not a library: "/", /Volumes, a drive's own root
+    (/Volumes/<drive>), /Users, /System/Volumes/Data and the home folder itself."""
+    p = Path(folder)
+    if folder in {"/", "/Volumes", "/Users", "/System", "/System/Volumes", "/System/Volumes/Data"}:
+        return True
+    if str(p.parent) in ("/Volumes", "/System/Volumes/Data/Volumes"):
+        return True  # a drive's root
+    return home is not None and folder == str(Path(home))
+
+
 def detect_library(track_paths: Iterable[str], home: Path | None = None) -> Path | None:
     """The folder most Rekordbox tracks live under: the deepest folder that holds
-    more than half of them. Never "/", "/Volumes", "/Users" or the home folder
-    itself (those are where everything lives, not a library).
+    more than half of them. Never "/", "/Volumes", a drive's root, "/Users" or the
+    home folder itself (those are where everything lives, not a library).
 
     When that folder is one genre that happens to hold most tracks (its tracks sit
-    in it, not in folders of their own) and the folder above it spreads its tracks
-    over two or more folders, the folder above is the library."""
+    in it, not in folders of their own) and the folders beside it hold a large share
+    (``STEP_UP_SHARE``) of the tracks of the folder above, the folder above is the
+    library. A few stragglers beside a folder never move it up."""
     counts: Counter[str] = Counter()
     children: dict[str, set[str]] = {}  # folder -> its subfolders that hold tracks
     total = 0
@@ -141,20 +156,18 @@ def detect_library(track_paths: Iterable[str], home: Path | None = None) -> Path
                 children.setdefault(str(parent), set()).add(str(parents[i - 1]))
     if not total:
         return None
-    too_broad = {"/", "/Volumes", "/Users"}
-    if home is not None:
-        too_broad.add(str(Path(home)))
     best: str | None = None
     for folder, n in counts.items():
-        if n * 2 <= total or folder in too_broad:
+        if n * 2 <= total or _too_broad(folder, home):
             continue
         if best is None or len(Path(folder).parts) > len(Path(best).parts):
             best = folder
     if best is None:
         return None
     up = str(Path(best).parent)
-    if len(children.get(best, ())) < 2 and up not in too_broad and up != best \
-            and len(children.get(up, ())) >= 2:
+    beside = counts[up] - counts[best]  # tracks of the folder above that are not in ``best``
+    if len(children.get(best, ())) < 2 and up != best and not _too_broad(up, home) \
+            and len(children.get(up, ())) >= 2 and beside >= STEP_UP_SHARE * counts[up]:
         best = up
     return Path(best)
 

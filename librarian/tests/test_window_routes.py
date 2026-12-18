@@ -471,3 +471,44 @@ def test_choosing_another_library_forgets_the_old_check(tmp_path, lib):
     ctx.library_check = {"tracks": 2}
     assert client.post("/api/root", json={"path": str(lib)}).status_code == 200
     assert ctx.library_check is None and ctx.library == lib
+
+
+# --- slice 1 leftovers ------------------------------------------------------------------------
+def test_runs_and_home_show_the_undo_refusal_in_place_of_the_button(tmp_path, lib, live):
+    from librarian.engine import apply_plan
+
+    client, ctx = _client(tmp_path, library=lib, live=live)
+    a = make_file(lib / "Loose" / "June Arc - Rooftop Notes.mp3", b"r")
+    dest = lib / "Hip-Hop" / a.name
+    j = apply_plan(Plan(library_root=lib, actions=[Action("move", a, dest, "t")]), db_runs_dir(lib), backup=False)
+    row = client.get("/api/window/runs").json()["runs"][0]
+    assert row["undoable"] and row["undo_refusal"] is None  # nothing stands in the way yet
+    add_track(live, "9", str(dest), genre=HOUSE_GENRE)  # he imported it afterwards
+    row = client.get("/api/window/runs").json()["runs"][0]
+    assert row["run_id"] == j.run_id and row["undoable"]
+    assert row["undo_refusal"] and "Rekordbox now knows 1 of the files" in row["undo_refusal"]
+    refused = client.post("/api/window/undo", json={"run_id": j.run_id}).json()["detail"]
+    assert row["undo_refusal"] == refused  # the same sentence the Undo route gives
+    home = client.get("/api/home").json()
+    assert home["runs"][0]["undo_refusal"] == refused
+    for page in ("/home.html", "/runs.html"):
+        text = client.get(page).text
+        assert "r.undo_refusal ?" in text and 'class="refusal"' in text
+
+
+def test_runs_page_hides_its_panel_when_the_library_is_away(tmp_path, lib):
+    client, _ = _client(tmp_path, library=lib)
+    text = client.get("/runs.html").text
+    assert 'id="runsPanel"' in text and '$("runsPanel").hidden = d.state !== "ready"' in text
+    assert "[hidden] { display:none !important; }" in client.get("/window.css").text
+
+
+def test_home_counts_one_thing_in_the_singular(tmp_path, lib):
+    text = _client(tmp_path, library=lib)[0].get("/home.html").text
+    assert 'count(rb.tracks, "track")' in text and 'count(rb.playlists, "playlist")' in text
+    assert '${word}${n === 1 ? "" : "s"}' in text and "} playlists</span>" not in text
+
+
+def test_history_has_no_library_chooser(tmp_path, lib):
+    pulse = _client(tmp_path, library=lib)[0].get("/pulse.html").text
+    assert "working in" not in pulse and 'id="rootSel"' not in pulse

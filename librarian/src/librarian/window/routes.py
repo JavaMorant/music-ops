@@ -144,7 +144,7 @@ def describe_run(j) -> dict:
     return {"run_id": j.run_id, "status": j.status, "when": created,
             "status_words": _STATUS_WORDS.get(j.status, j.status), "what": what, "rekordbox": rb,
             "unfinished": j.status == "applying" or bool(db and db.get("outcome") is None),
-            "broken": False, "undoable": False}
+            "broken": False, "undoable": False, "undo_refusal": None}
 
 
 def _when(stamp) -> str:
@@ -178,7 +178,8 @@ def list_window_runs(ctx: WindowContext, *, settle: bool = True) -> dict:
                      "status_words": "Its record cannot be read, so it and the runs before it cannot be undone "
                                      "from here. Ask for help before undoing anything.",
                      "what": "This run's record cannot be read.",
-                     "rekordbox": None, "unfinished": False, "broken": True, "undoable": False})
+                     "rekordbox": None, "unfinished": False, "broken": True, "undoable": False,
+                     "undo_refusal": None})
     rows.sort(key=lambda r: r["run_id"], reverse=True)  # run ids start with their date and time
     # Undo is offered on the newest run not yet undone, and only on it (G8; database
     # runs are undone newest first, W13). A newer run whose record cannot be read
@@ -188,6 +189,13 @@ def list_window_runs(ctx: WindowContext, *, settle: bool = True) -> dict:
             break
         if r["status"] != UNDONE:
             r["undoable"] = True
+            # The check the Undo route makes: when it would refuse, the pages show
+            # the refusal sentence in place of the Undo button.
+            try:
+                r["undo_refusal"] = undo_refusal(ctx, runs_dir, r["run_id"], rb_live=ctx.rb_live,
+                                                 settle=settle)
+            except Exception:
+                r["undo_refusal"] = None
             break
     msg = "No runs yet. Changes you apply will be listed here, newest first." if not rows else ""
     return {"state": "ready", "message": msg, "runs": rows, "settled": settled,
@@ -463,7 +471,8 @@ def old_door_refusal(ctx: WindowContext | None, plan) -> str | None:
             "they arrive: they move files and update Rekordbox together.")
 
 
-def undo_refusal(ctx: WindowContext | None, runs_dir: Path, run_id: str, *, rb_live: Path | None = None) -> str | None:
+def undo_refusal(ctx: WindowContext | None, runs_dir: Path, run_id: str, *, rb_live: Path | None = None,
+                 settle: bool = True) -> str | None:
     """A plain refusal when undoing a run would move back files Rekordbox now knows at
     their new places, and Rekordbox would not be put back with them (the run did not
     change Rekordbox's database). Unfinished runs are settled first (W10), so a run
@@ -478,7 +487,8 @@ def undo_refusal(ctx: WindowContext | None, runs_dir: Path, run_id: str, *, rb_l
     if not (run_dir / "journal.json").is_file():
         return None
     try:
-        rb_run.settle_unfinished(runs_dir, live=rb_live)
+        if settle:
+            rb_run.settle_unfinished(runs_dir, live=rb_live)
         j = load_journal(run_dir)
     except Exception:
         return None
