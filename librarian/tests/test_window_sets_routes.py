@@ -7,6 +7,7 @@ import json
 import os
 import re
 import sqlite3
+import time
 from pathlib import Path
 
 import pytest
@@ -450,6 +451,10 @@ def test_undo_is_offered_on_the_sets_page_only_for_the_newest_run(tmp_path, lib,
     first = _proposed(client, ctx, name="First")
     _job(client, ctx, client.post(f"/api/sets/{first['id']}/write"))
     assert client.get(f"/api/sets/{first['id']}").json()["written_state"]["undo_here"]
+    # Run ids sort by their second, then by a random tail: write the second set in a later second.
+    first_id = client.get(f"/api/sets/{first['id']}").json()["written_state"]["run_id"]
+    while time.strftime("%Y%m%d-%H%M%S") <= first_id[:15]:
+        time.sleep(0.05)
     second = _proposed(client, ctx, name="Second")
     _job(client, ctx, client.post(f"/api/sets/{second['id']}/write"))
     ws = client.get(f"/api/sets/{first['id']}").json()["written_state"]
