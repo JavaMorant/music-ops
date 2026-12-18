@@ -38,6 +38,7 @@ CHANGES = {
     "/api/apply": "the old plan table's Apply (moves and renames library files)",
     "/api/dedupe/apply": "the old duplicates page's Apply (moves library files)",
     "/api/inbox/upload": "puts uploaded music files into the library's Inbox",
+    "/api/sets/{draft_id}/write": "writes a set into Rekordbox as a playlist (S7)",
 }
 # Every other route that is not a plain read, and why it changes no file of his and not Rekordbox.
 OTHERS = {
@@ -45,12 +46,20 @@ OTHERS = {
     "/api/plan": "builds a plan to review (a preview)",
     "/api/organize": "builds a plan to review (a preview)",
     "/api/undo": "Undo is not latched (G14)",
-    "/api/pulse/ingest": "a preview; its apply is refused for good",
     "/api/organise": "writes plans to review into an organise-run folder; moves nothing",
-    "/api/pulse/organise": "writes play-history lists (.m3u8) into the app's own folder",
-    "/api/pulse/sets": "saves a set's name and recording link in the app's own set log",
-    "/api/setplan": "set proposals work (G14)",
-    "/api/setplan/{plan_id}/reroll": "set proposals work (G14)",
+    # The old Pulse page and set builder are closed in the window (P3): their routes are taken out
+    # of the app and every address under them answers 410 with one sentence.
+    "/api/pulse": "the old Pulse routes, closed: 410 (P3)",
+    "/api/pulse/{rest:path}": "the old Pulse routes, closed: 410 (P3)",
+    "/api/setplan": "the old set builder's routes, closed: 410 (P3)",
+    "/api/setplan/{rest:path}": "the old set builder's routes, closed: 410 (P3)",
+    # Sets (S3 to S6, S8): the app's own draft notes under Application Support; set proposals work (G14)
+    "/api/sets": "starts a draft set (the app's own note)",
+    "/api/sets/{draft_id}": "changes a draft set's inputs (the app's own note)",
+    "/api/sets/{draft_id}/propose": "a set proposal (G14: proposals work)",
+    "/api/sets/{draft_id}/places/{place}/swap": "a change to the draft on the page",
+    "/api/sets/{draft_id}/places/{place}/lock": "a change to the draft on the page",
+    "/api/sets/{draft_id}/places/{place}/remove": "a change to the draft on the page",
     "/api/settings/library": "chooses the library folder (the settings only)",
     "/api/rekordbox/refresh": "reads Rekordbox again (a snapshot)",
     "/api/library/check": "counts the library's files",

@@ -2,9 +2,17 @@
 
 ``run_app`` is ``librarian app``: it starts the server on 127.0.0.1 unless ours is
 already listening on the port, opens the browser on Home, and stops after two
-idle hours or when the "Quit Librarian" button is pressed. ``write_app_bundle``
-writes a minimal ``Librarian.app`` (an Info.plist and a shell script that runs
-``librarian app``) into a folder it is given.
+idle hours or when the "Quit Librarian" button is pressed.
+
+``run_app_background`` is ``librarian app --background`` (the Dock icon, G9a): it
+opens the tab when ours is already listening; otherwise it starts the server as its
+own detached process (output appended to ``~/Library/Logs/Librarian/app.log``),
+waits until it answers (20 seconds at most), opens the tab and returns. When it
+cannot, it raises ``AppError`` with one plain sentence that names the log.
+
+``write_app_bundle`` writes a minimal ``Librarian.app`` (an Info.plist and a shell
+script that runs ``librarian app --background`` and, when that fails, shows its
+sentence in a dialog) into a folder it is given.
 """
 
 from __future__ import annotations
@@ -14,6 +22,7 @@ import os
 import plistlib
 import shlex
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -27,6 +36,8 @@ from . import settings as settings_mod
 from .routes import APP_NAME, WindowContext
 
 IDLE_SECONDS = 2 * 60 * 60
+BACKGROUND_WAIT_SECONDS = 20.0
+LOG_PARTS = ("Library", "Logs", "Librarian", "app.log")
 NO_LIBRARY_DIR = "no-library-chosen"  # never created: the library is unset until he picks one
 
 
@@ -125,6 +136,102 @@ def run_app(home: Path, *, port: int | None = None, open_browser: bool = True,
     return reason["why"]
 
 
+def log_path(home: Path) -> Path:
+    """Where the detached server's output goes: ``<home>/Library/Logs/Librarian/app.log``."""
+    return Path(home).joinpath(*LOG_PARTS)
+
+
+def _note(log: Path, line: str) -> None:
+    """Append one stamped line to the log; a log that cannot be written is not an error."""
+    try:
+        with open(log, "a", encoding="utf-8") as f:
+            f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {line}\n")
+    except OSError:
+        pass
+
+
+def _spawn_detached(cmd: list[str], log: Path) -> subprocess.Popen:
+    """Start ``cmd`` as its own process in a new session, so it outlives the icon's
+    script; its output is appended to ``log`` and it holds none of our pipes."""
+    with open(log, "ab") as out:
+        return subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
+                                start_new_session=True, close_fds=True)
+
+
+def server_command(home: Path, port: int, child_args: list[str] | tuple[str, ...] = (),
+                   python: str | None = None) -> list[str]:
+    """The detached server: ``librarian app`` in the foreground, without a browser
+    (the starting command opens the tab once it answers)."""
+    return [python or sys.executable, "-m", "librarian.cli", "app", "--no-browser", "--port", str(port),
+            "--home", str(home), *child_args]
+
+
+def run_app_background(home: Path, *, port: int | None = None, open_browser: bool = True,
+                       child_args: list[str] | tuple[str, ...] = (),
+                       wait_seconds: float = BACKGROUND_WAIT_SECONDS, poll_every: float = 0.2,
+                       opener: Callable[[str], object] = webbrowser.open,
+                       say: Callable[[str], None] = print,
+                       spawn: Callable[[list[str], Path], object] | None = None) -> str:
+    """``librarian app --background``. Returns "already-running" or "started";
+    raises ``AppError`` (one sentence naming the log) when the server cannot start."""
+    home = Path(home)
+    log = log_path(home)
+    try:
+        log.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise AppError(f"Librarian could not make its log folder {log.parent} ({exc.strerror or exc}), "
+                       "so it did not start.") from exc
+
+    def fail(sentence: str) -> AppError:
+        _note(log, sentence)
+        return AppError(sentence)
+
+    if port is None:
+        try:
+            saved = settings_mod.load(home)
+        except OSError as exc:
+            raise fail(f"Librarian could not read its settings in {settings_mod.settings_path(home)} "
+                       f"({exc.strerror or exc}); see the log at {log}.") from exc
+        port = saved.port if saved else settings_mod.DEFAULT_PORT
+    if port in settings_mod.FORBIDDEN_PORTS:
+        raise fail(f"Port {port} is kept for the old review app, so Librarian did not start; "
+                   f"use another port (see the log at {log}).")
+    url = f"http://127.0.0.1:{port}/home.html"
+    if ours_listening(port):
+        say(f"Librarian is already running: {url}")
+        if open_browser:
+            opener(url)
+        return "already-running"
+    if port_taken(port):
+        raise fail(f"Librarian could not start because another program is using port {port}; quit it, "
+                   f"or change \"port\" in {settings_mod.settings_path(home)}, then open Librarian again "
+                   f"(see the log at {log}).")
+    cmd = server_command(home, port, child_args)
+    _note(log, f"starting Librarian on port {port}")
+    try:
+        proc = (spawn or _spawn_detached)(cmd, log)
+    except OSError as exc:
+        raise fail(f"Librarian could not be started ({exc.strerror or exc}); see the log at {log}.") from exc
+    deadline = time.monotonic() + wait_seconds
+    while True:
+        if ours_listening(port):
+            break
+        if proc.poll() is not None:
+            raise fail(f"Librarian stopped while starting; see the log at {log}.")
+        if time.monotonic() >= deadline:
+            try:
+                proc.terminate()
+            except OSError:
+                pass
+            raise fail(f"Librarian did not answer within {wait_seconds:g} seconds, so it was stopped; "
+                       f"see the log at {log}.")
+        time.sleep(poll_every)
+    say(f"Librarian is running: {url}  (Quit Librarian on the page stops it.)")
+    if open_browser:
+        opener(url)
+    return "started"
+
+
 INFO_PLIST = {
     "CFBundleName": "Librarian",
     "CFBundleDisplayName": "Librarian",
@@ -139,8 +246,42 @@ INFO_PLIST = {
 
 
 def launcher_command(python: str | None = None) -> list[str]:
-    """The command the bundle runs: this Python, ``-m librarian.cli app``."""
-    return [python or sys.executable, "-m", "librarian.cli", "app"]
+    """The command the bundle runs: this Python, ``-m librarian.cli app --background``."""
+    return [python or sys.executable, "-m", "librarian.cli", "app", "--background"]
+
+
+# The dialog's text comes in as osascript's arguments (data), never spliced into the
+# AppleScript, so quotes and apostrophes in the sentence cannot break it.
+_DIALOG = """on run argv
+	set msg to item 1 of argv
+	set logPlace to item 2 of argv
+	if msg does not contain logPlace then set msg to msg & return & return & "The log is in " & logPlace & "."
+	display dialog msg buttons {"OK"} default button "OK" with title "Librarian" with icon caution
+end run
+"""
+
+
+def bundle_script(command: list[str]) -> str:
+    """The bundle's shell script: runs ``command`` (``librarian app --background``),
+    waits for it, and when it fails shows its last line in a dialog with the log's
+    place. It never stays running, so every double-click opens the tab."""
+    return (
+        "#!/bin/sh\n"
+        "# Librarian: opens the librarian window in your browser, starting it first\n"
+        "# unless it is already running. Written by `librarian app-bundle`.\n"
+        "# It never stays running: the window runs on its own until Quit Librarian or two idle hours.\n"
+        'PATH="${PATH:-/usr/bin:/bin}:/usr/bin:/bin"\n'
+        'LOG="$HOME/Library/Logs/Librarian/app.log"\n'
+        f"out=$({' '.join(shlex.quote(c) for c in command)} 2>&1)\n"
+        "status=$?\n"
+        '[ "$status" -eq 0 ] && exit 0\n'
+        "msg=$(printf '%s\\n' \"$out\" | sed '/^[[:space:]]*$/d' | tail -n 1)\n"
+        '[ -n "$msg" ] || msg="Librarian could not start."\n'
+        'osascript - "$msg" "$LOG" >/dev/null 2>&1 <<\'LIBRARIAN_DIALOG\'\n'
+        f"{_DIALOG}"
+        "LIBRARIAN_DIALOG\n"
+        'exit "$status"\n'
+    )
 
 
 def write_app_bundle(folder: Path, *, command: list[str] | None = None) -> Path:
@@ -157,12 +298,7 @@ def write_app_bundle(folder: Path, *, command: list[str] | None = None) -> Path:
     (bundle / "Contents" / "Resources").mkdir()
     with open(bundle / "Contents" / "Info.plist", "wb") as f:
         plistlib.dump(INFO_PLIST, f)
-    cmd = command or launcher_command()
     script = macos / "Librarian"
-    script.write_text(
-        "#!/bin/sh\n"
-        "# Librarian: opens the librarian window in your browser, starting it first\n"
-        "# unless it is already running. Written by `librarian app-bundle`.\n"
-        f"exec {' '.join(shlex.quote(c) for c in cmd)}\n", encoding="utf-8")
+    script.write_text(bundle_script(command or launcher_command()), encoding="utf-8")
     os.chmod(script, 0o755)
     return bundle

@@ -328,8 +328,14 @@ def rekordbox_after_undo(j) -> str | None:
 # --- the question before an undo ---------------------------------------------------------------------
 def undo_question(j) -> str:
     """The confirm question for undoing this run: a run that only cleared copies is not a
-    filing; a set-aside or clearing run with Rekordbox names what goes back with each copy."""
-    kinds = {e.action.kind for e in j.actions if e.status in (DONE, PENDING, REVERTED)}
+    filing; a set-aside or clearing run with Rekordbox names what goes back with each copy; a
+    set written into Rekordbox says its tracks come back out of the playlist and no file moves."""
+    from .setwrite import set_undo_question  # Sets (S7): the set's own question
+
+    asked = set_undo_question(j)
+    if asked:
+        return asked
+    kinds ={e.action.kind for e in j.actions if e.status in (DONE, PENDING, REVERTED)}
     section = j.rekordbox_db or {}
     swapped = section.get("outcome") == "swapped"
     types = {r["type"] for r in section.get("edits") or []} if swapped else set()

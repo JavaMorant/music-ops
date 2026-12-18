@@ -922,17 +922,29 @@ def app_cmd(
     home: Annotated[Optional[Path], typer.Option("--home", hidden=True, help="Home folder for the settings (tests)")] = None,
     idle_minutes: Annotated[float, typer.Option("--idle-minutes", hidden=True, help="Stop after this many idle minutes")] = 120.0,
     rekordbox_db: Annotated[Optional[Path], typer.Option("--rekordbox-db", hidden=True, help="A test Rekordbox database (tests and driven runs)")] = None,
+    background: Annotated[bool, typer.Option("--background", help="Start it as its own process (log: ~/Library/Logs/Librarian/app.log), open the tab and return (the Dock icon uses this)")] = False,
 ) -> None:
     """Open the librarian window: start it (unless it is already running) and open Home in the browser."""
     try:
-        from .window.launcher import AppError, run_app
+        from .window import launcher
+        from .window.launcher import AppError
     except ModuleNotFoundError:
         typer.secho("web extra not installed — run:  pip install -e '.[web]'", fg="red", err=True)
         raise typer.Exit(1)
+    the_home = (home or Path.home()).absolute()
     try:
-        run_app((home or Path.home()).absolute(), port=port, open_browser=not no_browser,
-                idle_seconds=idle_minutes * 60, check_every=min(30.0, max(1.0, idle_minutes * 60 / 4)),
-                rb_live=rekordbox_db.absolute() if rekordbox_db else None)
+        if background:
+            child_args: list[str] = []
+            if idle_minutes != 120.0:
+                child_args += ["--idle-minutes", str(idle_minutes)]
+            if rekordbox_db:
+                child_args += ["--rekordbox-db", str(rekordbox_db.absolute())]
+            launcher.run_app_background(the_home, port=port, open_browser=not no_browser,
+                                        child_args=child_args)
+            return
+        launcher.run_app(the_home, port=port, open_browser=not no_browser,
+                         idle_seconds=idle_minutes * 60, check_every=min(30.0, max(1.0, idle_minutes * 60 / 4)),
+                         rb_live=rekordbox_db.absolute() if rekordbox_db else None)
     except AppError as exc:
         typer.secho(str(exc), fg="red", err=True)
         raise typer.Exit(1)

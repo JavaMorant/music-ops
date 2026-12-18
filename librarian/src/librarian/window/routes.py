@@ -187,10 +187,13 @@ def describe_run(j, *, home: Path | None = None) -> dict:
             more = describe_rekordbox_edits(j, keeper=keeper)
             if more:
                 rb = f"{rb} {more}"
+    from .setwrite import set_run_words  # Sets (S7): a set written into Rekordbox says so
+
+    what, rb, status = set_run_words(j, what, rb, _status_words(j))
     created = _when(j.created) or j.created
     undone = j.status == "undone"
     return {"run_id": j.run_id, "status": j.status, "when": created,
-            "status_words": _status_words(j), "what": what, "rekordbox": rb,
+            "status_words": status, "what": what, "rekordbox": rb,
             "unfinished": j.status == "applying" or bool(db and db.get("outcome") is None),
             "broken": False, "undoable": False, "undo_refusal": None,
             "undo_question": None if undone else undo_question(j),
@@ -370,6 +373,10 @@ def install(app: FastAPI, ctx: WindowContext) -> None:
 
     install_newmusic(app, ctx)  # New music (N1 to N5, up to the preview)
     install_duplicates(app, ctx)  # Duplicates (D1 to D3, up to the preview)
+    from .history_routes import install_history  # History (H1 to H8; closes the old Pulse page, P3)
+    install_history(app, ctx)
+    from .sets_routes import install_sets  # Sets (S1 to S9; closes the old set builder, P3)
+    install_sets(app, ctx)
 
     # -- Rekordbox --------------------------------------------------------------------
     @app.get("/api/rekordbox")
@@ -498,6 +505,10 @@ def install(app: FastAPI, ctx: WindowContext) -> None:
                 ctx.jobs.start("scan-duplicates", "Look for duplicates", dup_scan_job(ctx, rebuild=True))
             except JobBusy:
                 pass
+        from .setwrite import set_undo_words  # Sets (S7): what Undo did to a written set
+
+        msg, set_notes = set_undo_words(j, view["message"], view["notes"])  # any other run: as given
+        view = {**view, "headline": msg, "message": msg, "notes": set_notes}
         return {"run_id": j.run_id, "status": j.status, **view}
 
     # -- Quit (G9) ------------------------------------------------------------------------

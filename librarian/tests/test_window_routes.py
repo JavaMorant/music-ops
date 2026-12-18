@@ -80,12 +80,12 @@ def test_landing_is_home_and_the_pages_share_one_navigation(tmp_path, lib):
     r = client.get("/", follow_redirects=False)
     assert r.status_code == 307 and r.headers["location"] == "/home.html"
     nav = client.get("/nav.js").text
-    for href in ("/home.html", "/setplan.html", "/pulse.html", "/runs.html"):
+    for href in ("/home.html", "/sets.html", "/history.html", "/runs.html"):
         assert f'"{href}"' in nav
     assert '["new", "/newmusic.html"' in nav and '["dupes", "/duplicates.html"' in nav
     assert "/index.html" not in nav and '"/"' not in nav and "dedupe.html" not in nav
     assert "Quit Librarian" in nav
-    for page in ("/home.html", "/runs.html", "/pulse.html", "/setplan.html", "/newmusic.html", "/duplicates.html"):
+    for page in ("/home.html", "/runs.html", "/pulse.html", "/sets.html", "/newmusic.html", "/duplicates.html"):
         text = client.get(page).text
         assert '<nav class="tabs" id="nav"' in text and '<script src="/nav.js"></script>' in text
         assert "cdn" not in text.lower() and "https://" not in text  # nothing from the internet
@@ -432,12 +432,12 @@ def test_window_undo_refuses_when_rekordbox_could_not_be_read(tmp_path, lib, liv
 
 
 def test_nothing_is_created_where_the_drive_should_be(tmp_path):
-    """MF4 (G12): Sets, upload, plans and the old apply all refuse with the plug-in sentence."""
+    """MF4 (G12): upload, plans and the old apply all refuse with the plug-in sentence (the old set
+    builder is closed: see test_window_sets_routes)."""
     drive = tmp_path / "Volumes-SSD"
     away = drive / "Library"  # never created
     client, _ = _client(tmp_path, library=away)
-    for path, body in (("/api/setplan", {}), ("/api/setplan/sp-12345678/reroll", {}),
-                       ("/api/plan", {"mode": "cleanup"}), ("/api/organise", {})):
+    for path, body in (("/api/plan", {"mode": "cleanup"}), ("/api/organise", {})):
         r = client.post(path, json=body)
         assert r.status_code == 409 and r.json()["detail"].startswith(PLUG_IN), (path, r.text)
     r = client.post("/api/inbox/upload", files={"files": ("up.mp3", b"ID3x", "audio/mpeg")})
@@ -447,8 +447,7 @@ def test_nothing_is_created_where_the_drive_should_be(tmp_path):
         Action(kind="move", src=away / "a.mp3", dest=away / "B" / "a.mp3", reason="t")])
     r = client.post("/api/apply", json={"plan_id": "p1", "keep_ids": [0]})
     assert r.status_code == 409 and r.json()["detail"].startswith(PLUG_IN)
-    r = client.get("/api/setplan/sp-12345678/export?fmt=xml")
-    assert r.status_code in (404, 409)
+    assert client.get("/api/setplan/sp-12345678/export?fmt=xml").status_code == 410
     assert not drive.exists()
 
 
@@ -518,5 +517,5 @@ def test_home_counts_one_thing_in_the_singular(tmp_path, lib):
 
 
 def test_history_has_no_library_chooser(tmp_path, lib):
-    pulse = _client(tmp_path, library=lib)[0].get("/pulse.html").text
+    pulse = _client(tmp_path, library=lib)[0].get("/history.html").text
     assert "working in" not in pulse and 'id="rootSel"' not in pulse

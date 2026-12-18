@@ -147,6 +147,12 @@ ALLOWED: dict[tuple[str, str, str], tuple[int, str]] = {
         "atomic write of the window's own config.json (Application Support) from its .tmp "
         "sibling; never audio, never a database",
     ),
+    ("window/sets.py", "SetStore.save", "os.replace"): (
+        2,
+        "the Sets page's own draft files (Application Support/Librarian/sets/<name>.json): an atomic write "
+        "from its .tmp sibling, and a renamed set's file renamed only when the new name is free; never "
+        "audio, never a database",
+    ),
     ("rekordbox_sync.py", "backup_db", "shutil.copy2"): (
         1,
         "copies rekordbox master.db* files OUT to a backup folder the caller names; "
