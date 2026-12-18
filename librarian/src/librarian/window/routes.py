@@ -26,6 +26,7 @@ from .rbfacts import RbFacts
 
 PLUG_IN = "Plug in the drive that holds your library."
 CHOOSE_LIBRARY = "Choose the folder that holds your library to get started."
+RUNS_AWAY = "Your runs are listed here when the library is plugged in."
 APP_NAME = "librarian-window"
 
 
@@ -139,15 +140,19 @@ def describe_run(j) -> dict:
     if db is not None:
         rb = db.get("settled_message") or _DB_WORDS.get(db.get("outcome") or "",
                                                          "Rekordbox: this run has not been settled yet.")
-    created = j.created
-    try:
-        created = time.strftime("%d %b %Y, %H:%M", time.strptime(j.created, "%Y%m%d-%H%M%S"))
-    except (TypeError, ValueError):
-        pass
+    created = _when(j.created) or j.created
     return {"run_id": j.run_id, "status": j.status, "when": created,
             "status_words": _STATUS_WORDS.get(j.status, j.status), "what": what, "rekordbox": rb,
             "unfinished": j.status == "applying" or bool(db and db.get("outcome") is None),
             "broken": False, "undoable": False}
+
+
+def _when(stamp) -> str:
+    """'01 Dec 2026, 10:00' from a run id or its created stamp, else ''."""
+    try:
+        return time.strftime("%d %b %Y, %H:%M", time.strptime(str(stamp)[:15], "%Y%m%d-%H%M%S"))
+    except (TypeError, ValueError):
+        return ""
 
 
 def list_window_runs(ctx: WindowContext, *, settle: bool = True) -> dict:
@@ -167,16 +172,23 @@ def list_window_runs(ctx: WindowContext, *, settle: bool = True) -> dict:
     broken: list = []
     journals = list_runs(runs_dir, broken=broken) if runs_dir.is_dir() else []
     rows = [describe_run(j) for j in journals]
-    # Undo is offered on the newest run not yet undone, and only on it (G8; database
-    # runs are undone newest first, W13).
-    newest = next((r for r in rows if r["status"] != UNDONE), None)
-    if newest is not None:
-        newest["undoable"] = True
     for b in broken:
-        rows.append({"run_id": Path(b.path).parent.name, "status": "broken", "when": "",
-                     "status_words": "Nothing was changed by looking at it. Ask for help before undoing anything.",
+        rid = Path(b.path).parent.name
+        rows.append({"run_id": rid, "status": "broken", "when": _when(rid),
+                     "status_words": "Its record cannot be read, so it and the runs before it cannot be undone "
+                                     "from here. Ask for help before undoing anything.",
                      "what": "This run's record cannot be read.",
                      "rekordbox": None, "unfinished": False, "broken": True, "undoable": False})
+    rows.sort(key=lambda r: r["run_id"], reverse=True)  # run ids start with their date and time
+    # Undo is offered on the newest run not yet undone, and only on it (G8; database
+    # runs are undone newest first, W13). A newer run whose record cannot be read
+    # stops it: nobody knows what that run changed.
+    for r in rows:
+        if r["broken"]:
+            break
+        if r["status"] != UNDONE:
+            r["undoable"] = True
+            break
     msg = "No runs yet. Changes you apply will be listed here, newest first." if not rows else ""
     return {"state": "ready", "message": msg, "runs": rows, "settled": settled,
             "runs_dir": str(runs_dir)}
@@ -292,7 +304,8 @@ def install(app: FastAPI, ctx: WindowContext) -> None:
             "new_music": {"ready": False, "message": "Coming next: new music from your Downloads, "
                           "filed into your genres."},
             "duplicates": {"ready": False, "message": "Coming next: true copies set aside (never deleted)."},
-            "runs": runs["runs"][:3], "runs_message": runs["message"] or ("" if lib_state == "ready" else lib_msg),
+            "runs": runs["runs"][:3],
+            "runs_message": (runs["message"] if lib_state == "ready" else RUNS_AWAY if lib_state == "away" else lib_msg),
             "job": job.to_dict() if job else None,
             "settings_problem": ctx.settings.problem,
         }
@@ -378,7 +391,15 @@ def install(app: FastAPI, ctx: WindowContext) -> None:
         runs = list_window_runs(ctx, settle=False)["runs"]
         newest = next((r for r in runs if r["undoable"]), None)
         if newest is None or newest["run_id"] != req.run_id:
-            raise HTTPException(409, "Only the newest run can be undone from here. Undo the newer runs first.")
+            if not runs:
+                raise HTTPException(409, "There are no runs to undo.")
+            if runs[0]["broken"]:
+                raise HTTPException(409, "The newest run's record cannot be read, so nothing can be undone from "
+                                         "here. Ask for help before undoing anything.")
+            if newest is None:
+                raise HTTPException(409, "Every run here has already been undone. Nothing was changed.")
+            raise HTTPException(409, "Only the newest run that is not undone can be undone from here. "
+                                     "Press Undo on that one first.")
         lock = app.state.librarian.apply_lock
         if not lock.acquire(blocking=False):
             raise HTTPException(409, "Another change is being applied. Wait for it to finish, then try again.")
@@ -393,8 +414,9 @@ def install(app: FastAPI, ctx: WindowContext) -> None:
         finally:
             lock.release()
         back = sum(1 for a in j.actions if a.status == REVERTED)
-        return {"run_id": j.run_id, "status": j.status,
-                "message": f"Undone: {back} file{'s' if back != 1 else ''} put back."}
+        msg = (f"Undone: {back} file{'s' if back != 1 else ''} put back." if back
+               else "Undone. It had not moved anything, so nothing needed putting back.")
+        return {"run_id": j.run_id, "status": j.status, "message": msg}
 
     # -- Quit (G9) ------------------------------------------------------------------------
     @app.post("/api/quit")

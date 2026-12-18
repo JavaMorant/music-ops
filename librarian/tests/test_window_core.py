@@ -47,6 +47,15 @@ def test_settings_library_detected_from_rekordbox_tracks(tmp_path):
     assert st.detect_library(paths, Path("/Users/x")) == Path("/Volumes/SSD/Music/Library")
     assert st.detect_library([]) is None
     assert st.detect_library(["/a/x.mp3", "/b/y.mp3"]) is None  # nothing holds more than half
+    # one genre holding most tracks is not the library: the folder above it is
+    lib = "/Volumes/SSD/Music/Library"
+    one_genre = [f"{lib}/House/t{i}.mp3" for i in range(4)] + [f"{lib}/Loose/x.mp3"]
+    assert st.detect_library(one_genre, Path("/Users/x")) == Path(lib)
+    # a flat library (no genre folders) stays where its tracks are
+    assert st.detect_library([f"{lib}/t{i}.mp3" for i in range(4)], Path("/Users/x")) == Path(lib)
+    # a library whose genres sit one level deeper is still found
+    deep = [f"{lib}/{g}/{s_}/t{i}.mp3" for g in ("House", "Garage") for s_ in ("A", "B") for i in range(3)]
+    assert st.detect_library(deep, Path("/Users/x")) == Path(lib)
     s, created = st.load_or_create(tmp_path / "h", detect=lambda: Path("/Volumes/SSD/Music/Library"))
     assert created and s.library == Path("/Volumes/SSD/Music/Library")
     assert st.load(tmp_path / "h").library == Path("/Volumes/SSD/Music/Library")

@@ -53,6 +53,12 @@ def check_request(headers) -> str | None:
         value = headers.get(header)
         if value and _host_of(value) not in _ALLOWED_HOSTS:
             return REFUSED_ORIGIN
+    # A request another page makes with no Origin or Referer (an <img>, a link with
+    # referrerpolicy=no-referrer) is still marked by the browser. Only our own pages
+    # ("same-origin") and an address typed or bookmarked ("none") may pass.
+    site = (headers.get("sec-fetch-site") or "").strip().lower()
+    if site and site not in ("same-origin", "none"):
+        return REFUSED_ORIGIN
     return None
 
 

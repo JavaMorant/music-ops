@@ -14,7 +14,7 @@
 </header>
 <main>
   <h1>Runs</h1>
-  <p class="lede">Every change the librarian applied, newest first. The newest one can be undone: its files go back where they were, and Rekordbox goes back with them.</p>
+  <p class="lede">Every change the librarian applied, newest first. The newest one can be undone: its files go back where they were, and when the run changed Rekordbox, Rekordbox goes back with it.</p>
   <div id="msg"></div>
   <div id="settled"></div>
   <div class="panel"><ul class="runs" id="runs"><li class="muted">Reading…</li></ul></div>
@@ -28,7 +28,9 @@ const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) =>
 function say(kind, text) { $("msg").innerHTML = text ? `<div class="banner ${kind}">${esc(text)}</div>` : ""; }
 
 async function api(path, opts) {
-  const r = await fetch(path, opts);
+  let r;
+  try { r = await fetch(path, opts); }
+  catch (e) { throw new Error("Librarian is not running (it stops after two idle hours or when you quit it). Open it again from the Dock."); }
   let body = null;
   try { body = await r.json(); } catch (e) {}
   if (!r.ok) throw new Error((body && body.detail) || "Librarian did not answer. Reload the page.");
@@ -47,7 +49,7 @@ async function load() {
   try { d = await api("/api/window/runs"); } catch (e) { say("bad", e.message); return; }
   if (d.state !== "ready") {
     say("warm", d.message);
-    $("runs").innerHTML = `<li class="muted">${esc(d.message)}</li>`;
+    $("runs").innerHTML = "";
     return;
   }
   $("settled").innerHTML = d.settled.length

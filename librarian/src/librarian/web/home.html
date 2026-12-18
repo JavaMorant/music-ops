@@ -36,7 +36,9 @@ const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) =>
 let home = null, poll = null, guard = null;
 
 async function api(path, opts) {
-  const r = await fetch(path, opts);
+  let r;
+  try { r = await fetch(path, opts); }
+  catch (e) { throw new Error("Librarian is not running (it stops after two idle hours or when you quit it). Open it again from the Dock."); }
   let body = null;
   try { body = await r.json(); } catch (e) {}
   if (!r.ok) throw new Error((body && body.detail) || "Librarian did not answer. Reload the page.");
@@ -77,10 +79,10 @@ function libCard(lib) {
     body = `<div class="big">No library chosen</div><div class="muted">${esc(lib.message)}</div>`;
     act = '<button class="small" id="libChoose">Choose folder</button>';
   } else if (lib.state === "away") {
-    body = `<div class="big">Library not plugged in</div><div class="banner warm" style="margin:0">${esc(lib.message)}</div>
+    body = `<div class="banner warm" style="margin:0">${esc(lib.message)}</div>
       <div class="mono faint">${esc(lib.path)}</div>`;
-    act = `<button class="secondary small" disabled title="${esc(lib.message)}">Check library</button>
-      <span class="faint">${esc(lib.message)}</span>`;
+    act = `<button class="secondary small" disabled title="${esc(lib.message)}">Check library</button>`
+      + '<button class="secondary small" id="libChoose">Choose another folder</button>';
   } else {
     const c = lib.check;
     const counts = c ? `<div class="muted">${c.tracks.toLocaleString()} track files${c.cloud_only

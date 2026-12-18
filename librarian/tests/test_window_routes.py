@@ -119,7 +119,7 @@ def test_library_not_plugged_in(tmp_path):
     client, _ = _client(tmp_path, library=away)
     h = client.get("/api/home").json()
     assert h["library"]["state"] == "away" and h["library"]["message"] == PLUG_IN
-    assert h["runs_message"] == PLUG_IN
+    assert h["runs_message"] == routes.RUNS_AWAY  # the plug-in sentence is said once, on the library card
     r = client.post("/api/library/check")
     assert r.status_code == 409 and r.json()["detail"] == PLUG_IN
     runs = client.get("/api/window/runs").json()
@@ -257,10 +257,17 @@ def test_runs_lists_newest_first_with_unfinished_and_broken_runs_shown_plainly(t
     assert d["state"] == "ready"
     assert any("belongs to another Rekordbox library" in m for m in d["settled"])
     ids = [r["run_id"] for r in d["runs"]]
-    assert ids == ["20261203-100000-cccccc", "20261202-100000-bbbbbb", "20261201-100000-aaaaaa",
-                   "20261204-100000-dddddd"]
-    newest, db_run, old, broken = d["runs"]
-    assert newest["unfinished"] and "stopped partway" in newest["status_words"] and newest["undoable"]
+    # the unreadable record is the newest, so it is listed first, dated, and no older run offers Undo
+    assert ids == ["20261204-100000-dddddd", "20261203-100000-cccccc", "20261202-100000-bbbbbb",
+                   "20261201-100000-aaaaaa"]
+    broken, newest, db_run, old = d["runs"]
+    assert broken["when"] == "04 Dec 2026, 10:00"
+    assert not any(r["undoable"] for r in d["runs"])
+    r = client.post("/api/window/undo", json={"run_id": "20261204-100000-dddddd"})
+    assert r.status_code == 409 and "cannot be read" in r.json()["detail"]
+    r = client.post("/api/window/undo", json={"run_id": "20261203-100000-cccccc"})
+    assert r.status_code == 409 and "cannot be read" in r.json()["detail"]
+    assert newest["unfinished"] and "stopped partway" in newest["status_words"]
     assert db_run["what"] == "Set aside 1 file (never deleted)." and db_run["unfinished"]
     assert "not been settled" in db_run["rekordbox"] and not db_run["undoable"]
     assert old["what"] == "Moved or renamed 2 files." and old["status_words"] == "Done." and not old["undoable"]
@@ -284,6 +291,7 @@ def test_undo_only_the_newest_run(tmp_path, lib, live):
                     backup=False, rb_live=live, rb_probes=fake_probes())
     r = client.post("/api/window/undo", json={"run_id": j1.run_id})
     assert r.status_code == 409 and "Only the newest run" in r.json()["detail"]
+    assert "Undo on that one first" in r.json()["detail"]
     r = client.post("/api/window/undo", json={"run_id": j2.run_id})
     assert r.status_code == 200 and r.json()["message"] == "Undone: 1 file put back."
     assert b.exists() and (lib / "Moved" / a.name).exists()
@@ -434,3 +442,32 @@ def test_nothing_is_created_where_the_drive_should_be(tmp_path):
     r = client.get("/api/setplan/sp-12345678/export?fmt=xml")
     assert r.status_code in (404, 409)
     assert not drive.exists()
+
+
+def test_undo_with_no_runs_says_so(tmp_path, lib):
+    client, _ = _client(tmp_path, library=lib)
+    r = client.post("/api/window/undo", json={"run_id": "20261201-100000-aaaaaa"})
+    assert r.status_code == 409 and r.json()["detail"] == "There are no runs to undo."
+
+
+@pytest.mark.parametrize("path", ["/api/window/runs", "/api/home", "/api/rekordbox", "/api/dedupe/plan"])
+def test_a_cross_site_request_with_no_origin_is_refused(tmp_path, lib, path):
+    """G3: an <img> on another site sends no Origin or Referer, but the browser marks it cross-site."""
+    client, ctx = _client(tmp_path, library=lib)
+    for site in ("cross-site", "same-site"):
+        r = client.get(path, headers={"Sec-Fetch-Site": site})
+        assert r.status_code == 403 and "Another website" in r.json()["detail"]
+    for site in ("same-origin", "none"):  # our own pages, and an address typed or bookmarked
+        assert client.get("/api/home", headers={"Sec-Fetch-Site": site}).status_code == 200
+
+
+def test_choosing_another_library_forgets_the_old_check(tmp_path, lib):
+    client, ctx = _client(tmp_path, library=lib, home=tmp_path)
+    ctx.library_check = {"tracks": 2, "cloud_only": 0, "cloud_files": [], "checked_at": 1.0}
+    other = tmp_path / "Other"
+    other.mkdir()
+    assert client.post("/api/settings/library", json={"path": str(other)}).status_code == 200
+    assert client.get("/api/home").json()["library"]["check"] is None
+    ctx.library_check = {"tracks": 2}
+    assert client.post("/api/root", json={"path": str(lib)}).status_code == 200
+    assert ctx.library_check is None and ctx.library == lib

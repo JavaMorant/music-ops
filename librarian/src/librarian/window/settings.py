@@ -96,7 +96,9 @@ def load(home: Path) -> Settings | None:
     except (OSError, ValueError) as exc:
         s = defaults(home)
         s.path = path
-        s.problem = (f"Your settings file could not be read ({type(exc).__name__}), so the app is "
+        why = "the app is not allowed to open it" if isinstance(exc, PermissionError) else \
+            "it could not be opened" if isinstance(exc, OSError) else "its contents are damaged"
+        s.problem = (f"Your settings file could not be read ({why}), so the app is "
                      "using its defaults and has not changed the file. Choose your library folder again "
                      "to save new settings.")
         return s
@@ -120,15 +122,23 @@ def save(settings: Settings, home: Path | None = None) -> Path:
 def detect_library(track_paths: Iterable[str], home: Path | None = None) -> Path | None:
     """The folder most Rekordbox tracks live under: the deepest folder that holds
     more than half of them. Never "/", "/Volumes", "/Users" or the home folder
-    itself (those are where everything lives, not a library)."""
+    itself (those are where everything lives, not a library).
+
+    When that folder is one genre that happens to hold most tracks (its tracks sit
+    in it, not in folders of their own) and the folder above it spreads its tracks
+    over two or more folders, the folder above is the library."""
     counts: Counter[str] = Counter()
+    children: dict[str, set[str]] = {}  # folder -> its subfolders that hold tracks
     total = 0
     for p in track_paths:
         if not p:
             continue
         total += 1
-        for parent in Path(p).parents:
+        parents = list(Path(p).parents)
+        for i, parent in enumerate(parents):
             counts[str(parent)] += 1
+            if i:
+                children.setdefault(str(parent), set()).add(str(parents[i - 1]))
     if not total:
         return None
     too_broad = {"/", "/Volumes", "/Users"}
@@ -140,7 +150,13 @@ def detect_library(track_paths: Iterable[str], home: Path | None = None) -> Path
             continue
         if best is None or len(Path(folder).parts) > len(Path(best).parts):
             best = folder
-    return Path(best) if best else None
+    if best is None:
+        return None
+    up = str(Path(best).parent)
+    if len(children.get(best, ())) < 2 and up not in too_broad and up != best \
+            and len(children.get(up, ())) >= 2:
+        best = up
+    return Path(best)
 
 
 def load_or_create(home: Path, detect: Callable[[], Path | None] | None = None) -> tuple[Settings, bool]:
