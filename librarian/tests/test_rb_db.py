@@ -548,3 +548,20 @@ def test_a_kill_while_the_temp_file_is_written_leaves_it_journaled(live, run_dir
     assert s.outcome == "not swapped" and s.removed_temp == str(seen["tmp"])
     assert listdir(live.parent) == ["master.db", "masterPlaylists6.xml"]
     run.close()
+
+
+def test_test_cleanup_removes_only_this_processs_scratch_copies(live, run_dir):
+    """The suite's clean-up must not delete a scratch copy another process is using."""
+    import tempfile
+
+    from rb_testdb import scratch_cleanup
+
+    with scratch_cleanup():
+        other = Path(tempfile.mkdtemp(prefix=rb_db.SCRATCH_PREFIX))  # another process's run
+        run = _run(live, run_dir)
+        run.prepare()  # this test's own, never closed
+        mine = run.scratch.parent
+    try:
+        assert other.is_dir() and not mine.exists()
+    finally:
+        other.rmdir()

@@ -7,6 +7,7 @@ here with made-up values.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import sqlite3
 from pathlib import Path
@@ -147,15 +148,32 @@ class JsonJournal:
         return json.loads(self.path.read_text())["rekordbox_db"]
 
 
+@contextlib.contextmanager
+def scratch_cleanup():
+    """Scratch copies made in this process while inside are removed on exit. Only
+    those: other processes (a real run, another agent's suite) share the temp folder."""
+    import shutil
+
+    from librarian import rb_db
+
+    made, real = [], rb_db.make_scratch
+
+    def tracked(*a, **k):
+        path = real(*a, **k)
+        made.append(path.parent)
+        return path
+
+    rb_db.make_scratch = tracked
+    try:
+        yield made
+    finally:
+        rb_db.make_scratch = real
+        for d in made:
+            shutil.rmtree(d, ignore_errors=True)
+
+
 @pytest.fixture(autouse=True)
 def _remove_scratch_folders():
     """Scratch copies a test leaves (runs it never closes) are removed after it."""
-    import glob
-    import shutil
-    import tempfile
-
-    pattern = os.path.join(tempfile.gettempdir(), "librarian-rb-scratch-*")
-    before = set(glob.glob(pattern))
-    yield
-    for d in set(glob.glob(pattern)) - before:
-        shutil.rmtree(d, ignore_errors=True)
+    with scratch_cleanup():
+        yield
