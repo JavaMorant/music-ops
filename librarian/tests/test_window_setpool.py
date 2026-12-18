@@ -244,3 +244,13 @@ def test_a_recording_is_kept_when_any_of_its_entries_is_in_the_library_or_a_sour
     assert tune is pool.candidate("1") and tune.entry_id == "1" and tune.plays == 2
     assert fresh is pool.candidate("3") and fresh.entry_id == "3" and fresh.place == "source"
     assert pool.candidate("5") is None and pool.left_out == {SP.PLACE: 1}
+
+
+def test_a_candidates_genre_outside_his_genres_is_its_library_entrys():
+    """P2c: with no genre of his matching, the candidate shows the recording's genre (its library
+    entry's Genre), not the shown Downloads entry's."""
+    lib_copy = _e(1, LIB / "Misc" / "Pair - Tune.mp3", "Tune", "Pair", genre="Afro House")
+    dl_copy = _e(2, DL / "Pair - Tune.mp3", "Tune", "Pair", cues=2, genre="Electronic")
+    pool = SP.build_pool(_pf([lib_copy, dl_copy]), _facts(), library=LIB, sources=[DL])
+    c = pool.candidate("1")
+    assert c.entry_id == "2" and c.genre == "Afro House"

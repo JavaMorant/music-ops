@@ -1,7 +1,8 @@
 """The numbers behind the History page (rulings H1 to H7), as plain functions over
 the play facts (``playfacts``). Read-only (H8): nothing here changes anything.
 
-Every view counts a recording once (P2) and shows it through its shown entry.
+Every view counts a recording once (P2) and shows it through its shown entry, with
+the recording's genre (P2c: his filing, the Genre of its entry inside the library).
 Windows are counted in sessions, not days (H2).
 """
 
@@ -71,7 +72,7 @@ def window_label(which: str, have: int) -> str:
 def track(rec: Recording) -> dict:
     """A recording as the page shows it: through its shown entry (P2)."""
     e = rec.entry
-    return {"id": e.id, "title": e.title or _file_name(e), "artist": e.artist, "genre": e.genre,
+    return {"id": e.id, "title": e.title or _file_name(e), "artist": e.artist, "genre": rec.genre,
             "tempo": e.tempo, "key": e.key, "length": e.length, "counter": rec.plays,
             "copies": len(rec.entries)}
 
@@ -150,18 +151,22 @@ def trends(pf: PlayFacts, all_sessions: list[HistoryList]) -> dict:
 
 
 # --- H5: sessions -----------------------------------------------------------------------------
-def _shown(pf: PlayFacts, eid: str) -> PlayEntry | None:
+def _shown(pf: PlayFacts, eid: str) -> tuple[PlayEntry, str | None] | None:
+    """The entry a history entry is shown through, with its genre (P2c)."""
     rec = pf.folded().recording(eid)
-    return rec.entry if rec else pf.entries.get(eid)
+    if rec is not None:
+        return rec.entry, rec.genre
+    e = pf.entries.get(eid)
+    return (e, e.genre) if e is not None else None
 
 
 def session_rows(pf: PlayFacts, sess: list[HistoryList]) -> list[dict]:
     """Newest first: the date read in, the number of tracks, the tempo range, the top three genres."""
     out = []
     for h in reversed(sess):
-        shown = [e for e in (_shown(pf, i) for i in h.items) if e is not None]
-        tempos = [e.tempo for e in shown if e.tempo]
-        genres = Counter(e.genre for e in shown if e.genre)
+        shown = [x for x in (_shown(pf, i) for i in h.items) if x is not None]
+        tempos = [e.tempo for e, _g in shown if e.tempo]
+        genres = Counter(g for _e, g in shown if g)
         top = sorted(genres.items(), key=lambda kv: (-kv[1], kv[0].casefold()))[:3]
         out.append({"id": h.id, "name": h.name, "date": h.date, "tracks": len(h.items),
                     "tempo_low": min(tempos) if tempos else None, "tempo_high": max(tempos) if tempos else None,
@@ -196,12 +201,13 @@ def mix(pf: PlayFacts, sess: list[HistoryList]) -> dict:
     no_genre = no_tempo = total = 0
     for h in sess:
         for eid in h.items:
-            e = _shown(pf, eid)
-            if e is None:
+            x = _shown(pf, eid)
+            if x is None:
                 continue
+            e, genre = x
             total += 1
-            if e.genre:
-                genres[e.genre] += 1
+            if genre:
+                genres[genre] += 1
             else:
                 no_genre += 1
             if e.tempo:
@@ -237,7 +243,7 @@ def not_played(pf: PlayFacts, *, since: str = COLLECTION_START, per_group: int =
               and any(pf.entries[i].place == LIBRARY for i in r.entries)]
     groups: dict[str, list[Recording]] = {}
     for r in picked:
-        groups.setdefault(r.entry.genre or NO_GENRE, []).append(r)
+        groups.setdefault(r.genre or NO_GENRE, []).append(r)
     out = []
     for g, recs in groups.items():
         recs.sort(key=lambda r: (_neg_date(r.entry.got), _sort_title(r), r.id))

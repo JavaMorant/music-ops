@@ -120,7 +120,7 @@ def install_sets(app: FastAPI, ctx) -> None:
                 if why == S.SP.LENGTH:  # a must-play is never left out for its length
                     why = pool.after_length.get(rec.id)
                 out.append({"id": e.id, "title": e.title or e.path.rsplit("/", 1)[-1], "artist": e.artist or "",
-                            "tempo": e.tempo, "key": e.key, "genre": c.genre if c is not None else (e.genre or ""),
+                            "tempo": e.tempo, "key": e.key, "genre": c.genre if c is not None else (rec.genre or ""),
                             "length": e.length or None, "plays": rec.plays,
                             "problem": S.SP.reason_words(why, n=1) if why else None})
         out.sort(key=lambda r: (r["problem"] is not None, -(r["plays"] or 0), (r["artist"] or "").casefold()))

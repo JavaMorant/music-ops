@@ -232,6 +232,7 @@ class Recording:
     entries: list[str]        # entry ids, the shown one first
     plays: int = 0            # the play counters, summed
     history: int = 0          # the history entries, summed
+    genre: str | None = None  # P2c: its library entry's Genre (the lowest id when several), else the shown entry's
 
     @property
     def id(self) -> str:
@@ -297,8 +298,9 @@ def fold(entries: Iterable[PlayEntry], *, choose: Callable[[PlayEntry], tuple] =
 def _add(out: Folded, members: list[PlayEntry], choose) -> None:
     members = sorted(members, key=choose)
     shown = members[0]
+    filed = sorted((m for m in members if m.place == LIBRARY and m.genre), key=lambda m: _id_order(m.id))
     r = Recording(entry=shown, entries=[m.id for m in members], plays=sum(m.plays for m in members),
-                  history=sum(m.history for m in members))
+                  history=sum(m.history for m in members), genre=filed[0].genre if filed else shown.genre)
     out.recordings[shown.id] = r
     for m in members:
         out.of[m.id] = shown.id

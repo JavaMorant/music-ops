@@ -156,6 +156,24 @@ def test_the_shown_entry_is_chosen_first_among_the_entries_in_the_library_or_a_s
     assert list(f.recordings) == ["5"]  # none inside: P2's order among the rest
 
 
+def test_a_recordings_genre_is_its_library_entrys_genre_else_the_shown_entrys():
+    """P2c: the Genre of its entry inside the library that has one (the lowest id when
+    several), else the shown entry's."""
+    def G(i, genre, place, cues=0):
+        e = E(i, cues=cues, place=place)
+        e.genre = genre
+        return e
+
+    r = next(iter(fold([G(2, "Afro", P.SOURCE, cues=3), G(9, "House", P.LIBRARY), G(12, "Amapiano", P.LIBRARY),
+                        G(4, None, P.LIBRARY), G(1, "Gqom", P.ELSEWHERE)]).recordings.values()))
+    assert r.entry.id == "2" and r.genre == "House"  # 9 is lower than 12 as a number
+    r = next(iter(fold([G(2, "Afro", P.SOURCE, cues=3), G(4, None, P.LIBRARY)]).recordings.values()))
+    assert r.genre == "Afro"
+    r = next(iter(fold([G(2, None, P.SOURCE, cues=3), G(4, None, P.LIBRARY), G(1, "Gqom", P.ELSEWHERE)])
+                  .recordings.values()))
+    assert r.genre is None
+
+
 def test_plays_and_history_are_summed_over_the_entries():
     r = next(iter(fold([E(1, plays=3, history=2, cues=1), E(2, plays=1, history=1)]).recordings.values()))
     assert (r.id, r.entries, r.plays, r.history) == ("1", ["1", "2"], 4, 3)

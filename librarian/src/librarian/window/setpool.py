@@ -259,7 +259,7 @@ def build_base(pf, facts, *, library: Path | None, sources=(), genres: list[Genr
                 mine.append(g.name)
         c = SetCandidate(
             path=Path(e.path), artist=e.artist or "", title=e.title or Path(e.path).stem,
-            genre=mine[0] if mine else (e.genre or ""), bpm=e.tempo, camelot=camelot.parse_key(e.key),
+            genre=mine[0] if mine else (rec.genre or ""), bpm=e.tempo, camelot=camelot.parse_key(e.key),
             length_s=float(e.length) if e.length else None, norm_key=rec.id, low_bitrate=False,
             plays=rec.plays, entry_id=e.id, key_name=e.key, rb_genre=e.genre, song=song_of(e),
             genres=frozenset(mine), rating=e.rating, cues=e.cues, history=rec.history, place=e.place,

@@ -217,3 +217,22 @@ def test_not_played_yet_lists_a_recording_when_any_of_its_entries_is_in_the_libr
     assert pf.folded().recording("1").entry.id == "2"
     got = H.not_played(pf)
     assert got["count"] == 1 and [t["id"] for g in got["groups"] for t in g["tracks"]] == ["2"]
+
+
+def test_a_recordings_genre_is_his_filing_in_every_view():
+    """P2c: shown through its Downloads entry (more cues, Genre "Afro"), the recording's genre is
+    its library entry's ("House"): in the mix, the sessions' top genres and every row."""
+    dl = "/Users/x/Downloads"
+    lib_copy = entry(1, title="Twin", genre="House", got="2026-08-01")
+    dl_copy = entry(2, title="Twin", genre="Afro", cues=2, path=f"{dl}/Twin.mp3", got="2026-08-01")
+    fresh_lib = entry(3, title="New", genre="Gqom", got="2026-08-01")
+    fresh_dl = entry(4, title="New", genre=None, cues=1, path=f"{dl}/New.mp3", got="2026-08-01")
+    pf = facts([lib_copy, dl_copy, fresh_lib, fresh_dl], [("a", "2026-12-01", 0, ["2", "1"])])
+    s = H.sessions(pf)
+    assert pf.folded().recording("1").entry.id == "2"
+    assert [(g["name"], g["plays"]) for g in H.mix(pf, s)["genres"]] == [("House", 2)]
+    assert H.session_rows(pf, s)[0]["genres"] == ["House"]
+    assert [r["genre"] for r in H.most_played(pf, s)] == ["House"]
+    assert [r["genre"] for r in H.session_detail(pf, "a")["tracks"]] == ["House", "House"]
+    np = H.not_played(pf)
+    assert [(g["genre"], [t["genre"] for t in g["tracks"]]) for g in np["groups"]] == [("Gqom", ["Gqom"])]
