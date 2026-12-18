@@ -298,7 +298,7 @@ function showPreview(p, scroll) {
   const clears = (p.clears || []).length ? `<h2 style="margin-top:14px">Clear from your Downloads <span class="n">${p.clear_count}</span>
       <span class="note">into the holding folder (never deleted)</span></h2><table><thead><tr><th>Copy you already have</th><th>Your library copy</th>
       <th style="width:380px">Rekordbox</th></tr></thead><tbody>${p.clears.map((c) => `<tr>
-      <td class="path">${esc(c.src_name)}</td><td class="dest"><span class="folder">${esc(c.keep_folder)}/</span>${esc(c.keep_name)}</td>
+      <td class="path">${esc(c.src_name)}<div class="faint">${esc(c.src_folder)}</div></td><td class="dest"><span class="folder">${esc(c.keep_folder)}/</span>${esc(c.keep_name)}</td>
       <td class="reason">${esc(c.rekordbox)}${c.warn ? `<div class="reason warm">${esc(c.warn)}</div>` : ""}</td></tr>`).join("")}</tbody></table>` : "";
   $("preview").innerHTML = `<section class="panel group" id="previewPanel"><h2>Preview <span class="n">${p.count + (p.clear_count || 0)}</span>
       <span class="note">${esc(p.message)}</span></h2>${probs}${table}${clears}

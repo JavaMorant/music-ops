@@ -139,8 +139,8 @@ def test_clearing_and_filing_in_one_run_then_undo_with_rekordbox(tmp_path, home,
     runs = client.get("/api/window/runs").json()["runs"]
     assert runs[0]["run_id"] == run_id
     assert "cleared 2 copies you already have into the holding folder (never deleted)" in runs[0]["what"]
-    assert runs[0]["rekordbox"] == ("Rekordbox was updated. Playlist places moved to your library copy: 2; plays and "
-                                    "ratings merged: 1; My Tags moved: 1; history entries moved: 1.")
+    assert runs[0]["rekordbox"] == ("Rekordbox was updated. Playlist places moved to your library copies: 2; plays "
+                                    "and ratings merged: 1; My Tags moved: 1; history entries moved: 1.")
     u = client.post("/api/window/undo", json={"run_id": run_id})
     assert u.status_code == 200, u.text
     assert u.json()["message"] == ("Undone: 1 filed track taken back out of your library (its original is back where "

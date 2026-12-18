@@ -199,9 +199,26 @@ def all_back(j) -> bool:
     return not report_of(j)["stayed"]
 
 
+def _spare_places(j) -> set[str]:
+    """The places (folded) a run's cleared or set-aside copies went to whose Rekordbox
+    entries went with them: a relink with rows, or an edit 10 that sent the library copy's
+    own entry there (W14.10)."""
+    from ..paths import norm_key
+
+    out = set()
+    for r in (j.rekordbox_db or {}).get("edits") or []:
+        if (r["type"] == "relink" and r.get("rows")) or (r["type"] == "take_library_copy" and r.get("spare_ids")):
+            out.add(norm_key(Path(r["new_path"])))
+    return out
+
+
 def notes(j) -> list[str]:
     """The sentences that are not about one file: tracks a filing added that stay in the
-    Collection, and the Rekordbox edits the undo left alone."""
+    Collection, the entries he uses that went back with their copies (W14.10), what to do
+    with spare entries whose copies are gone (L5), and the Rekordbox edits the undo left
+    alone. Built from the undo's record (U2)."""
+    from ..paths import norm_key
+
     rep = report_of(j)
     out = []
     added = rep.get("added_stay") or 0
@@ -210,6 +227,23 @@ def notes(j) -> list[str]:
                    f"Collection {'stays' if added == 1 else 'stay'} there, pointing at "
                    f"{'its original' if added == 1 else 'their originals'} again; remove "
                    f"{'it' if added == 1 else 'them'} inside Rekordbox if you want.")
+    spare = _spare_places(j)
+    took = [f for f in rep["files"] if f["back"] and f.get("library_copy")]
+    if took and rep["rekordbox"]["reversed"]:
+        n = len(took)
+        own = sum(1 for f in took if norm_key(Path(f["dest"])) in spare)
+        out.append(f"The Rekordbox {'entry' if n == 1 else 'entries'} you use went back with "
+                   f"{'its copy' if n == 1 else 'their copies'}"
+                   + (f"; {'your library copy has its' if own == 1 else f'{own} library copies have their'} own "
+                      "entry back" if own else "") + ".")
+    gone = [f for f in rep["files"] if not f["back"] and f.get("reason") == GONE and f["kind"] in FOLDER
+            and rep["rekordbox"]["changed_by_run"] and norm_key(Path(f["dest"])) in spare]
+    if gone:
+        folders = sorted({FOLDER[f["kind"]] for f in gone})
+        n = len(gone)
+        out.append(f"Rekordbox now lists the spare {'entry' if n == 1 else 'entries'} of the "
+                   f"{'copy' if n == 1 else 'copies'} you removed from {' and '.join(folders)} as missing: in "
+                   "Rekordbox, choose File > Display All Missing Files, then Delete.")
     return out + list(rep.get("notes") or [])
 
 

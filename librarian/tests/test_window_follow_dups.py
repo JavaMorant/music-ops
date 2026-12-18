@@ -116,6 +116,8 @@ def test_setting_aside_moves_my_tags_and_history_and_undo_puts_them_back(tmp_pat
     assert [i["file"]["folder"] for i in p["items"]] == ["Hip-Hop"]
     r = _apply(client, p["id"])
     assert r["ok"] and r["set_aside"] == 1
+    assert {"name": SONG, "why": ("Not ticked, so it stays in Amapiano: its Rekordbox entry has 1 cue that the copy "
+                                  "that stays does not have, and cues do not move.")} in r["left_alone"]
     assert r["rekordbox"] == ("Rekordbox was updated: its entry followed it into the set-aside folder, so nothing "
                               "points at a missing file; playlist places moved to the copy that stays: 1; plays and "
                               "ratings merged: 1; My Tags moved: 1; history entries moved: 1.")
@@ -149,4 +151,6 @@ def test_a_set_aside_copy_that_is_gone_keeps_its_my_tags_with_the_copy_that_stay
     assert u["message"] == "Undone, but the set-aside copy could not be put back (see below)."
     assert u["files"][0]["why"].endswith("In Rekordbox, its playlist places, plays, rating, My Tags and history stay "
                                          "with the copy that stays.")
+    assert u["notes"] == ["Rekordbox now lists the spare entry of the copy you removed from the set-aside folder as "
+                          "missing: in Rekordbox, choose File > Display All Missing Files, then Delete."]
     assert _q(live, "SELECT ContentID FROM djmdSongMyTag WHERE ID = 'mt-3'") == [("1",)]

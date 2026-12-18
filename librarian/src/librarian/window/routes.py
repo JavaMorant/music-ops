@@ -175,8 +175,9 @@ def describe_run(j, *, home: Path | None = None) -> dict:
         elif db.get("outcome") == "swapped":
             from .setaside import describe_rekordbox_edits
 
-            cleared = any(a.action.kind == "hold" for a in j.actions)
-            more = describe_rekordbox_edits(j, keeper="your library copy" if cleared else "the copy that stays")
+            cleared = sum(1 for a in j.actions if a.action.kind == "hold")
+            keeper = ("your library copies" if cleared > 1 else "your library copy") if cleared else "the copy that stays"
+            more = describe_rekordbox_edits(j, keeper=keeper)
             if more:
                 rb = f"{rb} {more}"
     created = _when(j.created) or j.created

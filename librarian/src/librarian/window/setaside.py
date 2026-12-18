@@ -176,7 +176,10 @@ def unticked(scan, aside: set[str]) -> list[dict]:
     for g in scan.groups:
         for f in g.files:
             if f != g.keep and f not in g.ticked and str(scan.files[f].path) not in aside:
-                out.append({"name": scan.files[f].name, "why": f"Not ticked, so it stays in {scan.files[f].folder}."})
+                n = scan.cues_left(f, g.keep)
+                held = (f": its Rekordbox entry has {_plural(n, 'cue')} that the copy that stays does not have, and "
+                        "cues do not move" if n else "")
+                out.append({"name": scan.files[f].name, "why": f"Not ticked, so it stays in {scan.files[f].folder}{held}."})
     for p in scan.pairs:
         if not p.ticked:
             a, b = scan.files[p.a], scan.files[p.b]
@@ -272,10 +275,11 @@ def describe_rekordbox_edits(j, *, keeper: str = "the copy that stays") -> str |
     c = follow_counts(j, kinds=("hold", "quarantine"))
     took = None
     if c["took"]:
-        n = c["took"]
-        took = (f"The Rekordbox entry you use moved onto your library copy for {_plural(n, 'cleared copy', 'cleared copies')}"
-                + (f"; {'its spare entry' if c['spare'] == 1 else 'the spare entries'} went into the holding folder"
-                   if c["spare"] else "") + ".")
+        n, s = c["took"], c["spare"]
+        spare = ("its spare entry" if s == 1 and n == 1 else _plural(s, "spare entry", "spare entries"))
+        took = (f"The Rekordbox {'entry' if n == 1 else 'entries'} you use moved onto your library "
+                f"{'copy' if n == 1 else 'copies'} for {_plural(n, 'cleared copy', 'cleared copies')}"
+                + (f"; {spare} went into the holding folder" if s else "") + ".")
     if not c["places"] and not c["merged"] and not c["tags"] and not c["history"]:
         return took
     moved = moved_words(c, keeper, detail=False)

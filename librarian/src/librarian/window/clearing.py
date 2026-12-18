@@ -113,6 +113,11 @@ class _Pair:
     pending: bool = False
 
 
+def _where(p: Path) -> str:
+    """A copy named with its folder: "Downloads/Song.mp3"."""
+    return f"{p.parent.name}/{p.name}"
+
+
 def _size(p: Path) -> int | None:
     try:
         return os.stat(p).st_size
@@ -189,7 +194,7 @@ def decide(pairs, facts, identity: Callable | None = None, *,
         able.sort(key=lambda t: (-t[0].mine[0].playlists, -t[0].mine[0].plays, id_key(t[0].mine[0].id)))
         winner = able[0] if able else None
         for p, _x, _y in able[1:]:
-            p.why = f"another copy's entry ({able[0][0].src.name}) takes your library copy"
+            p.why = f"another copy's entry ({_where(able[0][0].src)}) takes your library copy"
         theirs = ps[0].theirs
         staying = winner[0].mine[0] if winner else staying_entry(theirs)
         for p in ps:
@@ -212,7 +217,11 @@ def decide(pairs, facts, identity: Callable | None = None, *,
             if lacking:
                 warn = cues_behind(lacking) + (f" (Its entry cannot take your library copy: {p.why}.)"
                                                if p.why else "")
-            out[p.rid] = Decision(PLAIN, LINE_PLAIN, warn=warn, lacking=lacking, why_not=p.why,
+            line = LINE_PLAIN
+            if winner is not None:  # L2's last paragraph: they go to the entry that takes the library copy
+                line += (f" They go to the entry of the other copy ({_where(winner[0].src)}), which moves onto your "
+                         "library copy.")
+            out[p.rid] = Decision(PLAIN, line, warn=warn, lacking=lacking, why_not=p.why,
                                   entry=p.mine[0].id if len(p.mine) == 1 else None, keep_entry=staying.id)
     return out
 
@@ -265,8 +274,9 @@ def took_words(c: dict) -> str | None:
             f"moved onto your library {'copy' if n == 1 else 'copies'} with {'its' if n == 1 else 'their'} cues")
     if c["spare"]:
         s = c["spare"]
-        said += (f", and {'the spare entry' if s == 1 else f'{s} spare entries'} of your library "
-                 f"{'copy' if s == 1 else 'copies'} went into the holding folder")
+        said += (", and the spare entry of your library copy went into the holding folder" if s == 1 and n == 1
+                 else f", and {_n(s, 'spare entry', 'spare entries')} of your library copies went into the holding "
+                      "folder")
     return said
 
 

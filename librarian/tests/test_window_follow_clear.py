@@ -134,7 +134,9 @@ def test_l2_several_cleared_copies_pair_with_one_library_copy(files):
     assert out["r1"].kind == C.TAKE and out["r1"].entry == "32"
     for r in ("r0", "r2"):  # their hot cue A is on the winner too: plain, in the group tick
         assert out[r].kind == C.PLAIN and out[r].warn is None and out[r].keep_entry == "32"
-        assert out[r].why_not == "another copy's entry (two.mp3) takes your library copy"
+        assert out[r].why_not == f"another copy's entry ({a2.parent.name}/two.mp3) takes your library copy"
+        assert out[r].line == C.LINE_PLAIN + (f" They go to the entry of the other copy ({a2.parent.name}/two.mp3), "
+                                              "which moves onto your library copy.")
     assert out["r3"].kind == C.PLAIN and out["r3"].lacking == 1 and out["r3"].warn.startswith(C.cues_behind(1))
     # the lower ID decides when playlists and plays are equal
     facts.entries[str(a3)] = [tf("29", a3, cues=[HOT_A], playlists=3, plays=1)]
@@ -236,6 +238,8 @@ def test_the_entry_he_uses_moves_onto_his_library_copy_and_undo_puts_it_back(tmp
                                     "history entries moved: 1.")
     u = client.post("/api/window/undo", json={"run_id": r["run_id"]}).json()
     assert u["message"] == "Undone: 1 cleared copy back where it was; Rekordbox was put back too."
+    assert u["notes"] == ["The Rekordbox entry you use went back with its copy; your library copy has its own entry "
+                          "back."]
     assert a.exists() and not hold.exists() and _state(live) == before
 
 
@@ -255,6 +259,8 @@ def test_emptied_holding_folder_nothing_goes_back_onto_the_spare_entry(tmp_path,
     assert line["where"] == "not found (it was in ~/Downloads)"
     assert ("In Rekordbox, the entry you use stays on your library copy (Ana Sol - Song.mp3) with its cues, "
             "playlist places, plays, rating, My Tags and history.") in line["why"]
+    assert u["notes"] == ["Rekordbox now lists the spare entry of the copy you removed from the holding folder as "
+                          "missing: in Rekordbox, choose File > Display All Missing Files, then Delete."]
     assert _state(live) == after  # nothing went back onto the spare entry
     assert not a.exists() and b.exists()
 

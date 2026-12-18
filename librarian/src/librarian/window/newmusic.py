@@ -776,7 +776,8 @@ class ClearItem:
     lacking: int = 0             # L4: how many
 
     def to_dict(self) -> dict:
-        return {"row_id": self.row_id, "src": str(self.src), "src_name": self.src.name, "keep": str(self.keep),
+        return {"row_id": self.row_id, "src": str(self.src), "src_name": self.src.name,
+                "src_folder": self.src.parent.name, "keep": str(self.keep),
                 "keep_name": self.keep.name, "keep_folder": self.keep.parent.name, "size": self.size,
                 "rekordbox": self.rekordbox, "known": self.rb_track_id is not None, "kind": self.kind,
                 "takes": self.kind == TAKE, "warn": self.warn}
