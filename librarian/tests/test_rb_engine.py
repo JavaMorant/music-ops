@@ -864,3 +864,18 @@ def test_rekordbox_starting_at_the_swap_names_a_check_that_reads_the_run_back(li
     ok, lines = rb_run.guard_status(live, fake_probes(), library=lib)
     assert lines[-1].startswith(f"Not all of the changes of run {journal.run_id} are in the library")
     assert f"librarian undo {journal.run_id} --library {lib}" in lines[-1]
+
+
+def test_the_unreadable_later_run_refusal_names_its_folder_and_what_to_do(lib, live, runs):
+    """Gate should-fix 6: name the run's folder and what he can do, not 'ask for help'."""
+    journal = _apply(_plan(lib, edits=False), runs, live)
+    newer = runs / "29991231-000000-abcdef"
+    newer.mkdir()
+    (newer / "journal.json").write_text("{not json")
+    with pytest.raises(EngineError) as exc:
+        _undo(journal, runs, live)
+    msg = str(exc.value)
+    assert str(newer) in msg and "ask for help" not in msg and "Nothing was changed" in msg
+    assert f"move that folder out of the runs folder ({runs})" in msg and msg.endswith("then try again.")
+    newer.rename(lib.parent / "moved-out")  # what the sentence says to do
+    assert _undo(journal, runs, live).status == UNDONE
