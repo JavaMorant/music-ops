@@ -125,6 +125,9 @@ def _stayed_line(f: dict, *, library, home, linked: bool = False) -> dict:
             if f.get("rows_at_old"):  # a run whose Rekordbox step never happened
                 todo += (" Its Rekordbox entry now points at that other file: in Rekordbox, use Relocate on that "
                          "track and point it at this copy.")
+            elif f.get("rows_followed"):  # its entry followed it: moving it by hand leaves that entry missing
+                todo = ("It is safe where it is. To have it back, move it yourself in Finder, then in Rekordbox use "
+                        "Relocate on its track and point it at the new place.")
         elif reason in (RB_AT_PLACE, RB_MOVED):
             why, todo = _rb_why(reason), "It is safe where it is."
         elif reason == LIBRARY_COPY_GONE:  # W14.10: the entry he uses belongs with his library copy
@@ -167,12 +170,15 @@ def lines(j, *, home: Path | None = None) -> list[dict]:
 
     rep, library = report_of(j), Path(j.library_root)
     section = j.rekordbox_db or {}
-    rows_old = set()  # files whose Rekordbox entries still point at their old place: the run never swapped
-    if section and section.get("outcome") == "not swapped":
-        rows_old = {norm_key(Path(r["new_path"])) for r in section.get("edits") or []
-                    if r.get("type") in ("relink", "take_library_copy") and r.get("rows")}
-    stayed = [_stayed_line({**f, "rows_at_old": norm_key(Path(f["dest"])) in rows_old}, library=library, home=home,
-                           linked=_linked(j)) for f in rep["files"] if not f["back"]]
+    with_rows = {norm_key(Path(r["new_path"])) for r in section.get("edits") or []
+                 if r.get("type") in ("relink", "take_library_copy") and r.get("rows")}
+    # Where its Rekordbox entries point now: still at the old place when the run never swapped
+    # (its database step did not happen), else they followed the file.
+    swapped = section.get("outcome") == "swapped"
+    stayed = [_stayed_line({**f, "rows_at_old": not swapped and bool(section) and norm_key(Path(f["dest"])) in with_rows
+                            and section.get("outcome") == "not swapped",
+                            "rows_followed": swapped and norm_key(Path(f["dest"])) in with_rows},
+                           library=library, home=home, linked=_linked(j)) for f in rep["files"] if not f["back"]]
     back = [_back_line(f, library=library, home=home) for f in rep["files"] if f["back"]]
     return stayed + back
 

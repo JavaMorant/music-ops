@@ -35,7 +35,8 @@ function undoBanner(r) {
       ? `<div class="reason">${esc(f.why)}${f.todo ? " " + esc(f.todo) : ""}</div>` : ""}</li>`).join("")
     + notes.map((n) => `<li class="reason">${esc(n)}</li>`).join("");
   const details = rows ? `<details${stayed ? " open" : ""} style="margin-top:6px"><summary>${
-      stayed ? "Each file, and why some could not be put back" : "Each file"}</summary><ul>${rows}</ul></details>` : "";
+      stayed === files.length ? "Why each file could not be put back"
+        : stayed ? "Each file, and why some could not be put back" : "Each file"}</summary><ul>${rows}</ul></details>` : "";
   $("msg").innerHTML = `<div class="banner ${r.tone === "ok" ? "ok" : "warm"}"><div>${esc(r.headline)}${details}</div></div>`;
 }
 

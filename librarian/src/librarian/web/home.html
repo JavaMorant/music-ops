@@ -137,12 +137,17 @@ function dupCard(d, lib) {
       <a href="/duplicates.html"><button class="secondary small" ${away ? `disabled title="${esc(lib.message)}"` : ""}>Open Duplicates</button></a></div>`;
 }
 
+const shown = new Map();  // the runs on the card, for the undo's own question (U2)
+// The reasons per file are on the Runs page, not below a line on Home.
+const onHome = (t) => String(t || "").replace(/ \(see (each file )?below\)/, " (the Runs page says why)");
 function runsList(runs, msg) {
+  shown.clear();
+  runs.forEach((r) => shown.set(r.run_id, r));
   if (!runs.length) { $("runs").innerHTML = `<li class="muted">${esc(msg || "No runs yet.")}</li>`; return; }
   $("runs").innerHTML = runs.map((r) => `<li>
       <span class="when">${esc(r.when)}</span>
       <span class="body"><div class="what">${esc(r.what)}</div>
-        <div class="muted">${esc(r.status_words)}${r.rekordbox ? " " + esc(r.rekordbox) : ""}</div></span>
+        <div class="muted">${esc(onHome(r.status_words))}${r.rekordbox ? " " + esc(r.rekordbox) : ""}</div></span>
       ${!r.undoable ? "" : r.undo_refusal ? `<span class="refusal">${esc(r.undo_refusal)}</span>`
         : `<button class="secondary small" data-undo="${esc(r.run_id)}">Undo</button>`}
     </li>`).join("");
@@ -183,10 +188,16 @@ async function startJob(path) {
 }
 
 async function undo(runId) {
-  if (!confirm("Undo this run? Every file it moved goes back where it was.")) return;
-  try { const r = await api("/api/window/undo", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ run_id: runId }) }); say("ok", r.message); load(); }
-  catch (e) { say("bad", e.message); }
+  const row = shown.get(runId) || {};
+  if (!confirm(row.undo_question || "Undo this run? Nothing is deleted.")) return;
+  try {
+    const r = await api("/api/window/undo", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ run_id: runId }) });
+    // The headline (U2): green only when everything went back; the reasons per file are on Runs.
+    const head = String(r.headline || r.message).replace(/ \(see (each file )?below\)\./, ".");
+    say(r.tone === "ok" ? "ok" : "warm", r.tone === "ok" ? head : `${head} The Runs page shows each file and what to do.`);
+    load();
+  } catch (e) { say("bad", e.message); }
 }
 
 async function loadGuard() {

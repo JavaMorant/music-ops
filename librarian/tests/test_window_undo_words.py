@@ -86,7 +86,9 @@ def test_some_back_is_amber_and_names_the_one_that_stayed_and_why(tmp_path, home
     assert stayed[0]["why"] == ("Another file is now at its old place (House), and the librarian never overwrites "
                                 "a file. In Rekordbox, its playlist places, plays and rating stay with the copy "
                                 "that stays.")
-    assert stayed[0]["todo"] == "It is safe where it is. To have it back, move it yourself in Finder."
+    # its Rekordbox entry followed it into the set-aside folder: moving it by hand needs a Relocate
+    assert stayed[0]["todo"] == ("It is safe where it is. To have it back, move it yourself in Finder, then in "
+                                 "Rekordbox use Relocate on its track and point it at the new place.")
     assert [x["where"] for x in u["files"] if x["back"]] == ["back in Amapiano"]
     _no_whole_paths(tmp_path, *_all_text(u))
     assert not any(b in t for b in BAD for t in _all_text(u))
@@ -151,6 +153,10 @@ def test_the_pages_build_the_banner_from_the_undo_record():
             assert words in text, (page, words)
         assert "Undo this filing? The originals go back" not in text and "Every file it moved goes back" not in text
     assert "undo_lines" in (web / "runs.html").read_text()
+    home = (web / "home.html").read_text()  # Home asks the run's own question and keeps the banner's tone
+    assert "row.undo_question" in home and 'r.tone === "ok"' in home and "Every file it moved goes back" not in home
+    for page in ("newmusic.html", "duplicates.html", "runs.html"):  # never "why some" when none went back
+        assert "Why each file could not be put back" in (web / page).read_text(), page
 
 
 def test_a_run_whose_rekordbox_step_never_happened_says_where_its_entry_points():
@@ -175,5 +181,8 @@ def test_a_run_whose_rekordbox_step_never_happened_says_where_its_entry_points()
                               "that track and point it at this copy.")
     assert b["todo"].endswith("Its Rekordbox entry still points at its old place (House), so Rekordbox shows it as "
                               "missing: put the file back there, or in Rekordbox use Relocate on that track.")
-    j.rekordbox_db["outcome"] = "swapped"  # swapped: the entries followed the files, nothing of the kind to say
-    assert all("Relocate" not in x["todo"] for x in lines(j))
+    j.rekordbox_db["outcome"] = "swapped"  # swapped: the entries followed the files into the set-aside folder
+    a, b = lines(j)
+    assert a["todo"].endswith("move it yourself in Finder, then in Rekordbox use Relocate on its track and point it "
+                              "at the new place.")
+    assert "Relocate" not in b["todo"] and "old place (House)" not in b["todo"]

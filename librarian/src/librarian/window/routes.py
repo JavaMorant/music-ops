@@ -175,7 +175,8 @@ def describe_run(j, *, home: Path | None = None) -> dict:
     rb = None
     if db is not None:
         rb = db.get("settled_message") or _DB_WORDS.get(db.get("outcome") or "",
-                                                         "Rekordbox: this run has not been settled yet.")
+                                                         "Rekordbox: this run has not been settled yet. Open the Runs page, or reload it, "
+                                                         "to settle it.")
         if j.status == "undone":
             rb = rekordbox_after_undo(j)
         elif db.get("outcome") == "swapped":
