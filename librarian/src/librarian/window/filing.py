@@ -350,7 +350,10 @@ def _file(ctx, scan, items, h, clears=()) -> dict:
     cleared, clear_out = revalidate_clears(ctx, clears)
     left = left_out + clear_out + left_alone_rows(scan, {str(it.src) for it in items} | {str(c.src) for c in clears})
     if not good and not cleared:
-        return {"ok": False, "message": "Nothing was filed: none of the ticked tracks can be filed now.",
+        message = ("Nothing was filed: none of the ticked tracks can be filed now." if not clears
+                   else "Nothing was cleared: none of the ticked copies can be cleared now." if not items
+                   else "Nothing was filed or cleared: none of the ticked tracks or copies can be handled now.")
+        return {"ok": False, "message": message + " The reasons are under Left alone.",
                 "left_alone": left[:LEFT_ALONE_SHOWN], "left_alone_count": len(left), "finished": time.time()}
     run_id = new_run_id()
     plan = build_plan(ctx, good, known, rekordbox=rekordbox, clears=cleared, run_id=run_id)

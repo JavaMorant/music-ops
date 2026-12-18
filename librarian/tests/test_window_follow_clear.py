@@ -318,6 +318,8 @@ def test_a_cue_added_after_the_preview_leaves_the_copy_out_at_apply(tmp_path, ho
     before = _state(live)
     r = _file(client, p["id"])
     assert not r["ok"] and r.get("cleared", 0) == 0
+    assert r["message"] == ("Nothing was cleared: none of the ticked copies can be cleared now. The reasons are under "
+                            "Left alone.")
     assert {"name": SONG, "why": (
         "Since the preview, its Rekordbox entry has 1 cue that the copy that stays does not have. Cues do not "
         "move: it would stay with this entry in the holding folder, so this copy was not cleared. Build the "
