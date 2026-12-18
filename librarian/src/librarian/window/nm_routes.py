@@ -14,10 +14,11 @@ from uuid import uuid4
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 
+from . import filing
 from . import settings as settings_mod
 from .jobs import JobBusy
 from .libindex import build_index, his_genres, stale
-from .newmusic import APPLY_LATER, RowError, preview, scan_new_music, set_genre, set_tick
+from .newmusic import RowError, preview, scan_new_music, set_genre, set_tick
 from .newmusic import _pretty as pretty_folder
 
 _LOCK = threading.Lock()  # one change to the last scan at a time
@@ -86,6 +87,10 @@ class TickRequest(BaseModel):
     ticked: bool
 
 
+class ApplyRequest(BaseModel):
+    preview_id: str
+
+
 def _ready(ctx) -> None:
     state, sentence = ctx.library_state()
     if state != "ready":
@@ -113,7 +118,8 @@ def install_newmusic(app: FastAPI, ctx) -> None:
             genres = current_genres(ctx).to_dict() if state == "ready" else None
         except Exception:
             genres = None
-        return {"state": state, "message": sentence if state != "ready" else "",
+        result = ctx.newmusic_result if state == "ready" else None
+        return {"state": state, "message": sentence if state != "ready" else "", "result": result,
                 "sources": [str(p) for p in ctx.settings.sources],
                 "sources_shown": [pretty_folder(p, ctx.home) for p in ctx.settings.sources], "genre_folder": ctx.settings.genre_folder,
                 "genres": genres, "scan": scan.to_dict() if scan else None, "preview": shown,
@@ -183,9 +189,32 @@ def install_newmusic(app: FastAPI, ctx) -> None:
                     "problems": problems,
                     "message": (f"{n} track{'s' if n != 1 else ''} would be filed." if n
                                 else "Nothing is ticked. Tick the tracks to file, then build the preview again."),
-                    "apply": {"enabled": False, "message": APPLY_LATER}}
+                    "apply": filing.apply_view(n, filing.guard_now(ctx))}
             # Kept until a row changes or the next scan: a reopened page shows it again,
-            # and filing (the next part) starts from its items.
+            # and filing starts from its items.
             ctx.newmusic_preview = {"id": pid, "scan_id": scan.id, "items": items, "made": time.time(),
                                     "view": view}
         return view
+
+    @app.post("/api/newmusic/apply")
+    def newmusic_apply(req: ApplyRequest) -> dict:
+        """File the preview's tracks (N6): a job, under the apply lock, that checks the
+        preview again first. Refused plainly when the preview is not the current one."""
+        _ready(ctx)
+        with _LOCK:
+            pv, scan = ctx.newmusic_preview, ctx.newmusic
+            if pv is None or scan is None or pv["id"] != req.preview_id or pv["scan_id"] != scan.id:
+                raise HTTPException(409, "The preview has changed since it was shown. Build the preview again, "
+                                         "then file.")
+            items = list(pv["items"])
+        if not items:
+            raise HTTPException(409, "Nothing is ticked. Tick the tracks to file, then build the preview again.")
+        lock = app.state.librarian.apply_lock
+        if not lock.acquire(blocking=False):
+            raise HTTPException(409, "Another change is being applied. Wait for it to finish, then try again.")
+        try:
+            job = ctx.jobs.start("file-new-music", "File new music", filing.file_job(ctx, scan, items, lock))
+        except JobBusy as exc:
+            lock.release()
+            raise HTTPException(409, str(exc))
+        return job.to_dict()

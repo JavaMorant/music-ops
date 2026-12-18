@@ -171,3 +171,5 @@ tr.keeprow:hover td { background:var(--ok-tint); }
 .side dd { margin:0; }
 .setaside { display:flex; gap:8px; align-items:center; font-size:12.5px; cursor:pointer; }
 tr.total td { font-weight:650; border-top:1px solid var(--line-2); }
+ul.plain { margin: 4px 0 8px; padding-left: 18px; }
+ul.plain li { margin: 2px 0; }

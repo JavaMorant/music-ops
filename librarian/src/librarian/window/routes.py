@@ -52,6 +52,7 @@ class WindowContext:
     index: object = None  # libindex.LibraryIndex: the library's files and their Rekordbox facts
     newmusic: object = None  # newmusic.Scan: the last New music scan
     newmusic_preview: dict | None = None  # the last preview: {"id", "scan_id", "items": [PreviewItem]}
+    newmusic_result: dict | None = None  # the last filing's result (N7), until the next filing or undo
     duplicates: object = None  # duplicates.DupScan: the last Duplicates scan
     duplicates_preview: dict | None = None  # the last preview: {"id", "scan_id", "items": [AsideItem]}
     _cache: MetaCache | None = None
@@ -93,7 +94,7 @@ class WindowContext:
         check, the metadata cache bound to it) is forgotten."""
         self.settings.library = Path(path)
         self.library_check = None
-        self.index = self.newmusic = self.newmusic_preview = None
+        self.index = self.newmusic = self.newmusic_preview = self.newmusic_result = None
         self.duplicates = self.duplicates_preview = None
         if self._cache is not None:
             try:
@@ -131,7 +132,9 @@ def describe_run(j) -> dict:
     moved = sum(1 for a in j.actions if a.action.kind == "move" and a.status == "done")
     aside = sum(1 for a in j.actions if a.action.kind == "quarantine" and a.status == "done")
     back = sum(1 for a in j.actions if a.status == "reverted")
-    parts = []
+    from .filing import describe_copy_ins
+
+    parts = describe_copy_ins(j)
     if moved:
         parts.append(f"moved or renamed {moved} file{'s' if moved != 1 else ''}")
     if aside:
@@ -437,7 +440,24 @@ def install(app: FastAPI, ctx: WindowContext) -> None:
         back = sum(1 for a in j.actions if a.status == REVERTED)
         msg = (f"Undone: {back} file{'s' if back != 1 else ''} put back." if back
                else "Undone. It had not moved anything, so nothing needed putting back.")
-        return {"run_id": j.run_id, "status": j.status, "message": msg}
+        notes = list(j.undo_notes)
+        if any(a.action.kind == "copy_in" for a in j.actions):
+            from .filing import describe_undo
+            from .nm_routes import scan_job
+
+            d = describe_undo(j)
+            msg, notes = d["message"], d["notes"]
+            # The library and the Downloads changed: read them again (the index and the scan).
+            ctx.index = ctx.newmusic = ctx.newmusic_preview = ctx.newmusic_result = None
+            try:
+                ctx.jobs.start("scan-new-music", "Look for new music", scan_job(ctx, rebuild=True))
+            except JobBusy:
+                pass
+        if j.rekordbox_db is not None:
+            last = (j.rekordbox_db.get("undos") or [{}])[-1]
+            if last.get("outcome") == "swapped":
+                msg += " Rekordbox was put back too."
+        return {"run_id": j.run_id, "status": j.status, "message": msg, "notes": notes}
 
     # -- Quit (G9) ------------------------------------------------------------------------
     @app.post("/api/quit")

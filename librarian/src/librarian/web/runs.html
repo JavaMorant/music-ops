@@ -70,11 +70,11 @@ async function load() {
 }
 
 async function undo(runId) {
-  if (!confirm("Undo this run? Every file it moved goes back where it was.")) return;
+  if (!confirm("Undo this run? Every file it moved goes back where it was; filed tracks leave the library for the run's undone folder. Nothing is deleted.")) return;
   try {
     const r = await api("/api/window/undo", { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ run_id: runId }) });
-    say("ok", r.message);
+    say("ok", [r.message, ...(r.notes || [])].join(" "));
   } catch (e) { say("bad", e.message); }
   load();
 }

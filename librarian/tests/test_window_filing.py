@@ -1,0 +1,164 @@
+"""Filing new music through the window's routes (rulings N6, N7, G5, G7, G10, G11, G12):
+a whole filing run and its undo with Rekordbox's guard passing, with it refusing, and
+with no Rekordbox library at all. Made-up files and a Rekordbox test database only."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from rb_testdb import _remove_scratch_folders, fake_probes, make_file  # noqa: F401  (autouse fixture)
+from test_window_newmusic import PL_HOUSE, _rows, _scan, home, lib, live, mp3  # noqa: F401  (fixtures)
+from test_window_routes import _client, _wait
+
+from librarian import rb_db
+from librarian.window.filing import NO_REKORDBOX
+from librarian.window.routes import PLUG_IN
+
+
+def _db_rows(live: Path) -> dict:
+    with rb_db.snapshot(live) as snap:
+        return {cid: (fp, g) for cid, fp, g in snap.query(
+            "SELECT c.ID, c.FolderPath, g.Name FROM djmdContent c LEFT JOIN djmdGenre g ON g.ID = c.GenreID")}
+
+
+def _entries(live: Path) -> list:
+    with rb_db.snapshot(live) as snap:
+        return [r[0] for r in snap.query("SELECT ContentID FROM djmdSongPlaylist WHERE PlaylistID = ? "
+                                         "ORDER BY TrackNo", (PL_HOUSE,))]
+
+
+def _ready_to_file(tmp_path, home, lib, live, **kw):
+    mp3(home / "Downloads" / "new.mp3", 200, artist="Ana Sol", title="Brand New", genre="House")
+    client, ctx = _client(tmp_path, library=lib, live=live, home=home, **kw)
+    _scan(client)
+    return client, ctx, client.post("/api/newmusic/preview").json()
+
+
+def _file(client, preview_id) -> dict:
+    j = client.post("/api/newmusic/apply", json={"preview_id": preview_id})
+    assert j.status_code == 200, j.text
+    j = _wait(client, j.json()["id"])
+    assert j["state"] == "done", j
+    return j["result"]
+
+
+def _idle(client) -> None:
+    cur = client.get("/api/jobs/current").json()["job"]
+    if cur:
+        _wait(client, cur["id"])
+
+
+def test_a_whole_filing_run_and_its_undo_with_rekordbox(tmp_path, home, lib, live):
+    mp3(home / "Downloads" / "Short Sting.mp3", 30)
+    client, ctx, p = _ready_to_file(tmp_path, home, lib, live)
+    harbour_src = home / "Downloads" / "Old" / "Deeper" / "Rio Lane - Harbour.mp3"
+    new_src = home / "Downloads" / "new.mp3"
+    assert p["count"] == 2 and p["apply"]["enabled"]
+    r = _file(client, p["id"])
+    run_id = r["run_id"]
+    new_dest, harbour_dest = lib / "House" / "Ana Sol - Brand New.mp3", lib / "House" / "Rio Lane - Harbour.mp3"
+    # N7: how many, where, the originals, Rekordbox, what was left alone, Undo
+    assert r["ok"] and r["headline"] == "Filed 2 tracks: 2 into House." and r["undo"]
+    assert "holding folder" in r["originals"][0] and run_id in r["originals"][0]
+    assert r["rekordbox"].startswith("Rekordbox was updated: 1 track already in your Collection followed its "
+                                     "file; 1 new track was added to your Collection")
+    assert r["left_alone"] == [{"name": "Short Sting.mp3", "why": "Shorter than 90 seconds: left alone."}]
+    # the files: copies in the library, originals in the holding folder, nothing deleted
+    hold = ctx.settings.holding / run_id
+    assert new_dest.exists() and harbour_dest.exists() and not new_src.exists() and not harbour_src.exists()
+    assert (hold / "new.mp3").read_bytes() == new_dest.read_bytes()
+    assert (hold / "Rio Lane - Harbour.mp3").read_bytes() == harbour_dest.read_bytes()
+    # Rekordbox: the known track's row followed its file; the new one has a row, its genre, a playlist place
+    rows = _db_rows(live)
+    assert rows["2"][0] == str(harbour_dest)
+    created = next(cid for cid, (fp, _g) in rows.items() if fp == str(new_dest))
+    assert rows[created][1] == "House" and _entries(live) == ["1", created]
+    # the result is kept for a reopened page, and the scan was read again
+    state = client.get("/api/newmusic").json()
+    assert state["result"]["run_id"] == run_id
+    names = {x["name"] for g in state["scan"]["groups"] for x in g["rows"]}
+    assert "new.mp3" not in names and "Rio Lane - Harbour.mp3" not in names
+    # Runs describes it in plain words
+    runs = client.get("/api/window/runs").json()["runs"]
+    assert runs[0]["run_id"] == run_id and "Filed 2 new tracks into the library" in runs[0]["what"]
+    assert runs[0]["rekordbox"] == "Rekordbox was updated." and runs[0]["undoable"]
+    # Undo from the Runs page (the result panel uses the same route)
+    u = client.post("/api/window/undo", json={"run_id": run_id})
+    assert u.status_code == 200, u.text
+    u = u.json()
+    assert u["message"].startswith("Undone: 2 filed tracks taken back out of your library.")
+    assert "Rekordbox was put back too." in u["message"] and u["notes"] == []
+    assert new_src.exists() and harbour_src.exists() and not new_dest.exists() and not harbour_dest.exists()
+    undone = ctx.runs_dir() / run_id / "undone" / "House"
+    assert (undone / "Ana Sol - Brand New.mp3").exists() and (undone / "Rio Lane - Harbour.mp3").exists()
+    rows = _db_rows(live)
+    assert rows["2"][0] == str(harbour_src) and rows[created][0] == str(new_src)  # created row pointed back
+    assert _entries(live) == ["1"]
+    _idle(client)
+    state = client.get("/api/newmusic").json()
+    assert state["result"] is None
+    names = {x["name"] for g in state["scan"]["groups"] for x in g["rows"]}
+    assert {"new.mp3", "Rio Lane - Harbour.mp3"} <= names  # waiting again
+    runs = client.get("/api/window/runs").json()["runs"]
+    assert runs[0]["status"] == "undone" and "2 files put back" in runs[0]["what"]
+
+
+def test_filing_is_refused_while_the_guard_refuses_and_nothing_changes(tmp_path, home, lib, live):
+    client, ctx, p = _ready_to_file(tmp_path, home, lib, live, probes=fake_probes(processes=["rekordbox"]))
+    a = p["apply"]
+    assert not a["enabled"] and a["guard"]["found"] and not a["guard"]["ok"]
+    assert any("Quit Rekordbox" in x for x in a["guard"]["reasons"])
+    g = client.get("/api/rekordbox/guard").json()  # the "Check again" button
+    assert not g["ok"] and any("Quit Rekordbox" in x for x in g["reasons"])
+    r = _file(client, p["id"])  # the server checks again under the lock, whatever the page showed
+    assert not r["ok"] and r["message"] == "Nothing was filed: Rekordbox must be closed first."
+    assert not r.get("run_id") and (home / "Downloads" / "new.mp3").exists()
+    assert not (lib / "House" / "Ana Sol - Brand New.mp3").exists()
+    assert client.get("/api/window/runs").json()["runs"] == []
+
+
+def test_filing_with_no_rekordbox_library(tmp_path, home, lib):
+    client, ctx, p = _ready_to_file(tmp_path, home, lib, None)
+    assert p["apply"]["enabled"] and p["apply"]["guard"] == {"found": False, "ok": True, "reasons": [NO_REKORDBOX]}
+    r = _file(client, p["id"])
+    assert r["ok"] and r["filed"] == 1 and r["rekordbox"] == NO_REKORDBOX
+    assert (lib / "House" / "Ana Sol - Brand New.mp3").exists()
+    runs = client.get("/api/window/runs").json()["runs"]
+    assert runs[0]["rekordbox"] is None and "Filed 1 new track into the library" in runs[0]["what"]
+    u = client.post("/api/window/undo", json={"run_id": r["run_id"]}).json()
+    assert u["message"].startswith("Undone: 1 filed track taken back out") and "Rekordbox" not in u["message"]
+    assert (home / "Downloads" / "new.mp3").exists() and not (lib / "House" / "Ana Sol - Brand New.mp3").exists()
+    _idle(client)
+
+
+def test_apply_checks_the_preview_again_and_says_what_was_left_out(tmp_path, home, lib, live):
+    mp3(home / "Downloads" / "second.mp3", 210, artist="Ana Sol", title="Second One", genre="House")
+    client, ctx, p = _ready_to_file(tmp_path, home, lib, live)
+    assert p["count"] == 3
+    (home / "Downloads" / "second.mp3").rename(home / "moved away.mp3")
+    make_file(lib / "House" / "Ana Sol - Brand New.mp3", b"a file that appeared meanwhile")
+    r = _file(client, p["id"])
+    assert r["ok"] and r["filed"] == 1  # only Harbour
+    why = {x["name"]: x["why"] for x in r["left_alone"]}
+    assert "no longer where it was" in why["second.mp3"] and "is now in House" in why["new.mp3"]
+    assert (lib / "House" / "Ana Sol - Brand New.mp3").read_bytes() == b"a file that appeared meanwhile"
+    _idle(client)
+
+
+def test_apply_refuses_a_stale_preview_and_a_library_that_is_away(tmp_path, home, lib, live):
+    client, ctx, p = _ready_to_file(tmp_path, home, lib, live)
+    r = client.post("/api/newmusic/apply", json={"preview_id": "not-this-one"})
+    assert r.status_code == 409 and "Build the preview again" in r.json()["detail"]
+    lib.rename(lib.with_name("Library-away"))
+    r = client.post("/api/newmusic/apply", json={"preview_id": p["id"]})
+    assert r.status_code == 409 and r.json()["detail"] == PLUG_IN  # G12
+    lib.with_name("Library-away").rename(lib)
+    assert (home / "Downloads" / "new.mp3").exists()
+
+
+def test_the_page_offers_apply_check_again_and_undo():
+    page = (Path(__file__).parents[1] / "src" / "librarian" / "web" / "newmusic.html").read_text()
+    for words in ("/api/newmusic/apply", "Check again", "/api/rekordbox/guard", "Undo this filing",
+                  "/api/window/undo", "cannot be stopped once it has started changing things", "never deleted"):
+        assert words in page, words
+    assert "https://" not in page and "quarantine" not in page.lower()

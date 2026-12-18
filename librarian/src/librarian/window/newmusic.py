@@ -6,7 +6,7 @@ it is (N2), asks the duplicate rules whether the library already has each track
 way the inbox names a file (N5). The result is a ``Scan`` kept in memory; the
 routes change a row's genre and tick, and ``preview`` lists where every ticked
 track would go and what happens in Rekordbox. Nothing here moves, copies or
-writes a file (filing, N6, is the next part).
+writes a file: filing (N6, N7) is ``filing.py``.
 """
 
 from __future__ import annotations
@@ -51,7 +51,7 @@ GROUPS = [
     (CLOUD, "In iCloud, not on this Mac"),
 ]
 TICKABLE = (NEW, POSSIBLE)
-APPLY_LATER = "Filing arrives with the next update."
+APPLY_LATER = "Build the preview, then file the ticked tracks from it."
 
 _LOOP_WORDS = re.compile(r"(?<![^\W_])(loop|loops|kick|kicks|snare|snares|one[\s_-]?shots?)(?![^\W_])", re.I)
 _TEMPO = re.compile(r"(?<!\d)(\d{2,3})\s?(?:bpm)?(?!\d)", re.I)

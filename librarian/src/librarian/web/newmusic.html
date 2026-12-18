@@ -18,6 +18,7 @@
   <div id="msg"></div>
   <div id="offer"></div>
   <div id="job"></div>
+  <div id="result"></div>
   <div class="panel" id="top"><div class="muted">Reading…</div></div>
   <div id="genresNote"></div>
   <div id="preview"></div>
@@ -25,7 +26,7 @@
   <div class="applybar" id="bar" hidden>
     <span id="barCount" class="muted"></span>
     <span class="spacer"></span>
-    <span class="faint">Filing arrives with the next update.</span>
+    <span class="faint">Build the preview to see where each ticked track goes, then file them.</span>
     <button class="secondary" id="previewBtn">Build preview</button>
   </div>
 </main>
@@ -223,20 +224,92 @@ async function buildPreview() {
   try { showPreview(await post("/api/newmusic/preview"), true); } catch (e) { say("bad", e.message); }
 }
 
+let shownPreview = null;
+
+function applyBar(p) {
+  const g = p.apply.guard || { found: false, ok: true, reasons: [] };
+  const refused = g.found && !g.ok;
+  const words = refused
+    ? `<div class="banner warm" style="margin:0;flex:1"><div><b>Rekordbox must be closed before filing.</b><ul>${
+        g.reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul></div></div>`
+    : `<span class="muted" style="flex:1">${esc(g.reasons[0] || p.apply.message)}</span>`;
+  return `<div class="row" style="margin-top:14px;align-items:flex-start">
+      <button id="applyBtn" ${p.apply.enabled ? "" : `disabled title="${esc(p.apply.message)}"`}>File ${plural(p.count, "track")}</button>
+      ${words}${refused ? '<button class="secondary small" id="checkAgain">Check again</button>' : ""}</div>`;
+}
+
 function showPreview(p, scroll) {
-  {
-    const probs = p.problems.length ? `<div class="banner warm"><div>${p.problems.map(esc).join("<br>")}</div></div>` : "";
-    const table = p.items.length ? `<table><thead><tr><th>From</th><th style="width:28px"></th><th>To</th>
-        <th style="width:120px">Genre</th><th style="width:270px">Rekordbox</th></tr></thead><tbody>${p.items.map((i) => `<tr>
-        <td class="path">${esc(i.src_name)}</td><td class="arrow">→</td>
-        <td class="dest"><span class="folder">${esc(i.dest_folder)}/</span>${esc(i.dest_name)}</td>
-        <td>${esc(i.genre)}</td><td class="reason">${esc(i.rekordbox)}</td></tr>`).join("")}</tbody></table>` : "";
-    $("preview").innerHTML = `<section class="panel group" id="previewPanel"><h2>Preview <span class="n">${p.count}</span>
-        <span class="note">${esc(p.message)}</span></h2>${probs}${table}
-        <div class="row" style="margin-top:14px"><button disabled title="${esc(p.apply.message)}">File ${plural(p.count, "track")}</button>
-        <span class="muted">${esc(p.apply.message)}</span></div></section>`;
-    if (scroll) $("previewPanel").scrollIntoView({ behavior: "smooth", block: "start" });
-  }
+  shownPreview = p;
+  const probs = p.problems.length ? `<div class="banner warm"><div>${p.problems.map(esc).join("<br>")}</div></div>` : "";
+  const table = p.items.length ? `<table><thead><tr><th>From</th><th style="width:28px"></th><th>To</th>
+      <th style="width:120px">Genre</th><th style="width:270px">Rekordbox</th></tr></thead><tbody>${p.items.map((i) => `<tr>
+      <td class="path">${esc(i.src_name)}</td><td class="arrow">→</td>
+      <td class="dest"><span class="folder">${esc(i.dest_folder)}/</span>${esc(i.dest_name)}</td>
+      <td>${esc(i.genre)}</td><td class="reason">${esc(i.rekordbox)}</td></tr>`).join("")}</tbody></table>` : "";
+  $("preview").innerHTML = `<section class="panel group" id="previewPanel"><h2>Preview <span class="n">${p.count}</span>
+      <span class="note">${esc(p.message)}</span></h2>${probs}${table}
+      <div id="applyBar">${applyBar(p)}</div>
+      <div class="faint" style="margin-top:8px">Each track is copied into your library and checked; then its original goes to the holding folder (never deleted). Filing can be undone.</div></section>`;
+  wireApply();
+  if (scroll) $("previewPanel").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function wireApply() {
+  if ($("applyBtn")) $("applyBtn").onclick = applyPreview;
+  if ($("checkAgain")) $("checkAgain").onclick = checkAgain;
+}
+
+async function checkAgain() {
+  try {
+    const g = await api("/api/rekordbox/guard");
+    const p = shownPreview;
+    p.apply.guard = g;
+    p.apply.enabled = p.count > 0 && g.ok;
+    $("applyBar").innerHTML = applyBar(p);
+    wireApply();
+    say(g.ok ? "ok" : "warm", g.ok ? "Rekordbox is closed now: you can file." : "Rekordbox is still not ready: see the reasons below the preview.");
+  } catch (e) { say("bad", e.message); }
+}
+
+async function applyPreview() {
+  const p = shownPreview;
+  if (!p || !confirm(`File ${plural(p.count, "track")} into your library? Each original goes to the holding folder; nothing is deleted, and you can undo it.`)) return;
+  say("", "");
+  try { await post("/api/newmusic/apply", { preview_id: p.id }); clearPreview(); watchJob(); }
+  catch (e) { say("bad", e.message); }
+}
+
+// --- the result of a filing (N7) ----------------------------------------------------------------
+function showResult(r) {
+  if (!r) { $("result").innerHTML = ""; return; }
+  const kind = r.ok ? "ok" : r.partial ? "bad" : "warm";
+  const head = r.ok ? r.headline : r.message;
+  const folders = (r.folders || []).length ? `<ul class="plain">${r.folders.map((f) =>
+      `<li><b>${f.count}</b> into <span class="mono">${esc(f.folder)}</span></li>`).join("")}</ul>` : "";
+  const files = (r.files || []).length ? `<details><summary class="muted">Show each track</summary><table><thead><tr><th>Track</th><th>Filed as</th></tr></thead><tbody>${
+      r.files.map((f) => `<tr><td>${esc(f.name)}</td><td class="dest"><span class="folder">${esc(f.dest_folder)}/</span>${esc(f.dest_name)}</td></tr>`).join("")}</tbody></table></details>` : "";
+  const lines = [...(r.originals || []), r.rekordbox, ...(r.reasons || []), ...(r.notes || [])].filter(Boolean)
+    .map((x) => `<div class="reason">${esc(x)}</div>`).join("");
+  const left = r.left_alone_count ? `<details><summary class="muted">Left alone: ${plural(r.left_alone_count, "file")}, with the reason</summary>
+      <table><thead><tr><th>File</th><th>Why</th></tr></thead><tbody>${r.left_alone.map((x) =>
+        `<tr><td>${esc(x.name)}</td><td class="reason">${esc(x.why)}</td></tr>`).join("")}</tbody></table>${
+        r.left_alone_count > r.left_alone.length ? `<div class="faint">and ${r.left_alone_count - r.left_alone.length} more</div>` : ""}</details>` : "";
+  const undo = r.run_id && r.undo ? `<button class="secondary" id="undoFiling">Undo this filing</button>` : "";
+  $("result").innerHTML = `<section class="panel group" id="resultPanel"><h2>${r.ok ? "Filed" : "Not filed"}
+      <span class="note">${esc(when(r.finished))}</span></h2>
+      <div class="banner ${kind}" style="margin:0 0 10px">${esc(head)}</div>${folders}${lines}${files}${left}
+      <div class="row" style="margin-top:12px">${undo}<span class="spacer"></span>${r.run_id ? `<span class="faint mono">${esc(r.run_id)}</span>` : ""}</div></section>`;
+  if ($("undoFiling")) $("undoFiling").onclick = () => undoFiling(r.run_id);
+}
+
+async function undoFiling(runId) {
+  if (!confirm("Undo this filing? The originals go back where they were and the library copies go to the run's undone folder. Nothing is deleted.")) return;
+  try {
+    const r = await post("/api/window/undo", { run_id: runId });
+    say("ok", [r.message, ...(r.notes || [])].join(" "));
+    $("result").innerHTML = "";
+  } catch (e) { say("bad", e.message); }
+  watchJob();
 }
 
 // --- the scan job ------------------------------------------------------------------------------
@@ -246,6 +319,7 @@ function jobStrip(j) {
   $("job").innerHTML = `<div class="panel"><div class="row"><b>${esc(j.title)}</b>
       <span class="muted">${esc(p.label)}${p.total ? ` · ${p.done} of ${p.total}` : ""}</span><span class="spacer"></span>
       ${j.cancellable ? `<button class="secondary small" id="jobCancel" ${j.cancel_asked ? "disabled" : ""}>${j.cancel_asked ? "Stopping…" : "Cancel"}</button>` : ""}</div>
+      ${!j.cancellable && j.kind === "file-new-music" ? '<div class="muted" style="margin-top:6px">Filing cannot be stopped once it has started changing things. It finishes by itself, and you can undo it afterwards.</div>' : ""}
       <div class="bar" style="margin-top:10px"><span style="width:${pct}%"></span></div></div>`;
   if ($("jobCancel")) $("jobCancel").onclick = async () => {
     try { await api(`/api/jobs/${j.id}/cancel`, { method: "POST" }); } catch (e) { say("bad", e.message); }
@@ -258,6 +332,7 @@ async function watchJob() {
   try {
     const { job } = await api("/api/jobs/current");
     if (jobStrip(job)) { if ($("scanBtn")) $("scanBtn").disabled = true; poll = setTimeout(watchJob, 400); return; }
+    if (job && job.kind === "file-new-music" && job.state === "failed") say("bad", `Filing stopped: ${job.error}`);
     if (job && job.kind === "scan-new-music") {
       if (job.state === "failed") say("bad", `The scan stopped: ${job.error}`);
       if (job.state === "cancelled") say("warm", "Scan cancelled. Nothing was changed.");
@@ -274,7 +349,7 @@ async function startScan() {
 
 async function load() {
   try { page = await api("/api/newmusic"); } catch (e) { say("bad", e.message); return; }
-  topPanel(); genresNote(); groups();
+  topPanel(); genresNote(); groups(); showResult(page.result);
   // A preview built before (and still current) is shown again, above the groups.
   if (page.preview) showPreview(page.preview, false);
 }

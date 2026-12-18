@@ -369,7 +369,7 @@ def test_preview_lines_and_apply_waits(tmp_path, home, lib, live):
     assert by["new.mp3"]["rekordbox"] == "New to Rekordbox: will be added and put in House."
     assert by["new.mp3"]["dest"] == str(lib / "House" / "Ana Sol - Brand New.mp3")
     assert by["Rio Lane - Harbour.mp3"]["rekordbox"] == "Already in your Collection: its entry will follow the file."
-    assert p["apply"] == {"enabled": False, "message": "Filing arrives with the next update."}
+    assert p["apply"]["enabled"] and p["apply"]["guard"]["ok"] and p["apply"]["guard"]["found"]
     assert ctx.newmusic_preview["id"] == p["id"] and len(ctx.newmusic_preview["items"]) == 2
     assert client.get("/api/newmusic").json()["preview"] == p  # a reopened page shows it again
     client.post(f"/api/newmusic/rows/{rows['untick.mp3']['id']}/tick", json={"ticked": False})
@@ -491,7 +491,8 @@ def test_home_card_shows_the_last_scan_and_the_page_is_in_the_navigation(tmp_pat
     assert '["new", "/newmusic.html"' in nav
     page = client.get("/newmusic.html").text
     assert '<nav class="tabs" id="nav" data-active="new">' in page and "https://" not in page
-    for words in ("Filing arrives with the next update", "Scan", "left alone", "/api/newmusic/preview"):
+    for words in ("/api/newmusic/apply", "Check again", "Scan", "left alone", "/api/newmusic/preview",
+                  "cannot be stopped once it has started"):
         assert words in page, words
     home_page = client.get("/home.html").text
     assert "newCard(home.new_music" in home_page and "nm.counts" in home_page
