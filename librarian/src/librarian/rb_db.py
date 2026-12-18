@@ -87,6 +87,12 @@ POST_SWAP_WARNING = ("Rekordbox started while the library was being updated. Qui
                      "it checks that the changes are in the library.")
 
 
+PROGRAMS_UNREADABLE = ("The librarian could not see which programs are running just now, so it cannot tell whether "
+                       "Rekordbox is still running. Quit Rekordbox if it is open, wait a moment and try again.")
+HOLDERS_UNREADABLE = ("The librarian could not see which programs have files open just now, so it cannot tell "
+                      "whether another program has your Rekordbox library open. Wait a moment and try again.")
+
+
 class RbRefused(RbError):
     """A guard check refused the write before anything changed (W4)."""
 
@@ -362,7 +368,11 @@ def live_refusals(live_db: Path, probes: Probes, *, backup_dir: Path | None = No
     if _OPEN_RB:
         out.append(RbRefused("own-reader", "The librarian itself still has a library copy open. "
                              "Close other librarian windows and try again."))
-    procs = probes.processes()
+    try:  # probes never crash and never pass by accident: a list that cannot be read refuses
+        procs = probes.processes()
+    except Exception:  # noqa: BLE001
+        procs = None
+        out.append(RbRefused("running", PROGRAMS_UNREADABLE))
     if procs:
         hint = ""
         if all(p.lower() != "rekordbox" for p in procs):
@@ -371,7 +381,11 @@ def live_refusals(live_db: Path, probes: Probes, *, backup_dir: Path | None = No
         out.append(RbRefused("running", f"Rekordbox is still running ({', '.join(sorted(set(procs)))}). "
                              f"Quit Rekordbox and try again.{hint}"))
     side = [live_db.with_name(live_db.name + s) for s in ("", "-wal", "-shm")]
-    held = probes.holders(side)
+    try:
+        held = probes.holders(side)
+    except Exception:  # noqa: BLE001
+        held = None
+        out.append(RbRefused("held", HOLDERS_UNREADABLE))
     if held:
         out.append(RbRefused("held", f"Another program has your Rekordbox library open "
                              f"({', '.join(held)}). Close it and try again."))
