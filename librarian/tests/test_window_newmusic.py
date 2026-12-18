@@ -405,7 +405,7 @@ def test_library_away_refuses_scan_and_preview_and_makes_nothing(tmp_path, home)
     client, _ = _client(tmp_path, library=away, home=home)
     d = client.get("/api/newmusic").json()
     assert d["state"] == "away" and d["message"] == PLUG_IN and d["scan"] is None
-    for path in ("/api/newmusic/scan", "/api/newmusic/preview", "/api/library/index"):
+    for path in ("/api/newmusic/scan", "/api/newmusic/preview"):
         r = client.post(path)
         assert r.status_code == 409 and r.json()["detail"] == PLUG_IN, path
     r = client.post("/api/newmusic/rows/r1/genre", json={"genre": "House"})
@@ -462,7 +462,9 @@ def test_index_job_and_scan_job_cancel(tmp_path, home, lib, live):
     for i in range(40):
         mp3(home / "Downloads" / f"Ana Sol - Song {i:02}.mp3", 100 + i, artist="Ana Sol", title=f"Song {i}")
     client, ctx = _client(tmp_path, library=lib, live=live, home=home)
-    j = _wait(client, client.post("/api/library/index").json()["id"])
+    from librarian.window.nm_routes import index_job  # its route is closed in the app (G15): Scan reads the library
+
+    j = _wait(client, ctx.jobs.start("index-library", "Read your library", index_job(ctx)).id)
     assert j["state"] == "done" and j["result"]["tracks"] == 7 and j["result"]["in_collection"] == 1
     slow = ctx.cache().reader
     ctx.cache().reader = lambda p: (time.sleep(0.03), slow(p))[1]

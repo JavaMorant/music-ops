@@ -14,8 +14,8 @@ from . import history as H
 from .olddoors import close_old_door
 from .rbfacts import NONE, READY
 
-PULSE_CLOSED = ("The old Pulse page has closed: it read USB sticks and wrote files outside the app. Your play "
-                "history is on the History page now, read from Rekordbox.")
+PULSE_CLOSED = ("The old Pulse page has closed because it read USB sticks and wrote files outside the app: your "
+                "play history is on the History page now, read from Rekordbox.")
 NO_PLAYS = ("Your play history could not be read from Rekordbox just now. Press Refresh on the Home page, "
             "then open History again.")
 NO_SESSIONS = ("Rekordbox has no play history yet. A session appears here after Rekordbox reads the history "

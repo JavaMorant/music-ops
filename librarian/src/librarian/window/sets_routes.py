@@ -21,8 +21,8 @@ from .jobs import JobBusy
 from .olddoors import close_old_door
 from .playfacts import fold_title
 
-SETPLAN_CLOSED = ("The old set builder has closed: it read your files' tags and your USB sticks and saved its "
-                  "plans outside the app. Sets are made on the Sets page now, from what Rekordbox knows.")
+SETPLAN_CLOSED = ("The old set builder has closed because it read your files' tags and your USB sticks and saved "
+                  "its plans outside the app: sets are made on the Sets page now, from what Rekordbox knows.")
 SEARCH_LIMIT = 25
 MUST_MAX = 30
 

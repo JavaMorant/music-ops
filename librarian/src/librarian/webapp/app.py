@@ -16,7 +16,6 @@ from uuid import uuid4
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
-from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .. import ai
@@ -179,9 +178,14 @@ def _cache_and_serialize(st: AppState, plan, mode: str, report_md):
 
 
 def create_app(config: AppConfig, window=None) -> FastAPI:
-    """``window`` is the window's context (``librarian app``); without one (``serve``
-    and the tests) a context is made from ``config`` that saves nothing."""
+    """``window`` is the window's context (``librarian app``): that app serves the six
+    pages and the routes they call, and every old page and other route is closed (G15).
+    Without one (the old pages' tests) a context is made from ``config`` that saves
+    nothing, and the old routes stay open behind their first-run latch."""
+    from ..window import olddoors
     from ..window import routes as window_routes
+
+    the_window_app = window is not None
 
     # No /docs or /openapi.json: Swagger loads its page from a CDN (rule: nothing
     # from the internet), and the window does not need them.
@@ -808,9 +812,11 @@ def create_app(config: AppConfig, window=None) -> FastAPI:
                                  headers={"Content-Disposition": f'attachment; filename="{plan_id}.rekordbox.xml"'})
 
     window_routes.install(app, window)  # Home, Runs, jobs, the guard (before the static pages)
+    if the_window_app:
+        olddoors.close_the_old_pages(app)  # G15: only the six pages and the routes they call
 
     if WEB_DIR.is_dir():
-        app.mount("/", StaticFiles(directory=str(WEB_DIR), html=True), name="web")
+        app.mount("/", olddoors.static_pages(app, WEB_DIR), name="web")
 
     return app
 

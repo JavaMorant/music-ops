@@ -23,36 +23,25 @@ from librarian import rb_db
 from librarian.paths import db_runs_dir
 from librarian.webapp.app import create_app
 from librarian.webapp.state import AppConfig
-from librarian.window import filing
+from librarian.window import filing, olddoors
 from librarian.window import settings as st
 from librarian.window.routes import WindowContext
 
 LATCH = ("Changes are switched off until the first supervised run has been done. Previews work as normal.")
 SRC = Path(__file__).resolve().parents[1] / "src" / "librarian"
 
-# Every route that can change a file of his or Rekordbox. Each must refuse while the latch
-# is off. A new route that changes things goes here (and asks the shared status).
+# Every route of the app as `librarian app` starts it that can change a file of his or Rekordbox.
+# Each must refuse while the latch is off. A new route that changes things goes here (and asks
+# the shared status).
 CHANGES = {
     "/api/newmusic/apply": "files new music and clears copies he already has (moves files, writes Rekordbox)",
     "/api/duplicates/apply": "sets copies aside (moves files, writes Rekordbox)",
-    "/api/apply": "the old plan table's Apply (moves and renames library files)",
-    "/api/dedupe/apply": "the old duplicates page's Apply (moves library files)",
-    "/api/inbox/upload": "puts uploaded music files into the library's Inbox",
     "/api/sets/{draft_id}/write": "writes a set into Rekordbox as a playlist (S7)",
 }
-# Every other route that is not a plain read, and why it changes no file of his and not Rekordbox.
+# Every other route of that app that is not a plain read, and why it changes no file of his and
+# not Rekordbox. (Its closed doors answer 410 with a sentence and change nothing: test_window_doors.)
 OTHERS = {
-    "/api/root": "chooses the working folder (the settings only)",
-    "/api/plan": "builds a plan to review (a preview)",
-    "/api/organize": "builds a plan to review (a preview)",
-    "/api/undo": "Undo is not latched (G14)",
-    "/api/organise": "writes plans to review into an organise-run folder; moves nothing",
-    # The old Pulse page and set builder are closed in the window (P3): their routes are taken out
-    # of the app and every address under them answers 410 with one sentence.
-    "/api/pulse": "the old Pulse routes, closed: 410 (P3)",
-    "/api/pulse/{rest:path}": "the old Pulse routes, closed: 410 (P3)",
-    "/api/setplan": "the old set builder's routes, closed: 410 (P3)",
-    "/api/setplan/{rest:path}": "the old set builder's routes, closed: 410 (P3)",
+    "/api/root": "chooses the library folder (the settings only; Home's folder picker)",
     # Sets (S3 to S6, S8): the app's own draft notes under Application Support; set proposals work (G14)
     "/api/sets": "starts a draft set (the app's own note)",
     "/api/sets/{draft_id}": "changes a draft set's inputs (the app's own note)",
@@ -60,10 +49,8 @@ OTHERS = {
     "/api/sets/{draft_id}/places/{place}/swap": "a change to the draft on the page",
     "/api/sets/{draft_id}/places/{place}/lock": "a change to the draft on the page",
     "/api/sets/{draft_id}/places/{place}/remove": "a change to the draft on the page",
-    "/api/settings/library": "chooses the library folder (the settings only)",
     "/api/rekordbox/refresh": "reads Rekordbox again (a snapshot)",
     "/api/library/check": "counts the library's files",
-    "/api/library/index": "reads the library's files",
     "/api/jobs/{job_id}/cancel": "cancels a job between files",
     "/api/window/undo": "Undo is not latched (G14)",
     "/api/quit": "stops the app",
@@ -79,10 +66,27 @@ OTHERS = {
     "/api/duplicates/pairs/{pair_id}/tick": "a tick on the page",
     "/api/duplicates/preview": "a preview",
 }
+# The old app (create_app with no window: only the old pages' tests build it; no command starts
+# it, G15a) keeps the latch on its own routes as a second lock.
+OLD_CHANGES = {
+    "/api/apply": "the old plan table's Apply (moves and renames library files)",
+    "/api/dedupe/apply": "the old duplicates page's Apply (moves library files)",
+    "/api/inbox/upload": "puts uploaded music files into the library's Inbox",
+}
+OLD_OTHERS = {
+    "/api/plan": "builds a plan to review (a preview)",
+    "/api/organize": "builds a plan to review (a preview)",
+    "/api/undo": "Undo is not latched (G14)",
+    "/api/organise": "writes plans to review into an organise-run folder; moves nothing",
+    "/api/settings/library": "chooses the library folder (the settings only)",
+    "/api/library/index": "reads the library's files",
+}
 
 
 def _changing_routes(app) -> set[str]:
-    return {r.path for r in app.routes if isinstance(r, APIRoute) and r.methods & {"POST", "PUT", "PATCH", "DELETE"}}
+    """Every open route that is not a plain read (a closed door answers 410 to every method)."""
+    return {r.path for r in app.routes if isinstance(r, APIRoute) and r.methods & {"POST", "PUT", "PATCH", "DELETE"}
+            and olddoors.closed_sentence(r) is None}
 
 
 def _tree(root: Path) -> dict:
@@ -146,13 +150,27 @@ def test_every_route_that_can_change_a_file_or_rekordbox_refuses_while_the_latch
     assert client.get("/api/jobs/current").json()["job"] is None
 
 
-def test_the_old_pages_ask_the_latch_from_the_settings_file_of_the_home(tmp_path, monkeypatch, lib):
-    """``librarian serve`` (no window): the latch is read from the settings file, as in the app."""
+def test_the_old_app_keeps_the_latch_on_every_route_that_can_change_a_file(tmp_path, monkeypatch, home, lib, live):
+    """A second lock: the old app (create_app with no window, as the old pages' tests build it)
+    lists every route that is not a plain read, and each that can change a file refuses while
+    the latch is off, reading it from the settings file of the home, as the app does."""
     fake_home = tmp_path / "servehome"
     monkeypatch.setenv("HOME", str(fake_home))
     cfg = AppConfig(library_root=lib, runs_dir=tmp_path / "runs", allowed_root_bases=[tmp_path])
-    r = TestClient(create_app(cfg), base_url=LOCAL).post("/api/apply", json={"plan_id": "x", "keep_ids": []})
-    assert r.status_code == 409 and r.json()["detail"] == LATCH
+    client = TestClient(create_app(cfg), base_url=LOCAL)
+    found = _changing_routes(client.app)
+    listed = set(CHANGES) | set(OTHERS) | set(OLD_CHANGES) | set(OLD_OTHERS)
+    assert not set(OLD_CHANGES) & set(OLD_OTHERS) and not (set(OLD_CHANGES) | set(OLD_OTHERS)) & set(OTHERS)
+    assert found == listed, (f"routes not listed: {sorted(found - listed)}; listed but gone: {sorted(listed - found)}")
+    files, downloads = _tree(tmp_path / "Music"), _tree(home / "Downloads")
+    for path in sorted(set(CHANGES) | set(OLD_CHANGES)):
+        if path == "/api/inbox/upload":
+            r = client.post(path, files={"files": ("Kaya Mo - Up.mp3", b"\xff\xe3" + bytes(400), "audio/mpeg")})
+        else:
+            r = client.post(path, json={})
+        assert r.status_code == 409 and r.json()["detail"] == LATCH, (path, r.status_code, r.text)
+    assert _tree(tmp_path / "Music") == files and _tree(home / "Downloads") == downloads
+    assert not (tmp_path / "runs").exists() and not (lib / "Inbox").exists()
     st.settings_path(fake_home).parent.mkdir(parents=True)
     st.settings_path(fake_home).write_text(json.dumps({"first_run_passed": True}))
     r = TestClient(create_app(cfg), base_url=LOCAL).post("/api/apply", json={"plan_id": "x", "keep_ids": []})
@@ -250,7 +268,7 @@ def test_saving_any_setting_through_its_route_keeps_the_latch_passed(tmp_path, h
     assert ctx.settings.first_run_passed is True
     other = home / "Other Library"
     (other / "House").mkdir(parents=True)
-    assert client.post("/api/settings/library", json={"path": str(other)}).status_code == 200
+    assert client.post("/api/root", json={"path": str(other)}).status_code == 200  # Home's folder picker
     assert _saved(home)["first_run_passed"] is True and _saved(home)["library"] == str(other)
     assert client.post("/api/root", json={"path": str(lib)}).status_code == 200
     assert _saved(home)["first_run_passed"] is True
@@ -271,7 +289,7 @@ def test_saving_any_setting_through_its_route_keeps_the_latch_passed(tmp_path, h
 def test_a_request_that_carries_the_latch_changes_nothing(tmp_path, home, lib, live, extra):
     client, ctx = _app_home(tmp_path, home, lib, live, passed=False)
     for path, body in (("/api/settings/library", {"path": str(lib), **extra}), ("/api/root", {"path": str(lib), **extra})):
-        client.post(path, json=body)
+        client.post(path, json=body)  # the first is closed in the app (G15): 410
         assert _saved(home)["first_run_passed"] is False and ctx.settings.first_run_passed is False, path
     mp3(home / "Downloads" / "Zed Ono - Tag.mp3", 200, artist="Zed Ono", title="Tag", genre="Afro Tech")
     _scan(client)
@@ -279,7 +297,7 @@ def test_a_request_that_carries_the_latch_changes_nothing(tmp_path, home, lib, l
     r = client.post(f"/api/newmusic/rows/{row['id']}/genre", json={"genre": "House", "remember": True, **extra})
     assert r.status_code == 200 and _saved(home)["aliases"], r.text
     assert _saved(home)["first_run_passed"] is False and ctx.settings.first_run_passed is False
-    assert client.get("/api/settings").json()["first_run_passed"] is False
+    assert st.load(home).first_run_passed is False
     assert client.get("/api/home").json()["changes_off"] == LATCH
 
 

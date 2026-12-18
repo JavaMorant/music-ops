@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 
 import pytest
+from fastapi.encoders import jsonable_encoder
 from fastapi.testclient import TestClient
 from rb_testdb import (  # noqa: F401  (_remove_scratch_folders is an autouse fixture)
     _remove_scratch_folders,
@@ -39,6 +40,20 @@ def _client(tmp_path: Path, *, library: Path | None, live: Path | None = None, p
     lib = library or tmp_path / "unset"
     cfg = AppConfig(library_root=lib, runs_dir=db_runs_dir(lib), allowed_root_bases=[home, tmp_path])
     return TestClient(create_app(cfg, window=ctx), base_url=LOCAL), ctx
+
+
+def _old_client(tmp_path: Path, *, library: Path | None, live: Path | None = None, ctx=None,
+                home: Path | None = None):
+    """The old app (``create_app`` with no window, as the old pages' tests build it; no command
+    starts it any more: G15, G15a). Its old doors (G7) ask ``app.state.window``: here a context
+    made like ``_client``'s, so they see the test's Rekordbox and the latch is on."""
+    if ctx is None:
+        _, ctx = _client(tmp_path, library=library, live=live, home=home)
+    lib = library or tmp_path / "unset"
+    cfg = AppConfig(library_root=lib, runs_dir=db_runs_dir(lib), allowed_root_bases=[ctx.home, tmp_path])
+    app = create_app(cfg)
+    app.state.window = ctx
+    return TestClient(app, base_url=LOCAL), ctx
 
 
 @pytest.fixture
@@ -131,7 +146,7 @@ def test_library_not_plugged_in(tmp_path):
     assert r.status_code == 409 and r.json()["detail"] == PLUG_IN
     runs = client.get("/api/window/runs").json()
     assert runs["state"] == "away" and runs["message"] == PLUG_IN
-    assert client.get("/api/rekordbox").status_code == 200  # nothing errors
+    assert client.get("/api/rekordbox/guard").status_code == 200  # nothing errors
     assert not away.exists()  # nothing made a folder where the drive should be
 
 
@@ -140,12 +155,12 @@ def test_library_unset_asks_and_choosing_saves_settings(tmp_path, lib):
     client, ctx = _client(tmp_path, library=None, home=home, persist=True)
     h = client.get("/api/home").json()
     assert h["library"]["state"] == "unset" and "Choose the folder" in h["library"]["message"]
-    r = client.post("/api/settings/library", json={"path": str(lib)})
-    assert r.status_code == 200 and r.json()["library"] == str(lib)
+    r = client.post("/api/root", json={"path": str(lib)})  # Home's folder picker (workspace.js)
+    assert r.status_code == 200 and r.json()["library_root"] == str(lib)
     assert json.loads(st.settings_path(home).read_text())["library"] == str(lib)
-    assert client.get("/api/config").json()["library_root"] == str(lib)
-    assert client.post("/api/settings/library", json={"path": "/etc"}).status_code == 403
-    assert "not a folder" in client.post("/api/settings/library", json={"path": str(tmp_path / "no")}).json()["detail"]
+    assert client.app.state.librarian.config.library_root == lib and ctx.library == lib
+    assert client.post("/api/root", json={"path": "/etc"}).status_code == 403
+    assert "not a folder" in client.post("/api/root", json={"path": str(tmp_path / "no")}).json()["detail"]
 
 
 # --- G7: the guard's status, and the old doors ---------------------------------------------------
@@ -159,7 +174,7 @@ def test_guard_route_shows_the_writers_guard(tmp_path, lib, live):
 
 
 def test_old_apply_refuses_to_move_a_file_rekordbox_knows(tmp_path, lib, live):
-    client, _ = _client(tmp_path, library=lib, live=live)
+    client, _ = _old_client(tmp_path, library=lib, live=live)
     plan = client.post("/api/plan", json={"mode": "cleanup", "organize_by_genre": False}).json()
     junk = [a for a in plan["actions"] if "spotdown" in a["src"]]
     assert junk, plan
@@ -185,7 +200,7 @@ def test_old_door_allows_a_plan_that_updates_rekordbox_or_unknown_files(tmp_path
 def test_old_dedupe_apply_refuses_a_rekordbox_known_copy(tmp_path, monkeypatch, lib, live):
     from librarian import dedupe
 
-    client, _ = _client(tmp_path, library=lib, live=live)
+    client, _ = _old_client(tmp_path, library=lib, live=live)
     keep, drop = lib / "House" / "Chammak Challo_spotdown.org.mp3", lib / "House" / "Artist - Known.mp3"
     monkeypatch.setattr(dedupe, "rekordbox_playlists_by_path", lambda *a, **k: {})
     monkeypatch.setattr(dedupe, "analyze", lambda root, pl_map=None: {"groups": []})
@@ -196,9 +211,17 @@ def test_old_dedupe_apply_refuses_a_rekordbox_known_copy(tmp_path, monkeypatch, 
 
 
 # --- G5: jobs ------------------------------------------------------------------------------
+def _job(client, job_id) -> dict:
+    """A job as the pages see it. (GET /api/jobs/{id} is closed in the app, G15: the pages
+    follow /api/jobs/current.) Read from the app's own job runner."""
+    j = client.app.state.window.jobs.get(job_id)
+    assert j is not None, f"no job {job_id}"
+    return jsonable_encoder(j.to_dict())
+
+
 def _wait(client, job_id, states=("done", "failed", "cancelled")):
     for _ in range(300):
-        j = client.get(f"/api/jobs/{job_id}").json()
+        j = _job(client, job_id)
         if j["state"] in states:
             return j
         time.sleep(0.02)
@@ -232,8 +255,8 @@ def test_check_library_job_progress_cancel_and_reattach(tmp_path, lib, monkeypat
     j = _wait(client, j["id"])
     assert j["state"] == "cancelled" and j["progress"]["done"] < 32
     assert client.post(f"/api/jobs/{j['id']}/cancel").status_code == 409
-    assert client.get("/api/jobs/nope").status_code == 404
-    assert [x["id"] for x in client.get("/api/jobs").json()["jobs"]] == [j["id"]]
+    assert client.post("/api/jobs/nope/cancel").status_code == 409
+    assert [x.id for x in ctx.jobs.list()] == [j["id"]]
 
     monkeypatch.setattr(routes, "is_cloud_only", lambda p: p.name == "t03.mp3")
     j2 = _wait(client, client.post("/api/library/check").json()["id"])
@@ -348,9 +371,10 @@ def _counting_snapshot(ctx, *, fail: bool):
 
 def test_old_door_refuses_when_rekordbox_could_not_be_read(tmp_path, lib, live):
     """MF1: unknown facts must refuse, not allow (the guard failed open)."""
-    client, ctx = _client(tmp_path, library=lib, live=live)
+    window, ctx = _client(tmp_path, library=lib, live=live)
+    client, _ = _old_client(tmp_path, library=lib, ctx=ctx)
     calls = _counting_snapshot(ctx, fail=True)
-    h = client.get("/api/home").json()
+    h = window.get("/api/home").json()
     assert h["rekordbox"]["state"] == "failed"
     plan = client.post("/api/plan", json={"mode": "cleanup", "organize_by_genre": False}).json()
     junk = [a for a in plan["actions"] if "spotdown" in a["src"]]
@@ -382,11 +406,14 @@ def test_old_door_sees_through_a_symlinked_library(tmp_path, lib, live):
     """MF2: a library chosen through a link must not turn the guard off."""
     link = tmp_path / "MyLib"
     link.symlink_to(lib)
-    client, ctx = _client(tmp_path, library=lib, live=live, home=tmp_path)
-    r = client.post("/api/root", json={"path": str(link)})
+    window, ctx = _client(tmp_path, library=lib, live=live, home=tmp_path)
+    r = window.post("/api/root", json={"path": str(link)})
     assert r.status_code == 200
-    assert client.get("/api/config").json()["library_root"] == str(lib)  # the real folder is kept
+    assert window.app.state.librarian.config.library_root == lib  # the real folder is kept
     assert ctx.library == lib
+    client, _ = _old_client(tmp_path, library=lib, ctx=ctx)
+    assert client.post("/api/root", json={"path": str(link)}).status_code == 200
+    assert client.get("/api/config").json()["library_root"] == str(lib)
     plan = client.post("/api/plan", json={"mode": "cleanup", "organize_by_genre": False}).json()
     junk = [a for a in plan["actions"] if "spotdown" in a["src"]]
     r = client.post("/api/apply", json={"plan_id": plan["plan_id"], "keep_ids": [junk[0]["id"]]})
@@ -396,8 +423,6 @@ def test_old_door_sees_through_a_symlinked_library(tmp_path, lib, live):
     via = link / "House" / "Artist - Known.mp3"
     move = Action(kind="move", src=via, dest=link / "O" / via.name, reason="t")
     assert old_door_refusal(ctx, Plan(library_root=link, actions=[move])) is not None
-    r = client.post("/api/settings/library", json={"path": str(link)})
-    assert r.status_code == 200 and r.json()["library"] == str(lib)
 
 
 def test_window_undo_refuses_when_rekordbox_learned_the_new_place(tmp_path, lib, live):
@@ -415,8 +440,9 @@ def test_window_undo_refuses_when_rekordbox_learned_the_new_place(tmp_path, lib,
     d = r.json()["detail"]
     assert "Rekordbox now knows 1 of the files" in d and "nothing was changed" in d
     assert dest.exists() and not a.exists()
-    # the old History door refuses too
-    r = client.post("/api/undo", json={"run_id": j.run_id})
+    # the old History door refuses too (in the old app: the window closes it, G15)
+    old, _ = _old_client(tmp_path, library=lib, ctx=ctx)
+    r = old.post("/api/undo", json={"run_id": j.run_id})
     assert r.status_code == 409 and "Rekordbox now knows" in r.json()["detail"]
     assert dest.exists()
 
@@ -439,7 +465,7 @@ def test_nothing_is_created_where_the_drive_should_be(tmp_path):
     builder is closed: see test_window_sets_routes)."""
     drive = tmp_path / "Volumes-SSD"
     away = drive / "Library"  # never created
-    client, _ = _client(tmp_path, library=away)
+    client, _ = _old_client(tmp_path, library=away)
     for path, body in (("/api/plan", {"mode": "cleanup"}), ("/api/organise", {})):
         r = client.post(path, json=body)
         assert r.status_code == 409 and r.json()["detail"].startswith(PLUG_IN), (path, r.text)
@@ -476,7 +502,7 @@ def test_choosing_another_library_forgets_the_old_check(tmp_path, lib):
     ctx.library_check = {"tracks": 2, "cloud_only": 0, "cloud_files": [], "checked_at": 1.0}
     other = tmp_path / "Other"
     other.mkdir()
-    assert client.post("/api/settings/library", json={"path": str(other)}).status_code == 200
+    assert client.post("/api/root", json={"path": str(other)}).status_code == 200
     assert client.get("/api/home").json()["library"]["check"] is None
     ctx.library_check = {"tracks": 2}
     assert client.post("/api/root", json={"path": str(lib)}).status_code == 200
