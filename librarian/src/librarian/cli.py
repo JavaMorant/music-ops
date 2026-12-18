@@ -594,6 +594,19 @@ def inbox(
     typer.echo(f"Review both, then:  librarian apply {out}")
 
 
+def _plain_failure(exc: BaseException, look: str) -> str | None:
+    """A drive that dropped out, or a database error, as a sentence that says what to do
+    (``look`` is the command that settles and lists the runs). None for anything else."""
+    if isinstance(exc, OSError):
+        return (f"The drive that holds the library dropped out, or a file on it could not be reached "
+                f"({exc}). Reconnect it, then run  {look}  : it settles any unfinished run before it "
+                "lists them. Do not open Rekordbox meanwhile.")
+    if any(c.__name__ == "DatabaseError" for c in type(exc).__mro__):
+        return (f"Rekordbox's library, or a copy of it, could not be read ({exc}). Quit Rekordbox, wait "
+                f"a minute, then run  {look}  to see where things stand.")
+    return None
+
+
 def _post_swap_line(library_root: Path) -> str:
     """W8's last step, as a named check rather than "check again"."""
     return ("Rekordbox started while the library was being updated. Quit Rekordbox without changing "
@@ -653,6 +666,14 @@ def apply(
     except EngineError as exc:
         typer.secho(f"Refused to apply (nothing changed): {exc}", fg="red", err=True)
         raise typer.Exit(1)
+    except Exception as exc:
+        look = (f"librarian runs --library {p.library_root}" if p.rekordbox_db
+                else f"librarian runs --runs-dir {rd}")
+        said = _plain_failure(exc, look)
+        if said is None:
+            raise
+        typer.secho(said, fg="red", err=True)
+        raise typer.Exit(1)
     done = sum(1 for a in journal.actions if a.status == DONE)
     retagged = sum(1 for t in journal.tag_edits if t.status == DONE)
     failed = sum(1 for t in journal.tag_edits if t.status != DONE)
@@ -702,6 +723,13 @@ def undo(
     except EngineError as exc:
         typer.secho(str(exc), fg="red", err=True)
         raise typer.Exit(1)
+    except Exception as exc:
+        look = f"librarian runs --library {library}" if library is not None else f"librarian runs --runs-dir {rd}"
+        said = _plain_failure(exc, look)
+        if said is None:
+            raise
+        typer.secho(said, fg="red", err=True)
+        raise typer.Exit(1)
     reverted = sum(1 for a in journal.actions if a.status == "reverted")
     retags = sum(1 for t in journal.tag_edits if t.status == "reverted")
     bits = []
@@ -731,17 +759,31 @@ def runs(
     library: Annotated[Optional[Path], typer.Option("--library", help="Library root of runs that updated Rekordbox: they live in <library>/../.librarian-runs, and unfinished ones are settled first")] = None,
 ) -> None:
     """List apply runs and their status."""
+    rd = db_runs_dir(library) if library is not None else _resolve_runs_dir(runs_dir, None)
+    look = f"librarian runs --library {library}" if library is not None else f"librarian runs --runs-dir {rd}"
+    try:
+        _list_runs(rd, library)
+    except Exception as exc:
+        said = _plain_failure(exc, look)
+        if said is None:
+            raise
+        typer.secho(said, fg="red", err=True)
+        raise typer.Exit(1)
+
+
+def _list_runs(rd: Path, library: Optional[Path]) -> None:
     if library is not None:
         from . import rb_run
 
-        rd = db_runs_dir(library)
+        if not rd.parent.is_dir():
+            typer.secho(f"The drive that holds the library ({rd.parent}) is not connected. Connect it "
+                        "and try again.", fg="red", err=True)
+            raise typer.Exit(1)
         try:
             for msg in rb_run.settle_unfinished(rd):  # W10, before they are shown
                 typer.secho(msg, fg="yellow")
         except EngineError as exc:
             typer.secho(str(exc), fg="red", err=True)
-    else:
-        rd = _resolve_runs_dir(runs_dir, None)
     broken: list = []
     journals = list_runs(rd, broken=broken)
     for b in broken:

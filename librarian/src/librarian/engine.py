@@ -462,12 +462,22 @@ def undo_run(run_id: str, runs_dir: Path, *, library_root: Path | None = None,
     if run_dir.resolve().parent != runs_dir.resolve():
         raise EngineError(f"invalid run id (escapes runs dir): {run_id!r}")
     if not (run_dir / "journal.json").exists():
+        if not runs_dir.parent.is_dir():
+            raise EngineError(f"The folder that holds the runs ({runs_dir.parent}) is not there: if it is "
+                              "on a drive, that drive is not connected. Connect it and try again; nothing "
+                              "was changed.")
         raise EngineError(f"no run found with id {run_id} under {runs_dir}")
 
     from . import rb_run
 
+    try:
+        peek = load_journal(run_dir)
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:  # (OSError: the drive itself)
+        raise EngineError(f"The journal of run {run_id} cannot be read ({run_dir / 'journal.json'}), so "
+                          "the librarian cannot undo it. Nothing was changed. The run's backups are in "
+                          f"{run_dir}.") from exc
     lock = contextlib.nullcontext()
-    if load_journal(run_dir).rekordbox_db is not None:
+    if peek.rekordbox_db is not None:
         try:
             live_db = rb_run.locate(rb_live)
         except EngineError:  # no library: nothing of Rekordbox's can be touched (settling says so)

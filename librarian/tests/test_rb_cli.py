@@ -229,3 +229,96 @@ def test_rekordbox_starting_at_the_swap_names_the_check_and_the_check_runs(live,
     started["now"] = False  # he quit Rekordbox
     r = runner.invoke(app, ["rekordbox-status", "--library", str(lib)])
     assert r.exit_code == 0 and "all of its changes are in the library" in r.output
+
+
+# --- gate step 2, should-fix 2: sentences, not tracebacks ----------------------------------------
+def _no_traceback(r) -> None:
+    assert r.exception is None or isinstance(r.exception, SystemExit), repr(r.exception)
+    assert "Traceback" not in r.output
+
+
+def test_a_drive_that_drops_out_during_apply_is_a_sentence(live, lib, plan_file, monkeypatch):
+    from librarian import engine
+
+    real_move, gone = engine._safe_move, {"now": False}
+
+    def move_then_drive_gone(src, dest):
+        real_move(src, dest)
+        gone["now"] = True
+        raise PermissionError(13, "Permission denied", str(lib))
+
+    real_write = engine.write_journal
+
+    def write(journal):
+        if gone["now"]:
+            raise PermissionError(13, "Permission denied", str(lib.parent))
+        real_write(journal)
+
+    monkeypatch.setattr(engine, "_safe_move", move_then_drive_gone)
+    monkeypatch.setattr(engine, "write_journal", write)
+    r = runner.invoke(app, ["apply", str(plan_file)])
+    _no_traceback(r)
+    assert r.exit_code == 1
+    assert "dropped out" in r.output and f"librarian runs --library {lib}" in r.output
+
+
+def test_a_drive_that_drops_out_during_undo_is_a_sentence(live, lib, plan_file, monkeypatch):
+    from librarian import engine
+
+    r = runner.invoke(app, ["apply", str(plan_file)])
+    assert r.exit_code == 0, r.output
+    run_id = next(p.name for p in db_runs_dir(lib).iterdir())
+
+    def drive_gone(*a, **k):
+        raise PermissionError(13, "Permission denied", str(lib))
+
+    monkeypatch.setattr(engine, "_safe_move", drive_gone)
+    monkeypatch.setattr(engine, "write_journal", drive_gone)
+    monkeypatch.setattr(rb_run, "write_journal", drive_gone)
+    r = runner.invoke(app, ["undo", run_id, "--library", str(lib)])
+    _no_traceback(r)
+    assert r.exit_code == 1
+    assert "dropped out" in r.output and f"librarian runs --library {lib}" in r.output
+
+
+def test_undo_of_a_run_whose_journal_cannot_be_read_is_a_sentence(live, lib):
+    bad = db_runs_dir(lib) / "20261217-000000-abcdef"
+    bad.mkdir(parents=True)
+    (bad / "journal.json").write_text("{")
+    r = runner.invoke(app, ["undo", bad.name, "--library", str(lib)])
+    _no_traceback(r)
+    assert r.exit_code == 1 and f"journal of run {bad.name} cannot be read" in r.output
+    assert "Nothing was changed" in r.output
+
+
+def test_runs_and_undo_say_the_drive_is_not_connected(tmp_path):
+    gone = tmp_path / "Volumes" / "SSD" / "Music" / "Library"
+    r = runner.invoke(app, ["runs", "--library", str(gone)])
+    _no_traceback(r)
+    assert "is not connected" in r.output and "No runs recorded" not in r.output
+    r = runner.invoke(app, ["undo", "20261217-000000-abcdef", "--library", str(gone)])
+    _no_traceback(r)
+    assert r.exit_code == 1 and "drive is not connected" in r.output and "no run found" not in r.output
+
+
+def test_a_database_error_while_settling_is_a_sentence(live, lib, plan_file, monkeypatch):
+    import sqlite3
+
+    from librarian import rb_undo
+
+    r = runner.invoke(app, ["apply", str(plan_file)])
+    assert r.exit_code == 0, r.output
+    run_id = _unfinish_last_run(lib)
+
+    def unreadable(*a, **k):
+        raise sqlite3.DatabaseError("file is not a database")
+
+    monkeypatch.setattr(rb_undo, "settle_interrupted", unreadable)
+    second = plan_file.with_name("plan2.json")
+    second.write_text(json.dumps(Plan(library_root=lib, actions=[], rekordbox_db=True, rb_edits=[
+        edit_to_dict(CreatePlaylist("Second"))]).to_dict()))
+    for args in (["runs", "--library", str(lib)], ["undo", run_id, "--library", str(lib)],
+                 ["apply", str(second)]):
+        r = runner.invoke(app, args)
+        _no_traceback(r)
+        assert "could not be read" in r.output, args
