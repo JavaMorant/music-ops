@@ -211,3 +211,16 @@ def test_an_undo_after_he_emptied_the_holding_folder_keeps_the_filed_tracks_and_
     run = client.get("/api/window/runs").json()["runs"][0]
     assert "Everything it moved was put back" not in run["status_words"], run
     assert "stayed where" in run["status_words"], run
+
+
+def test_a_run_that_stops_partway_is_told_in_plain_words(tmp_path):
+    from librarian.window.filing import plain_cause
+
+    lib = tmp_path / "SSD" / "Music"
+    assert plain_cause(PermissionError(13, "Permission denied", str(tmp_path / ".librarian-runs")), lib) == (
+        "The drive that holds your library was disconnected.")
+    lib.mkdir(parents=True)
+    said = plain_cause(PermissionError(13, "Permission denied", str(tmp_path / "Librarian holding")), lib)
+    assert said == "The librarian was not allowed to write in Librarian holding." and "Errno" not in said
+    said = plain_cause(FileNotFoundError(2, "No such file or directory", str(tmp_path / "Ana - One.mp3")), lib)
+    assert said == "Ana - One.mp3 was no longer where it was."

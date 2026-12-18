@@ -26,7 +26,7 @@ from ..model import QUARANTINE, Action, Plan
 from ..paths import QUARANTINE_DIRNAME, norm_key, quarantine_dest
 from ..rb_db import POST_SWAP_WARNING, MergeStats, MovePlaces, edit_to_dict
 from .duplicates import problems
-from .filing import _plural, guard_now
+from .filing import _plural, guard_now, plain_cause
 from .metacache import is_cloud_only
 
 CANNOT_STOP = ("Setting aside cannot be stopped once it has started changing things. It finishes by itself, and "
@@ -232,11 +232,13 @@ def _set_aside(ctx, scan, items, h) -> dict:
                        rb_probes=ctx.probes, notices=notices,
                        progress=lambda d, t, lab: h.progress(d, t, f"Setting aside {lab}"))
     except PartialApplyError as exc:
-        cause = str(exc.__cause__ or exc)
+        cause = plain_cause(exc.__cause__ or exc, ctx.library)
         rb = " Rekordbox was not changed." if rekordbox else ""
+        undo = ("Plug the drive back in, then press Undo (here or on the Runs page) to put everything back."
+                if ctx.library is not None and not ctx.library.is_dir() else "Press Undo to put everything back.")
         return {"ok": False, "partial": True, "run_id": exc.run_id, "undo": True,
                 "message": (f"Setting aside stopped partway: {cause} Nothing is lost: each copy is where it was or "
-                            f"in the set-aside folder.{rb} Press Undo to put everything back."),
+                            f"in the set-aside folder.{rb} {undo}"),
                 "notes": notices, "finished": time.time()}
     except DbSwapError as exc:
         return {"ok": False, "run_id": exc.run_id, "undo": False,

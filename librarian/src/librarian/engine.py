@@ -201,6 +201,9 @@ def _preflight_copy_in(action, root: Path) -> None:
         raise EngineError(f"A file is already at {dest}. Scan again to choose another name; nothing was changed.")
     if not dest.parent.is_dir() and not _within(root, _nearest_existing(dest.parent)):
         raise EngineError(LIBRARY_AWAY)
+    if not os.access(_nearest_existing(dest.parent), os.W_OK | os.X_OK):
+        raise EngineError(f"The folder {dest.parent} in your library cannot be written: check its permissions in "
+                          "Finder (Get Info). Nothing was changed.")
     why = _holding_refusal(Path(action.holding), root)
     if why:
         raise EngineError(why)
@@ -214,6 +217,9 @@ def _holding_refusal(holding: Path, root: Path) -> str | None:
                 "Nothing was changed.")
     if _within(root, holding):
         return f"The holding folder ({holding}) is inside your library; choose one outside it. Nothing was changed."
+    if not os.access(_nearest_existing(holding), os.W_OK | os.X_OK):
+        return (f"The holding folder ({holding}) cannot be written: check its permissions in Finder (Get Info). "
+                "Nothing was changed.")
     return None
 
 
@@ -642,7 +648,13 @@ def _apply_plan(plan: Plan, runs_dir: Path, *, backup: bool, full_backup: bool, 
     # Journal before anything moves: the run is recorded on disk before we copy or
     # move a single file, so even a crash during backup leaves an auditable run
     # that `librarian runs` will list.
-    write_journal(journal)
+    try:
+        write_journal(journal)
+    except OSError as exc:  # nothing has moved: the drive of the runs folder went away, or it is read-only
+        if db is not None:
+            db.close()
+        raise EngineError(f"The run could not be recorded in {runs_dir} ({exc.strerror or exc}), so nothing was "
+                          "changed. If that folder is on a drive, check that it is plugged in.") from exc
 
     # Past this point the run exists on disk and actions may execute, so any
     # failure is a PARTIAL apply (recover with `undo`), never "nothing changed".
@@ -735,7 +747,10 @@ def _apply_plan(plan: Plan, runs_dir: Path, *, backup: bool, full_backup: bool, 
         # exactly how far we got, and surface the partial state distinctly.
         if db is not None:
             db.not_swapped(journal)
-        write_journal(journal)
+        try:
+            write_journal(journal)
+        except OSError:  # the runs folder's drive went away mid-run: still a partial apply (Undo)
+            pass
         raise PartialApplyError(run_id, journal, exc) from exc
     finally:
         if db is not None:

@@ -43,6 +43,23 @@ def _plural(n: int, word: str, many: str | None = None) -> str:
     return f"{n} {word if n == 1 else (many or word + 's')}"
 
 
+def plain_cause(exc: BaseException, library: Path | None) -> str:
+    """Why a run stopped partway, as a sentence a DJ can act on (G10, G12): never raw
+    errno text."""
+    if library is not None and not Path(library).is_dir():
+        return "The drive that holds your library was disconnected."
+    if isinstance(exc, PermissionError):
+        where = Path(exc.filename).name if getattr(exc, "filename", None) else "a folder"
+        return f"The librarian was not allowed to write in {where}."
+    if isinstance(exc, FileNotFoundError):
+        name = Path(exc.filename).name if getattr(exc, "filename", None) else "A file"
+        return f"{name} was no longer where it was."
+    if isinstance(exc, OSError):
+        return f"The disk answered: {exc.strerror or exc}."
+    text = str(exc).strip()
+    return text if text.endswith((".", "!", "?")) else text + "."
+
+
 def guard_now(ctx) -> dict:
     """The writer's guard in plain words (G7): ``found`` (is there a Rekordbox library),
     ``ok`` (may filing start) and the sentences to show."""
@@ -303,11 +320,13 @@ def _file(ctx, scan, items, h, clears=()) -> dict:
                        rb_probes=ctx.probes, notices=notices, run_id=run_id,
                        progress=lambda d, t, lab: h.progress(d, t, f"Filing {lab}"))
     except PartialApplyError as exc:
-        cause = str(exc.__cause__ or exc)
+        cause = plain_cause(exc.__cause__ or exc, ctx.library)
         rb = " Rekordbox was not changed." if rekordbox else ""
+        undo = ("Plug the drive back in, then press Undo (here or on the Runs page) to put everything back."
+                if ctx.library is not None and not ctx.library.is_dir() else "Press Undo to put everything back.")
         return {"ok": False, "partial": True, "run_id": exc.run_id, "undo": True,
                 "message": (f"Filing stopped partway: {cause} Nothing is lost: each original is where it was "
-                            f"or in the holding folder.{rb} Press Undo to put everything back."),
+                            f"or in the holding folder.{rb} {undo}"),
                 "notes": notices, "finished": time.time()}
     except DbSwapError as exc:
         return {"ok": False, "run_id": exc.run_id, "undo": False,

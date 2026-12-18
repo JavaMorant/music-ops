@@ -483,3 +483,37 @@ def test_an_undo_that_dies_at_any_journal_write_is_finished_by_the_next(lib, dl,
     assert rb_db.fold(rows["1"][0]) == rb_db.fold(rows["2"][0]) == rb_db.fold(str(pairs[0][0]))
     assert rows[created][0] == str(pairs[1][0])
     assert _entries(live) == [("1", 1)]
+
+
+def test_the_drive_going_away_mid_run_is_a_partial_apply_not_a_raw_error(lib, dl, holding, runs, live,
+                                                                         monkeypatch):
+    """The runs folder is on the library's drive: when that drive goes away mid-run every
+    journal write fails. The caller still gets a PartialApplyError (Undo), never a bare OSError."""
+    real = engine.write_journal
+    count = {"n": 0}
+
+    def drive_gone_after_two(journal):
+        count["n"] += 1
+        if count["n"] > 2:
+            raise PermissionError(13, "Permission denied", str(runs))
+        real(journal)
+
+    monkeypatch.setattr(engine, "write_journal", drive_gone_after_two)
+    with pytest.raises(PartialApplyError) as info:
+        apply_plan(_rb_plan(lib, dl, holding), runs, rb_live=live, rb_probes=fake_probes())
+    assert isinstance(info.value.__cause__, PermissionError)
+    monkeypatch.setattr(engine, "write_journal", real)
+    undo_run(info.value.run_id, runs, library_root=lib, rb_live=live, rb_probes=fake_probes())
+    assert all(s.exists() and not d.exists() for s, d in _pairs(lib, dl))
+
+
+def test_a_holding_folder_that_cannot_be_written_is_refused_before_anything_moves(lib, dl, holding, runs):
+    holding.mkdir(parents=True)
+    os.chmod(holding, 0o555)
+    try:
+        before = _files(dl.parent)
+        with pytest.raises(EngineError, match="cannot be written"):
+            apply_plan(_plan(lib, holding, _pairs(lib, dl)), runs)
+        assert _files(dl.parent) == before and not (lib / "House" / "Ana Sol - First.mp3").exists()
+    finally:
+        os.chmod(holding, 0o755)
