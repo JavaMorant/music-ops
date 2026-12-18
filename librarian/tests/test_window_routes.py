@@ -309,3 +309,128 @@ def test_quit_button(tmp_path, lib):
 def test_ping_names_the_app(tmp_path, lib):
     client, _ = _client(tmp_path, library=lib)
     assert client.get("/api/ping").json()["app"] == routes.APP_NAME
+
+
+# --- review fixes, round 1 ------------------------------------------------------------------
+def _counting_snapshot(ctx, *, fail: bool):
+    """Replace the facts' snapshot with one that counts its calls (and fails)."""
+    from librarian import rb_db
+
+    calls = []
+
+    def snap(live):
+        calls.append(live)
+        if fail:
+            raise PermissionError(13, "Permission denied", str(live))
+        return rb_db.snapshot(live)
+    ctx.facts._snapshot = snap
+    return calls
+
+
+def test_old_door_refuses_when_rekordbox_could_not_be_read(tmp_path, lib, live):
+    """MF1: unknown facts must refuse, not allow (the guard failed open)."""
+    client, ctx = _client(tmp_path, library=lib, live=live)
+    calls = _counting_snapshot(ctx, fail=True)
+    h = client.get("/api/home").json()
+    assert h["rekordbox"]["state"] == "failed"
+    plan = client.post("/api/plan", json={"mode": "cleanup", "organize_by_genre": False}).json()
+    junk = [a for a in plan["actions"] if "spotdown" in a["src"]]
+    assert junk, plan
+    r = client.post("/api/apply", json={"plan_id": plan["plan_id"], "keep_ids": [junk[0]["id"]]})
+    assert r.status_code == 409, r.json()
+    d = r.json()["detail"]
+    assert "could not be read" in d and "Nothing was changed" in d and "Refresh" in d
+    assert (lib / "House" / "Chammak Challo_spotdown.org.mp3").exists()
+    assert not db_runs_dir(lib).exists()
+    # one check reads Rekordbox at most once, however many files the plan moves
+    calls.clear()
+    known = lib / "House" / "Artist - Known.mp3"
+    acts = [Action(kind="move", src=lib / "House" / f"x{i}.mp3", dest=lib / "O" / f"x{i}.mp3", reason="t")
+            for i in range(5)] + [Action(kind="move", src=known, dest=lib / "O" / known.name, reason="t")]
+    assert old_door_refusal(ctx, Plan(library_root=lib, actions=acts)) is not None
+    assert len(calls) <= 1
+
+
+def test_old_door_with_no_rekordbox_library_allows(tmp_path, lib):
+    ctx = WindowContext.create(tmp_path, settings=st.defaults(tmp_path, lib), rb_live=None,
+                               probes=fake_probes(), persist=False)
+    ctx.facts._live = tmp_path / "no-rb" / "master.db"  # never there: no Rekordbox library at all
+    move = Action(kind="move", src=lib / "House" / "Artist - Known.mp3", dest=lib / "O" / "k.mp3", reason="t")
+    assert old_door_refusal(ctx, Plan(library_root=lib, actions=[move])) is None
+
+
+def test_old_door_sees_through_a_symlinked_library(tmp_path, lib, live):
+    """MF2: a library chosen through a link must not turn the guard off."""
+    link = tmp_path / "MyLib"
+    link.symlink_to(lib)
+    client, ctx = _client(tmp_path, library=lib, live=live, home=tmp_path)
+    r = client.post("/api/root", json={"path": str(link)})
+    assert r.status_code == 200
+    assert client.get("/api/config").json()["library_root"] == str(lib)  # the real folder is kept
+    assert ctx.library == lib
+    plan = client.post("/api/plan", json={"mode": "cleanup", "organize_by_genre": False}).json()
+    junk = [a for a in plan["actions"] if "spotdown" in a["src"]]
+    r = client.post("/api/apply", json={"plan_id": plan["plan_id"], "keep_ids": [junk[0]["id"]]})
+    assert r.status_code == 409 and "Rekordbox knows" in r.json()["detail"]
+    assert (lib / "House" / "Chammak Challo_spotdown.org.mp3").exists()
+    # and a plan that names files through the link is refused too
+    via = link / "House" / "Artist - Known.mp3"
+    move = Action(kind="move", src=via, dest=link / "O" / via.name, reason="t")
+    assert old_door_refusal(ctx, Plan(library_root=link, actions=[move])) is not None
+    r = client.post("/api/settings/library", json={"path": str(link)})
+    assert r.status_code == 200 and r.json()["library"] == str(lib)
+
+
+def test_window_undo_refuses_when_rekordbox_learned_the_new_place(tmp_path, lib, live):
+    """MF3: undoing a file-only run must not strand a track Rekordbox now knows."""
+    from librarian.engine import apply_plan
+
+    client, ctx = _client(tmp_path, library=lib, live=live)
+    a = make_file(lib / "Loose" / "June Arc - Rooftop Notes.mp3", b"r")
+    dest = lib / "Hip-Hop" / a.name
+    j = apply_plan(Plan(library_root=lib, actions=[Action("move", a, dest, "t")]), db_runs_dir(lib), backup=False)
+    assert j.rekordbox_db is None
+    add_track(live, "9", str(dest), genre=HOUSE_GENRE)  # he imported it afterwards
+    r = client.post("/api/window/undo", json={"run_id": j.run_id})
+    assert r.status_code == 409, r.json()
+    d = r.json()["detail"]
+    assert "Rekordbox now knows 1 of the files" in d and "nothing was changed" in d
+    assert dest.exists() and not a.exists()
+    # the old History door refuses too
+    r = client.post("/api/undo", json={"run_id": j.run_id})
+    assert r.status_code == 409 and "Rekordbox now knows" in r.json()["detail"]
+    assert dest.exists()
+
+
+def test_window_undo_refuses_when_rekordbox_could_not_be_read(tmp_path, lib, live):
+    from librarian.engine import apply_plan
+
+    client, ctx = _client(tmp_path, library=lib, live=live)
+    a = make_file(lib / "Loose" / "one.mp3", b"1")
+    j = apply_plan(Plan(library_root=lib, actions=[Action("move", a, lib / "M" / a.name, "t")]),
+                   db_runs_dir(lib), backup=False)
+    _counting_snapshot(ctx, fail=True)
+    r = client.post("/api/window/undo", json={"run_id": j.run_id})
+    assert r.status_code == 409 and "could not be read" in r.json()["detail"]
+    assert (lib / "M" / a.name).exists()
+
+
+def test_nothing_is_created_where_the_drive_should_be(tmp_path):
+    """MF4 (G12): Sets, upload, plans and the old apply all refuse with the plug-in sentence."""
+    drive = tmp_path / "Volumes-SSD"
+    away = drive / "Library"  # never created
+    client, _ = _client(tmp_path, library=away)
+    for path, body in (("/api/setplan", {}), ("/api/setplan/sp-12345678/reroll", {}),
+                       ("/api/plan", {"mode": "cleanup"}), ("/api/organise", {})):
+        r = client.post(path, json=body)
+        assert r.status_code == 409 and r.json()["detail"].startswith(PLUG_IN), (path, r.text)
+    r = client.post("/api/inbox/upload", files={"files": ("up.mp3", b"ID3x", "audio/mpeg")})
+    assert r.status_code == 409 and r.json()["detail"].startswith(PLUG_IN)
+    app_state = client.app.state.librarian
+    app_state.plans["p1"] = Plan(library_root=away, actions=[
+        Action(kind="move", src=away / "a.mp3", dest=away / "B" / "a.mp3", reason="t")])
+    r = client.post("/api/apply", json={"plan_id": "p1", "keep_ids": [0]})
+    assert r.status_code == 409 and r.json()["detail"].startswith(PLUG_IN)
+    r = client.get("/api/setplan/sp-12345678/export?fmt=xml")
+    assert r.status_code in (404, 409)
+    assert not drive.exists()

@@ -79,7 +79,16 @@ class WindowContext:
         return db_runs_dir(self.library) if self.library else None
 
     def set_library(self, path: Path) -> None:
+        """Choose another library folder. What was known about the old one (the last
+        check, the metadata cache bound to it) is forgotten."""
         self.settings.library = Path(path)
+        self.library_check = None
+        if self._cache is not None:
+            try:
+                self._cache.close()
+            except Exception:
+                pass
+            self._cache = None
         if self.persist:
             settings_mod.save(self.settings, self.home)
 
@@ -257,15 +266,17 @@ def install(app: FastAPI, ctx: WindowContext) -> None:
         bases = [os.path.realpath(b) for b in (ctx.home, Path.home(), Path("/Volumes"))]
         if not any(real.startswith(b + os.sep) for b in bases):
             raise HTTPException(403, "The library must be inside your home folder or on a plugged-in drive.")
-        ctx.set_library(Path(ap))
+        # Keep the real folder (links resolved): Rekordbox's paths name the real one,
+        # and the old doors compare against them.
         cfg = app.state.librarian.config
         with app.state.librarian.apply_lock:
-            cfg.library_root = Path(ap)
-            cfg.inbox_dir = Path(ap) / "Inbox"
-            cfg.runs_dir = db_runs_dir(Path(ap))
+            ctx.set_library(Path(real))
+            cfg.library_root = Path(real)
+            cfg.inbox_dir = Path(real) / "Inbox"
+            cfg.runs_dir = db_runs_dir(Path(real))
             app.state.librarian.plans.clear()
             app.state.librarian.dedupe = None
-        return {"library": ap, "message": f"Your library is now {ap}."}
+        return {"library": real, "message": f"Your library is now {real}."}
 
     @app.get("/api/home")
     def home() -> dict:
@@ -372,6 +383,9 @@ def install(app: FastAPI, ctx: WindowContext) -> None:
         if not lock.acquire(blocking=False):
             raise HTTPException(409, "Another change is being applied. Wait for it to finish, then try again.")
         try:
+            refusal = undo_refusal(ctx, ctx.runs_dir(), req.run_id, rb_live=ctx.rb_live)
+            if refusal:
+                raise HTTPException(409, refusal)
             j = undo_run(req.run_id, ctx.runs_dir(), library_root=ctx.library, rb_live=ctx.rb_live,
                          rb_probes=ctx.probes)
         except EngineError as exc:
@@ -400,16 +414,73 @@ def settings_mod_no_rb() -> str:
 
 
 # --- the old doors (G7) --------------------------------------------------------------------
+RB_UNKNOWN = ("Rekordbox's library could not be read just now, so the app cannot tell whether Rekordbox uses "
+              "these files. Nothing was changed. Press Refresh on the Home page (if Rekordbox is open, wait a "
+              "moment first), then try again.")
+
+
+def _files(n: int) -> str:
+    return f"{n} of the files"
+
+
 def old_door_refusal(ctx: WindowContext | None, plan) -> str | None:
     """A plain refusal when a plan from an old page would move a file Rekordbox
-    knows without updating Rekordbox (``rekordbox_db``), else None."""
-    if ctx is None or plan.rekordbox_db:
+    knows without updating Rekordbox (``rekordbox_db``), else None. When Rekordbox's
+    facts are unknown it refuses too: nobody can say the move is safe. Rekordbox is
+    read at most once for the whole plan, and paths are compared with links resolved."""
+    if ctx is None or plan.rekordbox_db or not plan.actions:
         return None
-    known = [a.src for a in plan.actions if ctx.facts.knows(a.src) is not None]
+    ok, known = ctx.facts.which_known([a.src for a in plan.actions])
+    if not ok:
+        return RB_UNKNOWN
     if not known:
         return None
-    n = len(known)
-    return (f"Rekordbox knows {n} of the file{'s' if n != 1 else ''} this would move (for example "
-            f"{Path(known[0]).name}). This page cannot update Rekordbox, so moving them would leave "
-            "Rekordbox pointing at missing files. Nothing was changed. Untick those rows, or use the "
-            "New music and Duplicates pages when they arrive: they move files and update Rekordbox together.")
+    return (f"Rekordbox knows {_files(len(known))} this would move (for example {Path(known[0]).name}). "
+            "This page cannot update Rekordbox, so moving them would leave Rekordbox pointing at missing "
+            "files. Nothing was changed. Untick those rows, or use the New music and Duplicates pages when "
+            "they arrive: they move files and update Rekordbox together.")
+
+
+def undo_refusal(ctx: WindowContext | None, runs_dir: Path, run_id: str, *, rb_live: Path | None = None) -> str | None:
+    """A plain refusal when undoing a run would move back files Rekordbox now knows at
+    their new places, and Rekordbox would not be put back with them (the run did not
+    change Rekordbox's database). Unfinished runs are settled first (W10), so a run
+    whose database swap did happen is judged as one. None when the undo may go ahead
+    (or when the run cannot be read: the engine then says why)."""
+    from .. import rb_run
+    from ..journal import DONE, PENDING, load_journal
+
+    if ctx is None or not run_id or "/" in run_id or "\\" in run_id or run_id in (".", ".."):
+        return None
+    run_dir = runs_dir / run_id
+    if not (run_dir / "journal.json").is_file():
+        return None
+    try:
+        rb_run.settle_unfinished(runs_dir, live=rb_live)
+        j = load_journal(run_dir)
+    except Exception:
+        return None
+    db = j.rekordbox_db
+    if db is not None and db.get("outcome") == "swapped":
+        return None  # Rekordbox is put back with the files (the writer's logical undo)
+    dests = []
+    for a in j.actions:
+        if a.status == DONE or (a.status == PENDING and _exists(a.action.dest)):
+            dests.append(a.action.dest)
+    if not dests:
+        return None
+    ok, known = ctx.facts.which_known(dests)
+    if not ok:
+        return RB_UNKNOWN
+    if not known:
+        return None
+    return (f"Rekordbox now knows {_files(len(known))} this run moved, at their new places (for example "
+            f"{Path(known[0]).name}). Undoing the run would move them back and leave Rekordbox pointing at "
+            "missing files, so nothing was changed. The files can stay where they are.")
+
+
+def _exists(p) -> bool:
+    try:
+        return Path(p).exists()
+    except OSError:
+        return False

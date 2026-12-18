@@ -269,17 +269,18 @@ def create_app(config: AppConfig, window=None) -> FastAPI:
         if not any(real.startswith(b + os.sep) for b in bases):
             raise HTTPException(status_code=403,
                                 detail="folder must be under your home directory or /Volumes")
+        # Keep the REAL folder: Rekordbox's paths name it, and the old doors compare
+        # against them (a link would otherwise hide every known file).
         with st.apply_lock:
-            st.config.library_root = Path(ap)
-            st.config.inbox_dir = Path(ap) / "Inbox"
+            st.config.library_root = Path(real)
+            st.config.inbox_dir = Path(real) / "Inbox"
             st.plans.clear()      # plans/dedupe were for the old root
             st.dedupe = None
             w = app.state.window
-            w.settings.library = Path(ap)  # the window's settings follow the switch
+            w.set_library(Path(real))  # the window's settings follow the switch (saved in app mode)
             if w.persist:
-                w.set_library(Path(ap))
                 st.config.runs_dir = w.runs_dir()
-        return {"library_root": ap, "rekordbox": _has_rb(Path(ap))}
+        return {"library_root": real, "rekordbox": _has_rb(Path(real))}
 
     @app.get("/api/config")
     def get_config(st: AppState = Depends(state)) -> dict:
@@ -297,6 +298,7 @@ def create_app(config: AppConfig, window=None) -> FastAPI:
 
     @app.post("/api/plan", dependencies=[Depends(guard_origin)])
     def post_plan(req: PlanRequest, st: AppState = Depends(state)) -> dict:
+        _library_here(st.config)
         plan, report_md = _build(st, req)
         return _cache_and_serialize(st, plan, req.mode, report_md)
 
@@ -401,6 +403,10 @@ def create_app(config: AppConfig, window=None) -> FastAPI:
     @app.post("/api/undo", dependencies=[Depends(guard_origin)])
     def post_undo(req: UndoRequest, st: AppState = Depends(state)) -> dict:
         with st.apply_lock:
+            _library_here(st.config)
+            refusal = window_routes.undo_refusal(app.state.window, st.config.runs_dir, req.run_id)
+            if refusal:
+                raise HTTPException(status_code=409, detail=refusal)
             # Pass the trusted launch-time root: a forged journal can't relocate
             # a file outside the library the operator actually chose.
             journal = undo_run(req.run_id, st.config.runs_dir, library_root=st.config.library_root)
@@ -412,6 +418,7 @@ def create_app(config: AppConfig, window=None) -> FastAPI:
         files: list[UploadFile] = File(...), st: AppState = Depends(state)
     ) -> dict:
         cfg = st.config
+        _library_here(cfg)  # G12: never make folders where the drive should be
         inbox = cfg.inbox_dir
         inbox.mkdir(parents=True, exist_ok=True)
         saved, rejected = [], []
@@ -504,6 +511,8 @@ def create_app(config: AppConfig, window=None) -> FastAPI:
                                 build_usb_playlists, read_usb_ratings)
         from ..organise import organise as run_organise
 
+        if not req.folder:
+            _library_here(st.config)
         root = Path(req.folder).expanduser() if req.folder else st.config.library_root
         if not root.is_dir():
             return JSONResponse(status_code=400, content={"detail": f"not a folder: {root}"})
@@ -528,6 +537,7 @@ def create_app(config: AppConfig, window=None) -> FastAPI:
 
     @app.get("/api/dedupe/plan")
     def get_dedupe(rescan: int = 0, st: AppState = Depends(state)) -> dict:
+        _library_here(st.config)
         """Metadata-dedupe buckets (auto-merge / manual-review / mixed). Cached;
         pass ``rescan=1`` to rebuild after files change."""
         from .. import dedupe
@@ -694,6 +704,7 @@ def create_app(config: AppConfig, window=None) -> FastAPI:
         from ..setplan import store
         from ..setplan.search import build_set
         from ..setplan.spec import ARC_NAMES, GigSpec, parse_journey
+        _library_here(st.config)  # G12: the pool and the plan live beside the library
         if req.arc not in ARC_NAMES:
             raise HTTPException(400, f"unknown arc {req.arc!r}")
         try:
@@ -725,6 +736,7 @@ def create_app(config: AppConfig, window=None) -> FastAPI:
                             st: AppState = Depends(state)) -> dict:
         from ..setplan import store
         from ..setplan.search import build_set
+        _library_here(st.config)
         d = _load_setplan(plan_id, st)
         spec = store.spec_from_dict(d["spec"])
         spec.seed = req.seed if req.seed is not None else ((spec.seed or 0) + 1)
@@ -741,6 +753,7 @@ def create_app(config: AppConfig, window=None) -> FastAPI:
     @app.get("/api/setplan/{plan_id}/export")
     def get_setplan_export(plan_id: str, fmt: Literal["m3u8", "md", "xml"],
                            st: AppState = Depends(state)):
+        _library_here(st.config)
         d = _load_setplan(plan_id, st)
         lines_m3u, lines_md = [], []
         if fmt == "m3u8":

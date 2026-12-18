@@ -10,6 +10,7 @@ carries on with no facts.
 
 from __future__ import annotations
 
+import os
 import threading
 import time
 from dataclasses import dataclass, field
@@ -53,6 +54,21 @@ class Facts:
     entries: dict[str, list[str]] = field(default_factory=dict)  # playlist id -> content ids in order
     read_at: float = 0.0
     signature: tuple = ()
+    _real: dict[str, TrackFact] | None = field(default=None, repr=False)
+
+    def find(self, path) -> TrackFact | None:
+        """The track at ``path``, matched as written and with links resolved on both
+        sides (a library reached through a symlink, a firmlink or
+        /System/Volumes/Data is the same folder to Rekordbox)."""
+        t = self.tracks.get(key(path))
+        if t is not None:
+            return t
+        if self._real is None:
+            self._real = {}
+            for t in self.tracks.values():
+                self._real.setdefault(key(os.path.realpath(t.path)), t)
+        real = os.path.realpath(path)
+        return self.tracks.get(key(real)) or self._real.get(key(real))
 
 
 def key(path) -> str:
@@ -130,6 +146,7 @@ class RbFacts:
         self.state = NONE
         self.message = NO_LIBRARY
         self.reads = 0  # how many snapshots were taken (tests use it)
+        self.detail: str | None = None  # the technical reason of the last failure (for help, not the page)
 
     # -- where ---------------------------------------------------------------------
     def live_db(self) -> Path | None:
@@ -158,25 +175,28 @@ class RbFacts:
             try:
                 snap = self._snapshot(live)
             except Exception as exc:  # a failed copy keeps the old facts
-                self.state = FAILED
-                self.message = f"Rekordbox could not be read just now ({exc}). Press Refresh to try again."
+                self.state, self.detail = FAILED, f"{type(exc).__name__}: {exc}"
+                plain = str(exc) if isinstance(exc, rb_db.RbError) and not str(exc).startswith("internal") else ""
+                self.message = ((plain + " ") if plain else "Rekordbox's library could not be read just now. ") + \
+                    "If Rekordbox is open, wait a moment, then press Refresh to try again."
                 return self.facts
             self.reads += 1
             try:
                 step(1, 3, "Reading tracks and playlists")
                 facts = load_facts(snap.query)
             except Exception as exc:
-                self.state = FAILED
-                self.message = (f"Rekordbox's library could not be read ({type(exc).__name__}: {exc}). "
-                                "Press Refresh to try again.")
+                self.state, self.detail = FAILED, f"{type(exc).__name__}: {exc}"
+                self.message = ("Rekordbox's library could not be read: its layout is not one this app "
+                                "knows. Press Refresh to try again; if it happens again, ask for help.")
                 return self.facts
             finally:
                 snap.close()
             step(2, 3, "Closing the copy")
             facts.read_at, facts.signature = time.time(), sig
-            self.facts, self.state = facts, READY
-            self.message = (f"Read {len(facts.tracks):,} tracks and "
-                            f"{sum(1 for p in facts.playlists.values() if not p.folder):,} playlists.")
+            self.facts, self.state, self.detail = facts, READY, None
+            n_pl = sum(1 for p in facts.playlists.values() if not p.folder)
+            self.message = (f"Read {len(facts.tracks):,} track{'s' if len(facts.tracks) != 1 else ''} and "
+                            f"{n_pl:,} playlist{'s' if n_pl != 1 else ''}.")
             step(3, 3, "Done")
             return facts
 
@@ -192,8 +212,23 @@ class RbFacts:
         return self.facts
 
     def knows(self, path) -> TrackFact | None:
+        """The track Rekordbox has at ``path``, or None. None also when the facts
+        are unknown: a caller that must refuse on unknown facts uses ``which_known``."""
         f = self.current()
-        return f.tracks.get(key(path)) if f else None
+        return f.find(path) if f else None
+
+    def which_known(self, paths) -> tuple[bool, list]:
+        """``(facts_known, the paths Rekordbox knows)``, reading Rekordbox at most
+        once. ``facts_known`` is False when there is a Rekordbox library but its
+        facts could not be read (or are out of date and could not be read again):
+        then nobody can say the files are safe to move. With no Rekordbox library
+        at all it is True and nothing is known."""
+        if self.live_db() is None:
+            return True, []
+        f = self.current()
+        if f is None or self.state != READY:
+            return False, []
+        return True, [p for p in paths if f.find(p) is not None]
 
     def is_open(self) -> bool | None:
         """Is Rekordbox running? None when that cannot be told."""
@@ -214,4 +249,5 @@ class RbFacts:
             "tracks": len(f.tracks) if f else 0,
             "playlists": sum(1 for p in f.playlists.values() if not p.folder) if f else 0,
             "stale": bool(f and live is not None and f.signature != live_signature(live)),
+            "detail": self.detail if live is not None else None,
         }
