@@ -243,3 +243,40 @@ def test_setting_aside_says_how_much_is_set_aside_and_that_emptying_the_folder_f
     assert r["where"].endswith("Empty it yourself in Finder when you are happy with the copies that stay; the space "
                                "is freed then.")
     assert "freeing" not in str(r)
+
+
+def test_the_drive_dropping_out_at_the_last_record_of_a_setting_aside_is_a_sentence(tmp_path, home, lib, live,
+                                                                                      monkeypatch):
+    """A drive that drops out during an apply (after the gate's fix round): never the raw error
+    text (test_window_apply_drive_away.py has the filing's cases)."""
+    from librarian import engine
+    from librarian.journal import APPLIED
+    from librarian.window import filing
+
+    client, ctx, p = _ready(tmp_path, home, lib, live)
+    drive, real, pulled = lib.parent, engine.write_journal, {}
+    assert ctx.runs_dir().parent == drive
+
+    def last_write(journal):
+        if journal.status == APPLIED and not pulled:
+            pulled["away"] = tmp_path / "drive-away"
+            drive.rename(pulled["away"])
+            tmp_path.chmod(0o555)
+        return real(journal)
+
+    monkeypatch.setattr(engine, "write_journal", last_write)
+    try:
+        r = _apply(client, p["id"])
+    finally:
+        tmp_path.chmod(0o755)
+    assert r["message"] == filing.APPLY_AT_END.format(doing="Setting aside",
+                                                      cause="The drive that holds your library was disconnected.",
+                                                      todo=filing.APPLY_TODO_DRIVE)
+    assert r["ok"] is False and r["run_id"] and "Errno" not in r["message"]
+    monkeypatch.setattr(engine, "write_journal", real)
+    pulled["away"].rename(drive)
+    _idle(client)
+    row = client.get("/api/window/runs").json()["runs"][0]
+    assert row["run_id"] == r["run_id"] and row["undoable"] and row["undo_refusal"] is None, row
+    u = client.post("/api/window/undo", json={"run_id": r["run_id"]})
+    assert u.status_code == 200 and u.json()["status"] == "undone", u.text

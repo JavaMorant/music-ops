@@ -20,14 +20,14 @@ import stat
 import time
 from pathlib import Path
 
-from ..engine import DbSwapError, EngineError, PartialApplyError, apply_plan
-from ..journal import DONE
+from ..engine import EngineError, PartialApplyError, apply_plan
+from ..journal import DONE, new_run_id
 from ..model import QUARANTINE, Action, Plan
 from ..paths import QUARANTINE_DIRNAME, norm_key, quarantine_dest
 from ..rb_db import POST_SWAP_WARNING, MergeStats, MoveHistory, MoveMyTags, MovePlaces, edit_to_dict
 from .duplicates import _cues_left, problems
 from .clearing import fewer_behind, follow_counts, missing_todo, more_behind, moved_words
-from .filing import _plural, guard_now, plain_cause
+from .filing import _plural, apply_stopped, guard_now, plain_cause
 from .metacache import is_cloud_only
 from .words import size_words
 
@@ -259,12 +259,18 @@ def _set_aside(ctx, scan, items, h) -> dict:
     if rekordbox:
         h.progress(0, len(good), "Backing up your Rekordbox library and preparing its changes")
     notices: list[str] = []
+    began: list[int] = []  # the engine reports each file as it starts on it: the run has begun
+    run_id = new_run_id()
+
+    def progress(done, total, label):
+        began.append(done)
+        h.progress(done, total, f"Setting aside {label}")
+
     try:
         # G16: no hidden second copy of a file it only moves (a set-aside file is renamed, never
         # rewritten; the set-aside folder is its safety copy). The Rekordbox library's backup stays.
         j = apply_plan(plan, ctx.runs_dir(), backup=False, rb_live=ctx.facts.live_db() if rekordbox else None,
-                       rb_probes=ctx.probes, notices=notices,
-                       progress=lambda d, t, lab: h.progress(d, t, f"Setting aside {lab}"))
+                       rb_probes=ctx.probes, notices=notices, run_id=run_id, progress=progress)
     except PartialApplyError as exc:
         cause = plain_cause(exc.__cause__ or exc, ctx.library)
         rb = " Rekordbox was not changed." if rekordbox else ""
@@ -276,13 +282,12 @@ def _set_aside(ctx, scan, items, h) -> dict:
                 "message": (f"Setting aside stopped partway: {cause} Nothing is lost: each copy is where it was or "
                             f"in the set-aside folder.{rb} {undo}"),
                 "undo_question": undo_question(exc.journal), "notes": notices, "finished": time.time()}
-    except DbSwapError as exc:
-        return {"ok": False, "run_id": exc.run_id, "undo": False,
-                "message": (f"{exc.__cause__ or exc} Open the Runs page: it checks the run first, and then "
-                            "offers Undo."), "notes": notices, "finished": time.time()}
-    except EngineError as exc:
-        return {"ok": False, "message": f"Nothing was set aside and nothing was changed: {exc}", "notes": notices,
-                "left_alone": left[:LEFT_ALONE_SHOWN], "left_alone_count": len(left), "finished": time.time()}
+    except (EngineError, OSError) as exc:  # the swap, nothing changed, or the drive gone at the last record
+        said = apply_stopped(ctx, exc, doing="Setting aside", nothing="Nothing was set aside", run_id=run_id,
+                             began=bool(began))
+        if "run_id" not in said:  # nothing changed: what was left alone is still shown
+            said.update(left_alone=left[:LEFT_ALONE_SHOWN], left_alone_count=len(left))
+        return {**said, "notes": notices, "finished": time.time()}
     left_cues = sum(it.lacking for it, a, k in good if a and k)
     return describe_setaside(j, rekordbox=rekordbox, both=set(info["both"]), left=left, notices=notices,
                              library=ctx.library, sizes=sizes, left_cues=left_cues)

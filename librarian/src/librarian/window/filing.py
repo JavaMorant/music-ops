@@ -63,6 +63,40 @@ def plain_cause(exc: BaseException, library: Path | None) -> str:
     return text if text.endswith((".", "!", "?")) else text + "."
 
 
+# --- an apply that stopped where the engine has no "partway" words (after the gate's fix round) ---
+APPLY_AT_END = ("{doing} was interrupted at its last step, after every change was made, while it recorded the "
+                "run: {cause} {todo}")
+APPLY_AT_SWAP = "{doing} was interrupted at its last step, while it updated your Rekordbox library: {cause} {todo}"
+APPLY_TODO_DRIVE = "Plug the drive back in, then open the Runs page: it checks the run first, and then offers Undo."
+APPLY_TODO = "Open the Runs page: it checks the run first, and then offers Undo."
+NOT_BEGUN_TODO_DRIVE = "Plug the drive back in, then try again."
+
+
+def drive_away(ctx) -> bool:
+    return ctx.library is not None and not Path(ctx.library).is_dir()
+
+
+def apply_stopped(ctx, exc: BaseException, *, doing: str, nothing: str, run_id: str | None,
+                  began: bool) -> dict:
+    """The result's words when an apply stops at its swap (DbSwapError), before its run is
+    recorded (EngineError: nothing changed) or at a raw disk error the engine let through:
+    before anything began (nothing changed) or at the run's last record, after every change
+    was made. Of the same kind as an undo's (G10, G12): a drive that dropped out is said so,
+    with what to do, never the raw error text. ``nothing``: "Nothing was filed" and the like."""
+    away = drive_away(ctx)
+    if isinstance(exc, DbSwapError):
+        message = (APPLY_AT_SWAP.format(doing=doing, cause=plain_cause(exc, ctx.library), todo=APPLY_TODO_DRIVE)
+                   if away else f"{exc.__cause__ or exc} {APPLY_TODO}")
+        return {"ok": False, "run_id": exc.run_id, "undo": False, "message": message}
+    if isinstance(exc, EngineError) or not began:
+        why = (f"{plain_cause(exc, ctx.library)} {NOT_BEGUN_TODO_DRIVE}" if away
+               else str(exc) if isinstance(exc, EngineError) else plain_cause(exc, ctx.library))
+        return {"ok": False, "message": f"{nothing} and nothing was changed: {why}"}
+    cause = plain_cause(exc, ctx.library)
+    return {"ok": False, "run_id": run_id, "undo": False,
+            "message": APPLY_AT_END.format(doing=doing, cause=cause, todo=APPLY_TODO_DRIVE if away else APPLY_TODO)}
+
+
 def latch_refusal(ctx) -> str | None:
     """G14: the first-run latch's sentence while changes are switched off, else None."""
     from .settings import latch_refusal as refusal
@@ -425,12 +459,17 @@ def _file(ctx, scan, items, h, clears=()) -> dict:
     if rekordbox:
         h.progress(0, len(good) + len(cleared), "Backing up your Rekordbox library and preparing its changes")
     notices: list[str] = []
+    began: list[int] = []  # the engine reports each file as it starts on it: the run has begun
+
+    def progress(done, total, label):
+        began.append(done)
+        h.progress(done, total, f"Filing {label}")
+
     try:
         # G16: no hidden second copy of a file it only moves (a cleared copy is renamed, never
         # rewritten; the holding folder is its safety copy). The Rekordbox library's backup stays.
         j = apply_plan(plan, ctx.runs_dir(), backup=False, rb_live=ctx.facts.live_db() if rekordbox else None,
-                       rb_probes=ctx.probes, notices=notices, run_id=run_id,
-                       progress=lambda d, t, lab: h.progress(d, t, f"Filing {lab}"))
+                       rb_probes=ctx.probes, notices=notices, run_id=run_id, progress=progress)
     except PartialApplyError as exc:
         cause = plain_cause(exc.__cause__ or exc, ctx.library)
         rb = " Rekordbox was not changed." if rekordbox else ""
@@ -442,13 +481,9 @@ def _file(ctx, scan, items, h, clears=()) -> dict:
                 "message": (f"Filing stopped partway: {cause} Nothing is lost: each original is where it was "
                             f"or in the holding folder.{rb} {undo}"),
                 "undo_question": undo_question(exc.journal), "notes": notices, "finished": time.time()}
-    except DbSwapError as exc:
-        return {"ok": False, "run_id": exc.run_id, "undo": False,
-                "message": (f"{exc.__cause__ or exc} Open the Runs page: it checks the run first, and then "
-                            "offers Undo."), "notes": notices, "finished": time.time()}
-    except EngineError as exc:
-        return {"ok": False, "message": f"Nothing was filed and nothing was changed: {exc}", "notes": notices,
-                "finished": time.time()}
+    except (EngineError, OSError) as exc:  # the swap, nothing changed, or the drive gone at the last record
+        return {**apply_stopped(ctx, exc, doing="Filing", nothing="Nothing was filed", run_id=run_id,
+                                began=bool(began)), "notes": notices, "finished": time.time()}
     return describe_filing(j, rekordbox=rekordbox, known=known, left=left, notices=notices,
                            holding=ctx.settings.holding, home=ctx.home, left_cues=left_cues, as_previewed=said)
 
