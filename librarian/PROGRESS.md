@@ -2,6 +2,23 @@
 
 Newest first. Times come from the clock.
 
+## Sat 19 Dec 2026 19:23: stopped at 40% battery, as he was told; everything is ready and waits for him
+
+- At 11:36 the lead told him "We can begin" and gave round 1 (drag the icon to the Dock, double-click, answer
+  macOS's questions, say "open"). No answer came. The Mac went onto battery between 15:12 and 15:27 and reached
+  40% at 19:21; the watch woke the lead, who stopped as promised.
+- Nothing had to be stopped: no agent, no suite, no app. Seen at 19:22: the SSD plugged in, no stick, Rekordbox
+  closed with its library last written 17 Dec 11:58, the app never started (no settings file, no log, no holding
+  folder). So nothing has run on his real Rekordbox or his files.
+- What exists on his Mac from today: `~/Applications/Librarian.app` (every change switched off until the latch is
+  set by hand), `~/dev/librarian-app` (the pinned copy), `~/librarian-first-run/` (`b2.sh`, `notes.txt`).
+- `NEXT-SESSION.md` rewritten for this state (how the run with him goes, round by round).
+- A watch for mains power coming back is running (`work/battery-watch-mains-back.sh`).
+- **Status:** steps 1 to 4 are built, gated and on `main`; the sheet, the pinned copy and the icon are ready.
+  **What is left before "done" on 31 Dec:** the supervised first run with him (75 to 90 minutes at the Mac, on
+  mains, in three parts with safe stops), then his real Downloads through the app, then the four small rulings
+  and the polish list. **ETA:** the run is his to schedule; the work after it is about half a day of the lead's.
+
 ## Sat 19 Dec 2026 11:35: the sheet is final; the pinned copy and the icon are made; the run with him starts
 
 - The fix pass ended at 11:26: all 18 of the reader's findings mended in the sheet and the check script (a new
