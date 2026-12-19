@@ -2,6 +2,18 @@
 
 Newest first. Times come from the clock.
 
+## Sat 19 Dec 2026 08:18: back on mains; the sheet writer restarted from the handoff
+
+- Mains power came back at 08:16 (battery 31%, charging). No sleep, no restart in between; nothing of ours was
+  running. He is at the Mac, working in his music program: memory is short (swap 9.2 of 10.2 GB used), so one agent
+  at a time and no suite run of the lead's while an agent rehearses.
+- Running: run `wf_7d016dc3-4c4` (`~/dev/librarian-build/work/runbook.js`, the same three arguments, with the note to
+  read `work/first-run/HANDOFF.md` first): the sheet writer carries on from the first writer's harness, then the
+  independent reader, then the mends. A watch (`work/battery-watch-19.sh`) wakes the lead if the Mac goes back on
+  battery at or below 40%.
+- Not made yet, on purpose: the pinned checkout `~/dev/librarian-app`. It is made when no agent is running (an agent
+  that follows the sheet's commands literally must find no real `librarian` command there).
+
 ## Sat 19 Dec 2026 07:59: stopped at 40% battery, as he was told; the sheet writer's work is kept
 
 - The Mac has been on battery since 07:05 (62% then, 40% at 07:57). He was told twice that the work stops at 40%, so

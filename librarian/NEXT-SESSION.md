@@ -35,7 +35,9 @@ it and plugs it back in to use it); the sticks are not connected.
     first run). They are built AFTER the first run: `Workflow({scriptPath:
     '~/dev/librarian-build/work/gate2-fix3.js'})`, no arguments (one Opus builder, one independent Opus check), then
     the lead's suite run, the merge and a new tag for the pinned checkout.
-- STOPPED at 40% battery on 19 Dec at 07:58, nothing running. Run `wf_f5557e09-0f2`
+- RESTARTED on mains on 19 Dec at 08:18 as run `wf_7d016dc3-4c4` (same script and arguments, plus the handoff
+  note). If that run is not alive when you read this, the restart recipe below still holds. Before it: stopped at
+  40% battery on 19 Dec at 07:58. Run `wf_f5557e09-0f2`
   (`~/dev/librarian-build/work/runbook.js`: the first-run sheet rewritten for this code, its check script, a
   rehearsal on a copy, an independent reader, the mends) was stopped forty minutes into its first stage. Its work is
   kept: the check script in `~/dev/librarian-build/out/first-run/`, the rehearsal harness and records in
