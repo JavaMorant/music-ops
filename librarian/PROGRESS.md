@@ -2,6 +2,26 @@
 
 Newest first. Times come from the clock.
 
+## Sat 19 Dec 2026 07:59: stopped at 40% battery, as he was told; the sheet writer's work is kept
+
+- The Mac has been on battery since 07:05 (62% then, 40% at 07:57). He was told twice that the work stops at 40%, so
+  the lead stopped run `wf_f5557e09-0f2` at 07:58, forty minutes into its first stage. He had not been at the
+  keyboard for about twenty minutes. Nothing is running; nothing is listening on 8793 or 9333 (the writer's own
+  headless Chrome was still up after the stop and the lead ended it).
+- What the writer left, all kept: the extended check script `~/dev/librarian-build/out/first-run/first_run_check.py`
+  (44 KB); in `~/dev/librarian-build/work/first-run/` a world builder, the rehearsal harness (`rehearse.py`, `rh.py`,
+  `inworld.py`, `rbsim.py`, `drive.py`), the provoked failures (`provoke.py`) and three records (`out/world-r0.log`,
+  `world-r1.log`, `world-f1.log`). Its last note: "Now the two clean rehearsals in a row, each from a fresh world."
+  NOT written yet: the sheet itself (`out/first-run/runbook.md`) and `rehearsal.md`.
+- The lead wrote `work/first-run/HANDOFF.md` for the next writer and removed the large scratch folders (the Chrome
+  profile, one world, the temp copies).
+- **To restart, on mains:** `Workflow({scriptPath: '~/dev/librarian-build/work/runbook.js', args: {...}})` with the
+  same three arguments as before (they are in the stopped run's `journal.jsonl`, first line), adding to `notes`:
+  "FIRST read `work/first-run/HANDOFF.md`: an earlier writer was stopped at 40% battery and left most of the work."
+  A watch (`work/battery-watch-mains-back.sh`) wakes the lead when mains power is back, if this session is alive.
+- State of the code unchanged: `main` at the tag `librarian-first-run` (d120ad0) plus notes; `feat/librarian-window`
+  at 10cb7d1; both pushed.
+
 ## Sat 19 Dec 2026 07:18: the recheck passed; the app is on `main`, tagged for the first run; the first-run sheet is being written
 
 - **Recheck: pass** (run `wf_b71895b8-07e`). The second fixer built the three small rulings (d29ae4b tests never

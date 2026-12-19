@@ -1,8 +1,8 @@
 # Librarian December build: next session
 
 START HERE: read `librarian/PROGRESS.md` (newest first), then the Decision Spec at
-`~/Skye/00-Inbox/grill-dj-librarian-app-2026-12-17.md`. Written Sat 19 Dec 2026 07:18. The Mac is with him; it
-went back on battery at 07:05 on 19 Dec. The SSD is not mounted (the lead ejected it on 18 Dec at 17:32: he unplugs
+`~/Skye/00-Inbox/grill-dj-librarian-app-2026-12-17.md`. Written Sat 19 Dec 2026 07:59. The Mac is with him; it
+went back on battery at 07:05 on 19 Dec and reached 40% at 07:57, where the lead stopped the work. The SSD is not mounted (the lead ejected it on 18 Dec at 17:32: he unplugs
 it and plugs it back in to use it); the sticks are not connected.
 
 ## State
@@ -35,12 +35,19 @@ it and plugs it back in to use it); the sticks are not connected.
     first run). They are built AFTER the first run: `Workflow({scriptPath:
     '~/dev/librarian-build/work/gate2-fix3.js'})`, no arguments (one Opus builder, one independent Opus check), then
     the lead's suite run, the merge and a new tag for the pinned checkout.
-- Running when this was written: run `wf_f5557e09-0f2` (`~/dev/librarian-build/work/runbook.js`): the first-run
-  sheet rewritten for this code, its check script, a rehearsal on a copy, an independent reader, the mends. Results
-  in `~/dev/librarian-build/out/first-run/` (`runbook.md`, `first_run_check.py`, `rehearsal.md`); the reports with
-  `notes/showres.py` on that run's `journal.jsonl` (labels `sheet:write`, `sheet:follow`, `sheet:mend`). If it was
-  stopped (battery): start it again with the same arguments (they are in the run's `journal.jsonl`, and the lead's
-  notes for the writer are `work/runbook-notes.md`); the writer carries on from what is in `out/first-run/`.
+- STOPPED at 40% battery on 19 Dec at 07:58, nothing running. Run `wf_f5557e09-0f2`
+  (`~/dev/librarian-build/work/runbook.js`: the first-run sheet rewritten for this code, its check script, a
+  rehearsal on a copy, an independent reader, the mends) was stopped forty minutes into its first stage. Its work is
+  kept: the check script in `~/dev/librarian-build/out/first-run/`, the rehearsal harness and records in
+  `~/dev/librarian-build/work/first-run/`, and the lead's `work/first-run/HANDOFF.md`. The sheet itself
+  (`out/first-run/runbook.md`) and `rehearsal.md` are NOT written yet.
+- To restart, on mains: `Workflow({scriptPath: '~/dev/librarian-build/work/runbook.js', args: {tip, additions_file,
+  notes}})` with the three arguments of the stopped run (first line of its `journal.jsonl` under
+  `~/.claude/projects/-Users-awandedibidi-dev/<session>/subagents/workflows/wf_f5557e09-0f2/`; the lead's notes for
+  the writer are `work/runbook-notes.md`), and add to `notes`: "FIRST read `work/first-run/HANDOFF.md`: an earlier
+  writer was stopped at 40% battery and left most of the work." Reports afterwards with `notes/showres.py` (labels
+  `sheet:write`, `sheet:follow`, `sheet:mend`). Do NOT make `~/dev/librarian-app` while those agents run: an agent
+  following the sheet's commands literally must find no real `librarian` command there.
 - Then, in order:
   1. Read the sheet, the check script and the reader's verdict; mend what is left.
   2. The pinned checkout for the icon: a plain clone at the tag, `~/dev/librarian-app`, with its own venv holding
