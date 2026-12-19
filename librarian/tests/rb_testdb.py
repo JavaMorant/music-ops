@@ -177,3 +177,39 @@ def _remove_scratch_folders():
     """Scratch copies a test leaves (runs it never closes) are removed after it."""
     with scratch_cleanup():
         yield
+
+
+# --- the copy of his real database, pointed at stand-ins (after the gate's fix round) ------------
+REFUSE_HIS_PATHS: list = []  # conftest.his_paths_refused puts the running test's arm() here
+
+
+def his_db_copy(folder: Path, fixture: Path) -> Path:
+    """A copy of the read-only master ``fixture`` in ``folder`` (its playlist XML beside it) with
+    every track row pointed at a stand-in place: the same path under ``folder/his`` (doubled rows
+    stay doubled, nothing there exists until the test makes it). No row names a place of his, so the
+    test behaves the same whether his drives are plugged in or not; from here on the test's looks at
+    a place of his are refused (conftest.his_paths_refused)."""
+    import shutil
+
+    from librarian import rb_db
+
+    folder.mkdir(parents=True, exist_ok=True)
+    db = folder / "master.db"
+    shutil.copyfile(fixture, db)
+    os.chmod(db, 0o644)
+    xml = fixture.with_name("masterPlaylists6.xml")
+    if xml.exists():
+        shutil.copyfile(xml, folder / xml.name)
+    import sqlcipher3
+
+    con = sqlcipher3.connect(str(db))
+    con.execute(f"PRAGMA key = '{rb_db._key()}'")
+    try:
+        con.execute("UPDATE djmdContent SET FolderPath = ? || CASE WHEN substr(FolderPath, 1, 1) = '/' "
+                    "THEN '' ELSE '/' END || FolderPath WHERE FolderPath IS NOT NULL", (str(folder / "his"),))
+        con.commit()
+    finally:
+        con.close()
+    for arm in REFUSE_HIS_PATHS:
+        arm()
+    return db

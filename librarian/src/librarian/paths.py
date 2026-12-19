@@ -164,3 +164,33 @@ def collision_free(dest: Path, reserved: set[str], ignore: Path | None = None) -
 def quarantine_dest(library_root: Path, name: str, reserved: set[str]) -> Path:
     """A collision-free path for ``name`` inside the library's quarantine dir."""
     return collision_free(library_root / QUARANTINE_DIRNAME / name, reserved)
+
+
+def short_folder(folder, *, library=None, holding=None, home=None) -> str:
+    """A folder in short form for a sentence (G10: no whole paths inside sentences):
+    "the set-aside folder", "the holding folder", "the top of your library",
+    "House in your library", "~/Downloads", else the folder's own name."""
+    folder = Path(folder)
+
+    def rel(base) -> str | None:
+        if base is None:
+            return None
+        a, b = norm_key(folder), norm_key(Path(base))
+        if a == b:
+            return "."
+        if not a.startswith(b + os.sep):
+            return None
+        n = len(Path(a[len(b) + 1:]).parts)  # (the folder's own spelling, not the folded one)
+        return str(Path(*Path(os.path.abspath(folder)).parts[-n:]))
+
+    if library is not None and rel(Path(library) / QUARANTINE_DIRNAME) is not None:
+        return "the set-aside folder"
+    if rel(holding) is not None:
+        return "the holding folder"
+    r = rel(library)
+    if r is not None:
+        return "the top of your library" if r == "." else f"{r} in your library"
+    r = rel(home if home is not None else Path.home())
+    if r is not None:
+        return "~" if r == "." else f"~/{r}"
+    return folder.name or str(folder)

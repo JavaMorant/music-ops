@@ -51,7 +51,7 @@
       .ws-opt:has(input:checked){border-color:#7da7ff;background:rgba(125,167,255,.08)}
       .ws-opt input{accent-color:#7da7ff}
       .ws-ico{width:18px;text-align:center}
-      .ws-lab{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      .ws-lab{flex:1;overflow-wrap:anywhere}
       .ws-rb{font-size:10px;font-weight:700;color:#56d38f;border:1px solid rgba(86,211,143,.4);
         border-radius:5px;padding:1px 6px;white-space:nowrap;letter-spacing:.04em}
       .ws-actions{display:flex;justify-content:space-between;align-items:center;gap:10px}
@@ -67,8 +67,8 @@
     document.head.appendChild(s);
   }
 
-  async function promptOnFirstVisit() {
-    if (sessionStorage.getItem("ws-chosen")) return;   // once per browser session
+  async function promptOnFirstVisit(force) {
+    if (!force && sessionStorage.getItem("ws-chosen")) return;   // once per browser session
     let data;
     try { data = await (await fetch("/api/roots")).json(); } catch (e) { return; }
     if (!data || !data.roots || !data.roots.length) return;
@@ -77,15 +77,15 @@
     overlay.className = "ws-modal";
     overlay.innerHTML =
       `<div class="ws-card">
-        <div class="ws-h">Where is librarian working?</div>
-        <div class="ws-sub">Pick a folder or a plugged-in USB. You can change this anytime from the header.</div>
+        <div class="ws-h">${force ? "Where is your library?" : "Where is librarian working?"}</div>
+        <div class="ws-sub">${force ? "Pick the folder that holds your music library. You can change it later." : "Pick a folder or a plugged-in USB. You can change this anytime from the header."}</div>
         <div class="ws-list">${data.roots.map((r) =>
           `<label class="ws-opt"><input type="radio" name="ws-root" value="${esc(r.path)}" ${r.path === data.current ? "checked" : ""}>`
           + `<span class="ws-ico">${r.kind === "usb" ? "🔌" : r.kind === "folder" ? "📁" : "▸"}</span>`
           + `<span class="ws-lab">${esc(r.label)}</span>`
           + `${r.rekordbox ? '<span class="ws-rb">rekordbox</span>' : ""}</label>`).join("")}</div>
         <div class="ws-actions">
-          <button class="ws-skip" id="ws-skip">keep current</button>
+          <button class="ws-skip" id="ws-skip">${force ? "Not now" : "keep current"}</button>
           <button class="ws-go" id="ws-go">Use this folder</button>
         </div>
       </div>`;
@@ -97,6 +97,7 @@
       const chosen = overlay.querySelector("input[name=ws-root]:checked");
       const path = chosen ? chosen.value : data.current;
       sessionStorage.setItem("ws-chosen", "1");        // set BEFORE reload so it won't re-prompt
+      if (!path) { alert("Pick a folder from the list first."); return; }
       if (path === data.current) { overlay.remove(); return; }
       try {
         const r = await fetch("/api/root", { method: "POST",
@@ -109,6 +110,7 @@
 
   window.Workspace = {
     promptOnFirstVisit,
+    choose() { return promptOnFirstVisit(true); },
     init() {
       const sel = document.getElementById("rootSel");
       if (sel) sel.addEventListener("change", (e) => switchRoot(e.target.value));
@@ -124,5 +126,7 @@
     get scanning() { return scanning; },
   };
 
-  promptOnFirstVisit();   // prompt for the working folder on first load this session
+  // Pages of the window keep the library in the settings file and ask only when
+  // none is chosen (data-ws-prompt="off" on <body>; Home calls Workspace.choose()).
+  if (document.body.dataset.wsPrompt !== "off") promptOnFirstVisit();
 })();

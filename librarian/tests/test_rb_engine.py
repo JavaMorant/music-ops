@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 from pathlib import Path
 
 import pytest
@@ -141,7 +142,8 @@ def test_db_run_refuses_when_the_librarys_drive_is_gone(tmp_path, live):
 
 @pytest.mark.parametrize("edit,match", [
     ({"type": "relink", "old_path": "/x", "new_path": "/y"}, "relinks follow the file moves"),
-    ({"type": "merge_stats"}, "may list only"),
+    ({"type": "merge_stats"}, "malformed"),
+    ({"type": "track_move"}, "may list only"),
     ({"type": "genre", "colour": "red"}, "malformed"),
 ])
 def test_plan_edits_refuse_what_the_rulings_do_not_allow(lib, live, runs, edit, match):
@@ -281,7 +283,8 @@ def test_undo_after_a_rekordbox_session_reverses_only_untouched_edits(lib, live,
     assert status == {"a.mp3": REVERTED, "b.mp3": DONE}
     report = undone.rekordbox_db["undos"][-1]["undo_plan"]
     assert any("stays where it is" in s for s in report["left_alone"])
-    assert any("Genre of track 3" in s for s in report["left_alone"])
+    assert any(s.startswith("The genre of") and "stays as it is" in s for s in report["left_alone"])
+    assert not any(re.search(r"track \d", s, re.I) for s in report["left_alone"])
 
 
 def test_undo_partial_is_finished_by_a_second_undo(lib, live, runs, monkeypatch):
@@ -416,8 +419,8 @@ def test_engine_keeps_safe_move_for_db_undo(lib, live, runs, monkeypatch):
     journal = _apply(_plan(lib, edits=False), runs, live)
     real_plan = rb_undo.plan_undo
 
-    def plan_then_a_file_appears(section, q):
-        plan = real_plan(section, q)
+    def plan_then_a_file_appears(section, q, **kw):
+        plan = real_plan(section, q, **kw)
         make_file(lib / "a.mp3", b"someone put a file here")
         return plan
 
@@ -650,7 +653,8 @@ def test_undo_keeps_a_file_that_cannot_go_back_and_finishes_the_rest(lib, live, 
     report = undone.rekordbox_db["undos"][-1]["undo_plan"]
     assert report["files_kept"] == [str(lib / "m" / which)]
     said = [s for s in report["left_alone"] if which in s]
-    assert said and ("another file" in said[0] if case == "old-place-taken" else "not there" in said[0])
+    assert said and ("another file" in said[0] if case == "old-place-taken" else "not at its old place" in said[0])
+    assert str(lib) not in said[0] and "in your library" in said[0]  # places in short form (G10)
     assert len(undone.rekordbox_db["undos"]) == 1  # one undo, no undo-partial
     after = (tree_digest(lib), rb_db.sha256_file(live))
     with pytest.raises(EngineError, match="already been undone"):
@@ -683,6 +687,13 @@ def test_undo_of_a_run_that_never_swapped_keeps_a_file_that_cannot_go_back(lib, 
         assert (lib / "m" / "a.mp3").exists()
     kept = undone.rekordbox_db["files_left_alone"]
     assert len(kept) == 1 and "a.mp3" in kept[0]
+    # Never swapped: its tracks point at the OLD place, and the sentence says so and what to do
+    # (polish list: never "where the librarian last put it" here); places in short form (G10).
+    if case == "old-place-taken":
+        assert "now point at that other file" in kept[0] and "use Relocate on them and point them at a.mp3" in kept[0]
+    else:
+        assert "still point at its old place, in the top of your library" in kept[0] and "Relocate" in kept[0]
+    assert "where the librarian last put it" not in kept[0] and str(lib) not in kept[0]
     assert rb_db.sha256_file(live) == live_hash
     after = tree_digest(lib)
     with pytest.raises(EngineError, match="already been undone"):

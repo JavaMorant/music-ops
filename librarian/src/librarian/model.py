@@ -5,15 +5,27 @@ a single byte moves on disk.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
-# Action kinds. Both are mechanically a *move* (no copy, no re-encode, no
-# delete) — the kind only records intent for the review table and the report.
+# Action kinds. MOVE and QUARANTINE are mechanically a *move* (no copy, no
+# re-encode, no delete); the kind only records intent for the review table and the
+# report. COPY_IN (window ruling N6) is the one action that crosses volumes: a file
+# from outside the library is copied in, flushed, checked by SHA-256, and only then
+# is the original moved into ``<holding>/<run id>/`` (never deleted). HOLD (window
+# ruling N8) moves a file from outside the library that he already has in it into the
+# holding folder: a plain move on one drive, the same kind filing uses for originals.
 MOVE = "move"            # rename / relocate a track within the library
 QUARANTINE = "quarantine"  # set a duplicate or reject aside (never deleted)
+COPY_IN = "copy_in"      # file new music: copy in, check, then the original to holding
+HOLD = "hold"            # clear a copy he already has: into the holding folder (never deleted)
 
-ACTION_KINDS = (MOVE, QUARANTINE)
+ACTION_KINDS = (MOVE, QUARANTINE, COPY_IN, HOLD)
+# What a proof of "the same audio at the same place" holds for each file (window ruling
+# L7, writer ruling W14.10): its size and modified time on disk when it was worked out,
+# where the audio data starts, its length and its SHA-256.
+PROOF_FIELDS = ("size", "mtime_ns", "audio_start", "audio_length", "sha256")
+PROOF_FILES = ("src", "library_copy")
 
 
 @dataclass(frozen=True)
@@ -22,26 +34,48 @@ class Action:
 
     Paths are absolute. ``src`` and ``dest`` must differ. The engine guarantees
     this never overwrites an existing file, so an Action never destroys data.
+    ``holding`` (COPY_IN and HOLD only, and required there) is the holding folder: a
+    copy-in's original goes into ``<holding>/<run id>/`` once its copy is proved; a
+    HOLD's ``dest`` lies inside it.
+
+    ``library_copy`` and ``proof`` (HOLD only, both or neither; window ruling L2, writer
+    ruling W14.10): the cleared copy's Rekordbox entry takes this library copy (edit 10)
+    instead of following the file into the holding folder. ``proof`` is
+    ``{"src": {...}, "library_copy": {...}}``, each with ``PROOF_FIELDS``.
     """
 
     kind: str
     src: Path
     dest: Path
     reason: str
+    holding: Path | None = None
+    library_copy: Path | None = None
+    proof: dict | None = field(default=None, hash=False)
 
     def __post_init__(self) -> None:
         if self.kind not in ACTION_KINDS:
             raise ValueError(f"unknown action kind: {self.kind!r}")
         if self.src == self.dest:
             raise ValueError(f"action src and dest are identical: {self.src}")
+        if (self.kind in (COPY_IN, HOLD)) != (self.holding is not None):
+            raise ValueError("a copy-in or hold action, and only those, names a holding folder")
+        if (self.library_copy is not None or self.proof is not None) and (
+                self.kind != HOLD or self.library_copy is None or not isinstance(self.proof, dict)):
+            raise ValueError("only a hold names a library copy, and then with the proof of the same audio")
 
     def to_dict(self) -> dict:
-        return {
+        d = {
             "kind": self.kind,
             "src": str(self.src),
             "dest": str(self.dest),
             "reason": self.reason,
         }
+        if self.holding is not None:
+            d["holding"] = str(self.holding)
+        if self.library_copy is not None:
+            d["library_copy"] = str(self.library_copy)
+            d["proof"] = {k: dict(v) if isinstance(v, dict) else v for k, v in self.proof.items()}
+        return d
 
     @classmethod
     def from_dict(cls, data: dict) -> Action:
@@ -50,6 +84,9 @@ class Action:
             src=Path(data["src"]),
             dest=Path(data["dest"]),
             reason=data["reason"],
+            holding=Path(data["holding"]) if data.get("holding") else None,
+            library_copy=Path(data["library_copy"]) if data.get("library_copy") else None,
+            proof=data.get("proof"),
         )
 
 
@@ -166,7 +203,9 @@ class Plan:
     # of its rows with it (relinks are derived from the actions, quarantine moves
     # included, never listed here), and ``rb_edits`` holds the explicit edits as
     # ``rb_edits.edit_to_dict`` records: genre, playlist_add, playlist_create,
-    # track_add. They are applied after the relinks, in order.
+    # track_add, and edits 6 to 9 (repoint, merge_stats, mytag_move, history_move). They
+    # are applied after the relinks, in order. Edit 10 is never listed: a HOLD that names
+    # its ``library_copy`` makes it, in place of that file's relink, before the relinks.
     rekordbox_db: bool = False
     rb_edits: list[dict] | None = None
 

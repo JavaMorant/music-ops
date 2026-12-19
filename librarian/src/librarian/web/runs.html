@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>librarian · Runs</title>
+<link rel="stylesheet" href="/window.css" />
+</head>
+<body data-ws-prompt="off">
+<header>
+  <span class="brand">librarian</span>
+  <nav class="tabs" id="nav" data-active="runs"></nav>
+  <span class="spacer"></span>
+</header>
+<main>
+  <h1>Runs</h1>
+  <p class="lede">Every change the librarian applied, newest first. The newest one can be undone: any files it moved go back where they were, and what it changed in Rekordbox is put back.</p>
+  <div id="msg"></div>
+  <div id="settled"></div>
+  <div class="panel" id="runsPanel"><ul class="runs" id="runs"><li class="muted">Reading…</li></ul></div>
+</main>
+<script src="/nav.js"></script>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) =>
+  ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;" }[c]));
+function say(kind, text) { $("msg").innerHTML = text ? `<div class="banner ${kind}">${esc(text)}</div>` : ""; }
+// The banner after an undo (U2): one headline, green only when everything went back, and
+// one line per file in an expander (open when something could not be put back).
+function undoBanner(r) {
+  const files = r.files || [], notes = r.notes || [];
+  const stayed = files.filter((f) => !f.back).length;
+  const rows = files.map((f) => `<li><b>${esc(f.name)}</b>: ${esc(f.where)}${f.why
+      ? `<div class="reason">${esc(f.why)}${f.todo ? " " + esc(f.todo) : ""}</div>` : ""}</li>`).join("")
+    + notes.map((n) => `<li class="reason">${esc(n)}</li>`).join("");
+  const details = rows ? `<details${stayed ? " open" : ""} style="margin-top:6px"><summary>${
+      stayed === files.length ? "Why each file could not be put back"
+        : stayed ? "Each file, and why some could not be put back" : "Each file"}</summary><ul>${rows}</ul></details>` : "";
+  $("msg").innerHTML = `<div class="banner ${r.tone === "ok" ? "ok" : "warm"}"><div>${esc(r.headline)}${details}</div></div>`;
+}
+
+// Under an undone run: each file the undo could not put back, and why (the banner is gone
+// once he leaves the page that showed it).
+function undoReasons(r) {
+  const lines = r.undo_lines || [], notes = r.undo_notes || [];
+  if (!lines.length && !notes.length) return "";
+  const n = lines.length;
+  const rows = lines.map((f) => `<li><b>${esc(f.name)}</b>: ${esc(f.where)}<div class="reason">${esc(f.why)}${
+      f.todo ? " " + esc(f.todo) : ""}</div></li>`).join("") + notes.map((x) => `<li class="reason">${esc(x)}</li>`).join("");
+  return `<details style="margin-top:4px"><summary class="muted">${n
+      ? `${n === 1 ? "1 file" : n + " files"} not put back: why` : "Notes from the undo"}</summary><ul class="undo-why">${rows}</ul></details>`;
+}
+const shown = new Map();
+
+async function api(path, opts) {
+  let r;
+  try { r = await fetch(path, opts); }
+  catch (e) { throw new Error("Librarian is not running (it stops after two idle hours or when you quit it). Open it again from the Dock."); }
+  let body = null;
+  try { body = await r.json(); } catch (e) {}
+  if (!r.ok) throw new Error((body && body.detail) || "Librarian did not answer. Reload the page.");
+  return body;
+}
+
+function badge(r) {
+  if (r.broken) return '<span class="badge bad">cannot be read</span>';
+  if (r.status === "undone") return '<span class="badge dim">undone</span>';
+  if (r.running) return '<span class="badge warm">working</span>';
+  if (r.unfinished) return '<span class="badge warm">unfinished</span>';
+  return '<span class="badge ok">done</span>';
+}
+
+async function load() {
+  let d;
+  try { d = await api("/api/window/runs"); } catch (e) { say("bad", e.message); return; }
+  // With the library away (or not chosen) the banner says so; no empty panel under it.
+  $("runsPanel").hidden = d.state !== "ready";
+  if (d.state !== "ready") {
+    say("warm", d.message);
+    $("runs").innerHTML = "";
+    return;
+  }
+  $("settled").innerHTML = d.settled.length
+    ? `<div class="banner warm"><div>Some runs had stopped partway and were checked just now:<ul>${
+        d.settled.map((m) => `<li>${esc(m)}</li>`).join("")}</ul></div></div>` : "";
+  if (!d.runs.length) { $("runs").innerHTML = `<li class="muted">${esc(d.message)}</li>`; return; }
+  shown.clear();
+  d.runs.forEach((r) => shown.set(r.run_id, r));
+  $("runs").innerHTML = d.runs.map((r) => `<li>
+      <span class="when">${esc(r.when) || "&nbsp;"}</span>
+      <span class="body"><div class="first">${badge(r)}<span class="what">${esc(r.what)}</span></div>
+        <div class="muted">${esc(r.status_words)}${r.rekordbox ? " " + esc(r.rekordbox) : ""}</div>${undoReasons(r)}
+        <div class="id">${esc(r.run_id)}</div></span>
+      ${!r.undoable ? "" : r.undo_refusal ? `<span class="refusal">${esc(r.undo_refusal)}</span>`
+        : `<button class="secondary small" data-undo="${esc(r.run_id)}">Undo</button>`}
+    </li>`).join("");
+  document.querySelectorAll("[data-undo]").forEach((b) => { b.onclick = () => undo(b.dataset.undo); });
+}
+
+async function undo(runId) {
+  const row = shown.get(runId) || {};
+  if (!confirm(row.undo_question || "Undo this run? Nothing is deleted.")) return;
+  try {
+    const r = await api("/api/window/undo", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ run_id: runId }) });
+    undoBanner(r);
+  } catch (e) { say("bad", e.message); }
+  load();
+}
+
+load();
+</script>
+</body>
+</html>

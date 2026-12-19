@@ -134,15 +134,10 @@
   .toolbar{display:flex;gap:10px;align-items:center;margin:14px 0}
 </style>
 </head>
-<body>
+<body data-ws-prompt="off">
 <header>
   <span class="brand">librarian</span>
-  <nav class="tabs">
-    <a class="tab" href="/"><span class="dot" style="background:#7da7ff"></span>Review</a>
-    <a class="tab" href="/pulse.html"><span class="dot" style="background:#56d38f"></span>Pulse</a>
-    <a class="tab" href="/dedupe.html"><span class="dot" style="background:#e5ab5b"></span>Duplicates</a>
-    <a class="tab active" href="/setplan.html"><span class="dot" style="background:#b98ede"></span>Setplan</a>
-  </nav>
+  <nav class="tabs" id="nav" data-active="sets"></nav>
 </header>
 <main class="wrap">
   <div class="kicker">PLAN A SET <span class="muted">— harmonic + BPM arc + your own play history</span></div>
@@ -165,6 +160,7 @@
   </form>
   <div id="spOut"></div>
 </main>
+<script src="/nav.js"></script>
 <script>
 let PLAN = null;
 const $ = id => document.getElementById(id);

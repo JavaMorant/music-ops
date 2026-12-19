@@ -26,9 +26,11 @@ does the artist identity. An MBID may only split: two files whose MBIDs differ
 (or only one of which has one) are at most review. It never stands in for the
 artist, the core title, the signature or the length.
 
-Keep selection within a group: rating → lossless → audio-only over video →
-bitrate → size → original name over a "(1)"/" copy" name → not in a
-raw-download folder → path. Drops are NEVER deleted — the engine routes them to
+Keep selection within a group: in Rekordbox's Collection → more cues → rating →
+in more playlists → has artist and title tags (the Rekordbox facts are optional
+and count as "no" when unknown) → lossless → audio-only over video → bitrate →
+size → original name over a "(1)"/" copy" name → not in a raw-download folder →
+path. Drops are NEVER deleted — the engine routes them to
 quarantine through the reversible plan/apply/undo path.
 """
 
@@ -72,6 +74,12 @@ class FileInfo:
     tag_title: str | None = None      # the file's own title tag, when known
     title_source: str = "tags"        # where ``title`` came from: tags|filename|acoustid
     own_artist: str | None = None     # the file's own artist when ``artist`` came from a lookup
+    # Rekordbox's facts (D2), optional: None = unknown, which ranks as "no". With none
+    # of them set the copy that stays is chosen exactly as before they existed.
+    in_collection: bool | None = None  # Rekordbox's Collection has a track at this path
+    cues: int | None = None            # its cue count (hot cues and memory cues)
+    playlists: int | None = None       # how many playlists it sits in
+    tagged: bool | None = None         # the file has both an artist and a title tag
 
     @property
     def lossless(self) -> bool:
@@ -161,11 +169,15 @@ def _is_copy_name(path: Path) -> bool:
 
 
 def quality_score(fi: FileInfo) -> tuple:
-    """Higher is better. Rating first so a rated/cued copy wins; then audio
-    quality (lossless, audio-only over a video container, bitrate, size); then
-    the original filename over a "(1)"/" copy"; then copies outside raw-download
-    folders. ``_rank`` adds the path as the stable last tiebreak."""
-    return (fi.rating, fi.lossless, not fi.video, fi.bitrate, fi.size,
+    """Higher is better. The copy that stays (D2): in Rekordbox's Collection; has
+    more cues (D2a: the count; unknown counts as none); higher rating; in more
+    playlists; has artist and title tags; then audio quality (lossless, audio-only
+    over a video container, bitrate, size); then the original filename over a
+    "(1)"/" copy"; then copies outside raw-download folders. ``_rank`` adds the path
+    as the stable last tiebreak. An unknown Rekordbox fact (None) counts as "no", so
+    without them the order is rating, then quality, as before."""
+    return (bool(fi.in_collection), fi.cues or 0, fi.rating, fi.playlists or 0, bool(fi.tagged),
+            fi.lossless, not fi.video, fi.bitrate, fi.size,
             not _is_copy_name(fi.path), 0 if _is_junk(fi.path) else 1)
 
 
@@ -271,6 +283,36 @@ def plan_groups(infos: list[FileInfo]) -> list[DupGroup]:
                     break
     groups.sort(key=lambda g: str(g.keep.path))
     return groups
+
+
+SAME, REVIEW, DIFFERENT = "same", "review", "different"
+
+
+def pair_verdict(a: FileInfo, b: FileInfo) -> tuple[str, str]:
+    """For two files, exactly one of "same", "review" or "different", with a plain
+    reason. The answer is read from ``plan_groups([a, b])``, so the rules live in
+    one place: "same" when one is a drop of the other, "review" when one is listed
+    for review against the other, else "different". The order of the two never
+    matters. When "different" but the artist and core title match, the reason
+    says "another version of the same song"."""
+    if a.path == b.path:
+        raise ValueError("pair_verdict compares two different files")
+    groups = plan_groups([a, b])
+    if any(g.drops for g in groups):
+        return SAME, "the same recording: same artist, title and version, and the lengths match"
+    for g in groups:
+        for r in g.review:
+            return REVIEW, r.reason
+    fa, fb = _facts(a), _facts(b)
+    if fa.scope is None or fb.scope is None:
+        return DIFFERENT, "a different song (one of them has no title to compare)"
+    if fa.scope[1:3] != fb.scope[1:3]:
+        return DIFFERENT, "a different song (the artist or the title differs)"
+    if fa.scope != fb.scope:
+        ver = " vs ".join(f"'{t}'" if t else "the plain version" for t in (fa.sig.text(), fb.sig.text()))
+        return DIFFERENT, f"another version of the same song ({ver})"
+    return DIFFERENT, (f"another version of the same song (lengths {_fmt(fa.length)} and "
+                       f"{_fmt(fb.length)} are more than {REVIEW_MAX_S:.0f}s apart)")
 
 
 def summarise(groups: list[DupGroup]) -> dict:

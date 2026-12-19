@@ -172,6 +172,7 @@
 </head>
 <body>
 <div id="root"></div>
+<script src="/nav.js"></script>
 <script src="/workspace.js"></script>
 <script>
 // Self-contained, dependency-free SPA. No CDN, no build step, no in-browser
@@ -208,18 +209,9 @@ function kicker(label, note) {
   return h("div", { class: "kicker" }, label, note && h("span", { class: "note" }, note));
 }
 
-// Shared 3-way nav (Review · Pulse · Duplicates), current section highlighted.
+// The shared navigation is drawn by nav.js into this placeholder.
 function navTabs(active) {
-  const tabs = [
-    ["review", "/", "#7da7ff", "Review"],
-    ["pulse", "/pulse.html", "#56d38f", "Pulse"],
-    ["dupes", "/dedupe.html", "#e5ab5b", "Duplicates"],
-    ["setplan", "/setplan.html", "#b98ede", "Setplan"],
-  ];
-  return h("nav", { class: "tabs" },
-    tabs.map(([k, href, color, label]) =>
-      h("a", { class: "tab" + (k === active ? " active" : ""), href },
-        h("span", { class: "dot", style: { background: color } }), label)));
+  return h("nav", { class: "tabs", id: "nav", "data-active": "" });
 }
 
 // --- API -------------------------------------------------------------------
@@ -392,8 +384,6 @@ function render() {
       rootControl(s)),
     h("main", null,
       s.msg && h("div", { class: "banner " + s.msg.kind }, h("span", null, s.msg.text)),
-      kicker("Organise with AI", "describe it in plain English, review the plan"),
-      organizePanel(s),
       kicker("Scan", "dry-run — nothing changes until you apply"),
       modeBar(s),
       s.mode === "inbox" && dropzone(),
@@ -404,6 +394,7 @@ function render() {
       s.plan && s.plan.report_md && kicker("Report"),
       s.plan && s.plan.report_md && h("div", { class: "panel" }, h("pre", null, s.plan.report_md)),
       runsPanel(s)));
+  if (window.LibNav) window.LibNav.render();   // the shared navigation (nav.js)
 }
 
 // --- actions ---------------------------------------------------------------

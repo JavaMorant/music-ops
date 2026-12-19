@@ -35,17 +35,27 @@ JOURNAL_NAME = "journal.json"
 
 @dataclass
 class JournalAction:
-    """An Action plus its execution status within a run."""
+    """An Action plus its execution status within a run.
+
+    ``copy`` is a copy-in's step record (window ruling N6), each step written before
+    it happens: ``step`` (copying, placing, checking, holding, done), ``tmp`` (the
+    hidden temp name in the destination folder), ``size``, the two hashes, ``held``
+    (the original's place in the holding folder), ``original`` (held / kept) and,
+    once undone, ``undo_step`` and ``undone`` (where the library copy was put)."""
 
     action: Action
     status: str = PENDING
+    copy: dict | None = None
 
     def to_dict(self) -> dict:
-        return {**self.action.to_dict(), "status": self.status}
+        d = {**self.action.to_dict(), "status": self.status}
+        if self.copy is not None:
+            d["copy"] = self.copy
+        return d
 
     @classmethod
     def from_dict(cls, data: dict) -> JournalAction:
-        return cls(action=Action.from_dict(data), status=data["status"])
+        return cls(action=Action.from_dict(data), status=data["status"], copy=data.get("copy"))
 
 
 @dataclass
@@ -95,6 +105,12 @@ class Journal:
     # The Rekordbox database section (ruling W12): plain JSON kept apart from the
     # XML bookkeeping above. None when the run did not touch Rekordbox's database.
     rekordbox_db: dict | None = None
+    # Plain sentences an undo wrote: what it left where it was and why (copy-ins).
+    undo_notes: list[str] = field(default_factory=list)
+    # What the undo that finished the run did (window ruling U2): per file, whether it
+    # went back and, when not, one plain reason; whether any Rekordbox edit was reversed.
+    # The window builds every sentence after an undo from this. None until undone.
+    undo_report: dict | None = None
     run_dir: Path | None = field(default=None, compare=False)
 
     def to_dict(self) -> dict:
@@ -108,6 +124,8 @@ class Journal:
             "actions": [a.to_dict() for a in self.actions],
             "tag_edits": [t.to_dict() for t in self.tag_edits],
             "rekordbox_db": self.rekordbox_db,
+            "undo_notes": self.undo_notes,
+            "undo_report": self.undo_report,
         }
 
     @classmethod
@@ -122,6 +140,8 @@ class Journal:
             actions=[JournalAction.from_dict(a) for a in data["actions"]],
             tag_edits=[JournalTagEdit.from_dict(t) for t in data.get("tag_edits", [])],
             rekordbox_db=data.get("rekordbox_db"),
+            undo_notes=list(data.get("undo_notes") or []),
+            undo_report=data.get("undo_report"),
         )
 
 

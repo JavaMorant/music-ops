@@ -36,3 +36,40 @@ def guard_origin(request: Request) -> None:
         value = request.headers.get(header)
         if value and _host_of(value) not in _ALLOWED_HOSTS:
             raise HTTPException(status_code=403, detail="cross-origin request rejected")
+
+
+REFUSED_HOST = ("The librarian only answers its own window on this Mac (the address must be "
+                "127.0.0.1 or localhost). Open it from the Librarian app.")
+REFUSED_ORIGIN = ("Another website tried to use the librarian, so the request was refused. "
+                  "Use the librarian from its own window.")
+
+
+def check_request(headers) -> str | None:
+    """The refusal sentence for a request from anywhere but our own pages, else None."""
+    host = _host_of(headers.get("host", ""))
+    if host and host not in _ALLOWED_HOSTS:
+        return REFUSED_HOST
+    for header in ("origin", "referer"):
+        value = headers.get(header)
+        if value and _host_of(value) not in _ALLOWED_HOSTS:
+            return REFUSED_ORIGIN
+    # A request another page makes with no Origin or Referer (an <img>, a link with
+    # referrerpolicy=no-referrer) is still marked by the browser. Only our own pages
+    # ("same-origin") and an address typed or bookmarked ("none") may pass.
+    site = (headers.get("sec-fetch-site") or "").strip().lower()
+    if site and site not in ("same-origin", "none"):
+        return REFUSED_ORIGIN
+    return None
+
+
+def install_guard(app) -> None:
+    """Ruling G3: Host and Origin are checked on every route, GET included, in this
+    one place (an HTTP middleware in front of every route and the static pages)."""
+    from fastapi.responses import JSONResponse
+
+    @app.middleware("http")
+    async def _guard(request: Request, call_next):
+        refusal = check_request(request.headers)
+        if refusal is not None:
+            return JSONResponse(status_code=403, content={"detail": refusal})
+        return await call_next(request)

@@ -27,13 +27,21 @@ Journal records (W12), one dict per edit, all IDs as strings:
   playlist_add   playlist_id, track_id, entry_id, track_no, skipped
   playlist_create playlist_id, parent_id, name, created
   track_add      path, track_id, title
-  repoint (6, built with the duplicates step) entry_id, playlist_id, dropped_id, keeper_id,
+  repoint (6)    one per playlist entry: entry_id, playlist_id, dropped_id, keeper_id,
                  mode "in_place" | "removed", track_no, removed_row (every column, mode
-                 "removed" only)
-  merge_stats (7, built later) dropped_id, keeper_id, plays_added, old_rating, merged_rating
+                 "removed" only), renumbered (mode "removed"), keeper_choice (when the
+                 copy that stays has two rows)
+  merge_stats (7) one per copy that stays: dropped_id (the first), dropped_ids, keeper_id,
+                 plays_added, old_plays, old_rating, merged_rating, keeper_choice, parts
+  mytag_move (8), history_move (9)  one per row moved: row_id, tag_id | history_id,
+                 dropped_id, keeper_id, keeper_choice
+  take_library_copy (10) old_path, new_path, library_copy, moved_id, spare_ids, rows (as
+                 relink), old_genre_id, new_genre_id
 Reversal records written by an undo: relink_rows (rows as relink), genre_back (as genre),
 entry_remove {entry_id, playlist_id, track_no}, repoint_back {entry_id, from_id, to_id},
-stats_back {track_id, plays_subtract, rating_from, rating_to}, entry_reinsert {row}.
+stats_back {track_id, plays_subtract, rating_from, rating_to}, entry_reinsert {row,
+playlist_id, track_no; placed_at, appended, shifted once applied}, mytag_back and
+history_back {row_id, from_id, to_id}.
 """
 
 from __future__ import annotations
@@ -54,9 +62,10 @@ from uuid import uuid4
 
 from . import __version__
 from .rb_edits import (  # noqa: F401  (re-exported: the edit types live beside the door)
-    ADD_DEFAULTS, ADD_SUFFIXES, EDIT_TYPES, AddToPlaylist, AddTrack, CreatePlaylist, PathIndex, RbError,
-    Relink, SetGenre, _Edits, _REVERSALS, _text, edit_from_dict, edit_to_dict, expected_counts, fold, holds,
-    is_noop, nfc, place, same_place,
+    ADD_DEFAULTS, ADD_SUFFIXES, EDIT_TYPES, AddToPlaylist, AddTrack, CreatePlaylist, MergeStats, MoveHistory,
+    MoveMyTags, MovePlaces, PathIndex, RbError, Relink, SetGenre, TakeLibraryCopy, _Edits, _REVERSALS, _text,
+    edit_from_dict, edit_to_dict, expected_counts, fold, holds, is_noop, nfc, place, same_place, side_problems,
+    side_rows,
 )
 from .rb_probes import Probes, real_probes
 
@@ -76,6 +85,12 @@ COUNT_TABLES = {"tracks": "djmdContent", "cues": "djmdCue", "entries": "djmdSong
 POST_SWAP_WARNING = ("Rekordbox started while the library was being updated. Quit Rekordbox without "
                      "changing anything, then run  librarian rekordbox-status --library <your library>  : "
                      "it checks that the changes are in the library.")
+
+
+PROGRAMS_UNREADABLE = ("The librarian could not see which programs are running just now, so it cannot tell whether "
+                       "Rekordbox is still running. Quit Rekordbox if it is open, wait a moment and try again.")
+HOLDERS_UNREADABLE = ("The librarian could not see which programs have files open just now, so it cannot tell "
+                      "whether another program has your Rekordbox library open. Wait a moment and try again.")
 
 
 class RbRefused(RbError):
@@ -337,6 +352,9 @@ def counts(q) -> dict[str, int]:
     return {k: q(f'SELECT count(*) FROM "{t}"')[0][0] for k, t in COUNT_TABLES.items()}
 
 
+NEVER_CHANGED = ("djmdCue", "djmdSongMyTag", "djmdSongHistory")  # W8: only edits 8 and 9 move a link row
+
+
 # --- the guard (W4) ---------------------------------------------------------------
 _OPEN_RB: list = []  # the one pyrekordbox database this process may hold (W1)
 
@@ -350,7 +368,11 @@ def live_refusals(live_db: Path, probes: Probes, *, backup_dir: Path | None = No
     if _OPEN_RB:
         out.append(RbRefused("own-reader", "The librarian itself still has a library copy open. "
                              "Close other librarian windows and try again."))
-    procs = probes.processes()
+    try:  # probes never crash and never pass by accident: a list that cannot be read refuses
+        procs = probes.processes()
+    except Exception:  # noqa: BLE001
+        procs = None
+        out.append(RbRefused("running", PROGRAMS_UNREADABLE))
     if procs:
         hint = ""
         if all(p.lower() != "rekordbox" for p in procs):
@@ -359,7 +381,11 @@ def live_refusals(live_db: Path, probes: Probes, *, backup_dir: Path | None = No
         out.append(RbRefused("running", f"Rekordbox is still running ({', '.join(sorted(set(procs)))}). "
                              f"Quit Rekordbox and try again.{hint}"))
     side = [live_db.with_name(live_db.name + s) for s in ("", "-wal", "-shm")]
-    held = probes.holders(side)
+    try:
+        held = probes.holders(side)
+    except Exception:  # noqa: BLE001
+        held = None
+        out.append(RbRefused("held", HOLDERS_UNREADABLE))
     if held:
         out.append(RbRefused("held", f"Another program has your Rekordbox library open "
                              f"({', '.join(held)}). Close it and try again."))
@@ -546,7 +572,8 @@ def run_edits(db_path: Path, items: list, *, commit: bool) -> list[dict]:
                 kind = item["type"] if isinstance(item, dict) else item.type
                 if kind not in (_REVERSALS if isinstance(item, dict) else EDIT_TYPES):
                     raise RbError(f"internal: {kind!r} cannot be applied here")
-                records.append(getattr(ed, kind)(item))
+                done = getattr(ed, kind)(item)
+                records += done if isinstance(done, list) else [done]  # edit 6: one record per entry
             db.flush()
             q = lambda sql, p=None: db.session.execute(_text(sql), p or {}).fetchall()  # noqa: E731
             bad = [f"{r['type']} {i + 1}" for i, r in enumerate(records) if holds(q, r) is False]
@@ -576,9 +603,12 @@ def rehearse(live_db: Path, items: list) -> list[dict]:
 
 
 # --- verify and swap (W8) ------------------------------------------------------------------
-def verify(scratch: Path, records: list[dict], before_counts: dict, moved=()) -> dict:
+def verify(scratch: Path, records: list[dict], before_counts: dict, moved=(),
+           before_side: dict | None = None) -> dict:
     """W8's checks on the committed scratch copy. ``moved`` is (from, to) per file moved;
-    no row may still point at a ``from``. Raises RbNotSwapped listing every problem."""
+    no row may still point at a ``from``. ``before_side`` (``side_rows`` of the backup)
+    proves that no cue row changed and no My Tag or history row beyond what edits 8 and 9
+    list (``side_problems``). Raises RbNotSwapped listing every problem."""
     scratch, problems = Path(scratch), []
     left = [n for n in os.listdir(scratch.parent) if n.startswith(scratch.name + "-")]
     if left:
@@ -590,12 +620,15 @@ def verify(scratch: Path, records: list[dict], before_counts: dict, moved=()) ->
         for k in COUNT_TABLES:
             if after[k] != exp[k]:
                 problems.append(f"{k}: expected {exp[k]}, found {after[k]}.")
+        if before_side is not None:
+            problems += side_problems(before_side, side_rows(q, NEVER_CHANGED), records)
         for i, r in enumerate(records):
             if not is_noop(r) and holds(q, r) is not True:
                 problems.append(f"edit {i + 1} ({r['type']}) does not read back as intended.")
         index = PathIndex(q("SELECT ID, FolderPath FROM djmdContent"))
     for r in records:  # every path the edits (or an undo's reversals) introduce
-        new = ({row["new_folder_path"] for row in r["rows"]} if r["type"] in ("relink", "relink_rows")
+        new = ({row["new_folder_path"] for row in r["rows"]} if r["type"] in ("relink", "relink_rows",
+                                                                            "take_library_copy")
                else {r["path"]} if r["type"] == "track_add" else set())
         problems += [f"{p} does not exist on disk." for p in sorted(new) if not os.path.exists(p)]
     for src, dst in moved:  # by real place, not the relink's spelling (W8, W15)
@@ -642,7 +675,8 @@ def swap(live_db: Path, scratch: Path, section: dict, record: Callable[[dict], N
         section["outcome"], section["temp_file"] = OUT_SWAPPED, None
         record(section)
     except BaseException as exc:
-        raise RbSwapError(f"The swap of your Rekordbox library was interrupted ({exc}). Do not "
+        said = exc.strerror if isinstance(exc, OSError) and exc.strerror else exc  # the disk's answer, no errno or path
+        raise RbSwapError(f"The swap of your Rekordbox library was interrupted ({said}). Do not "
                           "press Undo: check the run, which settles it from the library's hashes.") from exc
     after = live_refusals(live_db, probes, space=False)
     if after:
@@ -681,6 +715,7 @@ class DbRun:
         self.section = new_section(kind, self.live_db, self.probes)
         self.scratch: Path | None = None
         self.before_counts: dict = {}
+        self.before_side: dict | None = None
 
     def prepare(self) -> None:
         """Guard a, b, c, f -> backup and proof -> guard d, e on the backup -> scratch."""
@@ -692,6 +727,7 @@ class DbRun:
             if found:
                 raise found[0]
             self.before_counts = counts(q)
+            self.before_side = side_rows(q, NEVER_CHANGED)
         self.section["fingerprint"] = fp
         self.scratch = make_scratch(Path(self.section["backup"]), self.section["before_hash"])
         self.record(self.section)
@@ -711,7 +747,7 @@ class DbRun:
 
     def verify(self, moved=()) -> dict:
         key = "edits" if self.section["kind"] == "run" else "reversals"
-        return verify(self.scratch, self.section.get(key, []), self.before_counts, moved)
+        return verify(self.scratch, self.section.get(key, []), self.before_counts, moved, self.before_side)
 
     def swap(self) -> list[str]:
         return swap(self.live_db, self.scratch, self.section, self.record, self.probes)

@@ -17,19 +17,24 @@ from __future__ import annotations
 import contextlib
 import fcntl
 import hashlib
+import json
 import os
+import re
 import threading
 import time
 import unicodedata
 from pathlib import Path
 
 from . import rb_db, rb_undo
-from .journal import APPLIED, DONE, REVERTED, UNDONE, Journal, list_runs, load_journal, write_journal
+from .journal import APPLIED, DONE, PENDING, REVERTED, UNDONE, Journal, list_runs, load_journal, write_journal
 from .paths import db_runs_dir
-from .rb_db import OUT_NOT_SWAPPED, OUT_SWAPPED, OUT_UNDO_PARTIAL, DbRun, Relink, fold
+from .rb_db import OUT_NOT_SWAPPED, OUT_SWAPPED, OUT_UNDO_PARTIAL, DbRun, Relink, TakeLibraryCopy, fold
 from .rb_probes import Probes, real_probes
 
-EXPLICIT_TYPES = ("genre", "playlist_add", "playlist_create", "track_add")
+EXPLICIT_TYPES = ("genre", "playlist_add", "playlist_create", "track_add", "repoint", "merge_stats",
+                  "mytag_move", "history_move")
+ASIDE_EDITS = ("repoint", "merge_stats", "mytag_move", "history_move")  # edits 6 to 9
+ASIDE_KINDS = ("quarantine", "hold")  # the moves whose rows edits 6 to 9 may take from
 
 
 def _engine_error(msg: str):
@@ -117,9 +122,11 @@ def running_now(live: Path | None = None) -> bool:
 
 
 def plan_edits(plan) -> list:
-    """The edits a plan makes: a relink for every file it moves (W14.1, W15: every row
-    that points at the file follows it, quarantine moves included), then the plan's
-    explicit edits in order. Refuses what the rulings do not allow."""
+    """The edits a plan makes: an edit 10 for every HOLD that names a library copy (it IS
+    that file's relink, W14.10), a relink for every other file it moves (W14.1, W15:
+    every row that points at the file follows it, quarantine moves included), then the
+    plan's explicit edits in order (edits 6 to 9 name the going copy by its new place and
+    the copy that stays by its path). Refuses what the rulings do not allow."""
     from .engine import _within
 
     if plan.rb_edits and not plan.rekordbox_db:
@@ -132,6 +139,7 @@ def plan_edits(plan) -> list:
     # preflight already: a destination must be free when the plan is applied.)
     srcs = {fold(a.src) for a in plan.actions}
     dests = {fold(a.dest) for a in plan.actions}
+    copied_in = {fold(a.dest): a for a in plan.actions if a.kind == "copy_in"}
     explicit = []
     for i, d in enumerate(plan.rb_edits or [], 1):
         kind = d.get("type") if isinstance(d, dict) else None
@@ -144,15 +152,69 @@ def plan_edits(plan) -> list:
             raise _engine_error(f"Rekordbox edit {i} is malformed: {exc}") from None
         if kind == "track_add":
             p = Path(edit.path)
-            if fold(p) in srcs or fold(p) in dests:
-                raise _engine_error(f"{p} is moved by this run, so its track is added by a second run "
-                                    "after this one (W14.5).")
-            if not p.is_file() and not Path(rb_db.nfc(p)).is_file():
-                raise _engine_error(f"The file to add must already be in its final place: {p}")
+            copy = copied_in.get(fold(p))
+            if copy is not None:
+                # A file this run copies in (window ruling N6): its track is rehearsed on the
+                # source (the copy is not there yet); the committed row holds the final path.
+                if edit.source is None or fold(edit.source) != fold(copy.src):
+                    raise _engine_error(f"The track for {p.name} must name the file this run copies in "
+                                        f"({copy.src}) as its source.")
+                if not Path(edit.source).is_file():
+                    raise _engine_error(f"The file to copy in is not there: {edit.source}")
+            else:
+                if edit.source is not None:
+                    raise _engine_error(f"A track may name a source only for a file this run copies in: {p}")
+                if fold(p) in srcs or fold(p) in dests:
+                    raise _engine_error(f"{p} is moved by this run, so its track is added by a second run "
+                                        "after this one (W14.5).")
+                if not p.is_file() and not Path(rb_db.nfc(p)).is_file():
+                    raise _engine_error(f"The file to add must already be in its final place: {p}")
             if not _within(plan.library_root, p):
                 raise _engine_error(f"The file to add is outside the library {plan.library_root}: {p}")
+        if kind in ASIDE_EDITS:
+            _check_aside_edit(plan, edit, srcs, dests)
         explicit.append(edit)
-    return [Relink(str(a.src), str(a.dest)) for a in plan.actions] + explicit
+    takes, libs = [], set()
+    for a in plan.actions:
+        if a.library_copy is None:
+            continue
+        b = Path(a.library_copy)
+        if a.kind != "hold":
+            raise _engine_error(f"Only a copy cleared into the holding folder can give its entry to your library "
+                                f"copy: {a.src}")
+        if fold(b) in libs:
+            raise _engine_error(f"Your library copy {b.name} can take only one other copy's Rekordbox entry in one "
+                                "run (W14.10). Nothing was changed.")
+        if fold(b) in srcs or fold(b) in dests:
+            raise _engine_error(f"Your library copy {b.name} is moved by this run, so no entry can take it. "
+                                "Nothing was changed.")
+        if not _within(plan.library_root, b) or not b.is_file():
+            raise _engine_error(f"The library copy must be a file in your library: {b}")
+        libs.add(fold(b))
+        takes.append(TakeLibraryCopy(str(a.src), str(a.dest), str(b)))
+    return (takes + [Relink(str(a.src), str(a.dest)) for a in plan.actions if a.library_copy is None]
+            + explicit)
+
+
+def _check_aside_edit(plan, edit, srcs: set, dests: set) -> None:
+    """Edits 6 to 9 take only from a copy this run sets aside (its rows have followed it,
+    so they are named by its new place) and give only to a copy that stays: a file in
+    the library, there now, that this run does not move (W14.6 to W14.9, W15)."""
+    from .engine import _within
+
+    aside = {fold(a.dest) for a in plan.actions if a.kind in ASIDE_KINDS}
+    froms = list(edit.dropped_paths) if edit.type == "merge_stats" else [edit.dropped_path]
+    if not froms:
+        raise _engine_error("A merge of plays and rating names no copy to take them from.")
+    for p in froms:
+        if fold(p) not in aside:
+            raise _engine_error(f"Playlist places, plays, rating, My Tags and history are moved only from a copy "
+                                f"this run sets aside, named by its new place: {p}")
+    keep = Path(edit.keeper_path)
+    if fold(keep) in srcs or fold(keep) in dests:
+        raise _engine_error(f"The copy that stays is moved by this run, so nothing can move to it: {keep}")
+    if not _within(plan.library_root, keep) or not keep.is_file():
+        raise _engine_error(f"The copy that stays must be a file in your library: {keep}")
 
 
 def check_runs_folder(plan, runs_dir: Path) -> Path:
@@ -266,8 +328,11 @@ def _settle_one(run_dir: Path, live_db: Path) -> list[str]:
             st = rb_undo.settle_interrupted(s, live_db, run_id=journal.run_id)
             s["settled_message"] = st.message
             if s.get("kind") == "undo" and st.applied:
+                from .engine import finish_settled_undo
+
                 _mark_put_back(journal, (s.get("undo_plan") or {}).get("files_back", []))
                 journal.status = UNDONE
+                finish_settled_undo(journal, s.get("undo_plan") or {})  # its words, as for a finished undo (U2)
             elif s.get("kind") != "undo" and st.applied:
                 journal.status = APPLIED
             messages.append(f"Run {journal.run_id}: {st.message}")
@@ -309,6 +374,75 @@ def _sentence(text: str) -> str:
     return text if text.endswith((".", "!", "?")) else text + "."
 
 
+_UNDO_DIR = re.compile(r"undo-[0-9]+")
+
+
+def forget_unused_backup(journal: Journal, folder: Path, live_db: Path, *,
+                         undo_started: list[str] | None = None) -> str | None:
+    """W5a: a run (or an undo) refused before it changed anything removes what it made.
+
+    ``folder`` is the folder it made for itself: the run's own folder (a run) or the
+    undo's "undo-N" folder inside it (an undo). ``undo_started`` is, for an undo, the
+    run's action statuses when the undo began; None for a run.
+
+    It reads the disk itself before removing anything, so it can never run after a file
+    moved or an action was recorded as done: a run's journal must not exist yet (the
+    journal is always written before the first file moves) and every action must still
+    be pending; an undo must find the run's journal as it was when the undo began, with
+    no undo recorded in this folder. Then only the backup files ``backup`` writes, by
+    their exact names, each after its SHA-256 proves it equals the live file it was
+    copied from, then the folders with ``os.rmdir`` (which fails on a folder that is not
+    empty). Never a recursive delete. Returns None when nothing is left, else the
+    sentence that names the folder kept, whole."""
+    folder = Path(folder)
+    kept = f"The backup it made of your Rekordbox library is kept in {folder}."
+    jfile = Path(journal.run_dir) / "journal.json"
+    try:
+        if undo_started is None:
+            if (fold(folder) != fold(journal.run_dir) or os.path.lexists(jfile)
+                    or any(a.status != PENDING or a.copy is not None for a in journal.actions)
+                    or any(t.status != PENDING for t in journal.tag_edits)):
+                return kept
+        else:
+            if fold(folder.parent) != fold(journal.run_dir) or not _UNDO_DIR.fullmatch(folder.name):
+                return kept
+            on_disk = load_journal(Path(journal.run_dir))
+            undos = (on_disk.rekordbox_db or {}).get("undos") or []
+            if ([a.status for a in on_disk.actions] != undo_started
+                    or [a.status for a in journal.actions] != undo_started
+                    or on_disk.status == UNDONE or any(fold(folder) in fold(json.dumps(u)) for u in undos)):
+                return kept
+        if not folder.is_dir() or folder.is_symlink():
+            return None if not os.path.lexists(folder) else kept
+        backup_dir = folder / rb_db.BACKUP_DIR
+        made = {Path(live_db).name: Path(live_db), rb_db.XML_NAME: Path(live_db).with_name(rb_db.XML_NAME)}
+        names = set(os.listdir(folder))
+        if names - {rb_db.BACKUP_DIR}:
+            return kept
+        files: list[Path] = []
+        if names:
+            if backup_dir.is_symlink() or not backup_dir.is_dir():
+                return kept
+            for name in os.listdir(backup_dir):
+                p = backup_dir / name
+                if (name not in made or p.is_symlink() or not p.is_file() or not made[name].is_file()
+                        or rb_db.sha256_file(p) != rb_db.sha256_file(made[name])):
+                    return kept
+                files.append(p)
+    except (OSError, ValueError, KeyError, TypeError):
+        return kept
+    removed = False
+    try:
+        for p in files:
+            os.unlink(p)
+            removed = True
+        for d in ([backup_dir] if names else []) + [folder]:
+            os.rmdir(d)
+    except OSError:  # something appeared meanwhile: what is left stays
+        return f"The folder it made is kept in {folder}." if removed else kept
+    return None
+
+
 def _free_undo_dir(run_dir: Path) -> Path:
     n = 1
     while (run_dir / f"undo-{n}").exists():
@@ -317,7 +451,7 @@ def _free_undo_dir(run_dir: Path) -> Path:
 
 
 def undo_db(journal: Journal, runs_dir: Path, *, move_back, live: Path | None = None,
-            probes: Probes | None = None) -> dict | None:
+            probes: Probes | None = None, copy_ins: dict | None = None) -> dict | None:
     """The database half of undoing ``journal``. Returns None when the run never
     changed the database ("not swapped": the engine moves its files back as today),
     else the undo report. ``move_back(files_back)`` is the engine's: it moves each
@@ -329,7 +463,9 @@ def undo_db(journal: Journal, runs_dir: Path, *, move_back, live: Path | None = 
     W13's order: guard -> backup and hash -> scratch from the backup -> the reversal,
     read back and journaled with the after-hash -> files moved back -> verify -> guard
     -> swap. A failure before the swap leaves the undo "undo-partial"; undo again
-    finishes it."""
+    finishes it. ``copy_ins`` (window ruling N6) maps each copy-in's library place to
+    its source and the engine's own decision from the disk (``keep``: a sentence when
+    the file stays as it is)."""
     section = journal.rekordbox_db
     if section.get("outcome") == OUT_NOT_SWAPPED:
         return None
@@ -360,6 +496,7 @@ def undo_db(journal: Journal, runs_dir: Path, *, move_back, live: Path | None = 
     found = rb_db.live_refusals(live_db, probes, backup_dir=journal.run_dir)
     if found:
         raise _engine_error(str(found[0]))
+    started = [a.status for a in journal.actions]  # W5a: what a refusal must find unchanged
     undo_dir = _free_undo_dir(journal.run_dir)
     undo_dir.mkdir()
     idx = len(undos)
@@ -374,16 +511,30 @@ def undo_db(journal: Journal, runs_dir: Path, *, move_back, live: Path | None = 
     try:  # up to the moves nothing has moved and the live library is untouched
         run.prepare()  # records the undo's section only once it has passed
         with run.read_backup() as q:
-            plan = rb_undo.plan_undo(section, q)
+            plan = rb_undo.plan_undo(section, q, copy_ins=copy_ins, where=rb_undo.places_of(journal))
+            named = rb_undo._Named(q, rb_undo._file_names(section))
+            said = {(str(r["playlist_id"]), str(r["row"].get("ContentID"))):
+                    (rb_undo.copy_words(named, r["row"].get("ContentID")), rb_undo.playlist_words(q, r["playlist_id"]))
+                    for r in plan.reversals if r["type"] == "entry_reinsert"}
         run.section["undo_plan"] = plan.to_dict()
-        run.apply(plan.reversals)  # journals the reversal list and the after-hash first
+        done = run.apply(plan.reversals)  # journals the reversal list and the after-hash first
+        for r in done:  # W13: a playlist now shorter than the old number gets it at its end, and says so
+            if r["type"] == "entry_reinsert" and r.get("appended"):
+                track, playlist = said.get((str(r["playlist_id"]), str(r["row"].get("ContentID"))),
+                                           ("a track", "its playlist"))
+                plan.left_alone.append(f"{rb_undo._cap(track)} went back at the end of {playlist} (place "
+                                       f"{r['placed_at']}, not {r['track_no']}): the playlist is shorter now than "
+                                       "when it was taken out.")
+        run.section["undo_plan"] = plan.to_dict()
     except Exception as exc:
         run.close()
-        del undos[idx:]  # a refusal, never an undo-partial (its backup copy is kept, W5)
+        del undos[idx:]  # a refusal, never an undo-partial
         write_journal(journal)
+        kept = forget_unused_backup(journal, undo_dir, live_db, undo_started=started)  # W5a
         cause = _sentence(str(exc))
         tail = "" if "nothing was changed" in cause.lower() else " Nothing was changed."
-        raise _engine_error(f"The undo of run {journal.run_id} did not start: {cause}{tail}") from exc
+        raise _engine_error(f"The undo of run {journal.run_id} did not start: {cause}{tail}"
+                            + (f" {kept}" if kept else "")) from exc
     try:
         moved = move_back(plan.files_back)  # the files this undo moved away from a place
         run.verify(moved=plan.files_back if moved is None else moved)

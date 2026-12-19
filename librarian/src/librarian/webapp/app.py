@@ -16,12 +16,11 @@ from uuid import uuid4
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
-from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .. import ai
 from ..cleanup import build_cleanup_plan
-from ..engine import EngineError, _within, apply_plan, undo_run
+from ..engine import EngineError, _place_excl, _within, apply_plan, undo_run
 from ..inbox import InboxError, build_inbox_plan
 from ..journal import DONE, REVERTED, UNDONE, list_runs
 from ..metadata import read_meta
@@ -29,7 +28,8 @@ from ..organize import OrganizeError, OrganizeSpec, build_organize_plan
 from ..paths import audio_files, collision_free, is_track_file, norm_key, sanitize_component
 from ..planner import build_plan
 from ..select import select_actions
-from .security import guard_origin
+from ..window.settings import RB_FOLDER_LABEL, detect_library, library_refusal
+from .security import guard_origin, install_guard
 from .state import AppConfig, AppState
 
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
@@ -178,9 +178,45 @@ def _cache_and_serialize(st: AppState, plan, mode: str, report_md):
     }
 
 
-def create_app(config: AppConfig) -> FastAPI:
-    app = FastAPI(title="librarian", version="0.1.0")
+def create_app(config: AppConfig, window=None) -> FastAPI:
+    """``window`` is the window's context (``librarian app``): that app serves the six
+    pages and the routes they call, and every old page and other route is closed (G15).
+    Without one (the old pages' tests) a context is made from ``config`` that saves
+    nothing, and the old routes stay open behind their first-run latch."""
+    from ..window import olddoors
+    from ..window import routes as window_routes
+
+    the_window_app = window is not None
+
+    # No /docs or /openapi.json: Swagger loads its page from a CDN (rule: nothing
+    # from the internet), and the window does not need them.
+    app = FastAPI(title="librarian", version="0.1.0", docs_url=None, redoc_url=None, openapi_url=None)
     app.state.librarian = AppState(config=config)
+    install_guard(app)  # G3: Host and Origin on every route, GET included
+    if window is None:
+        from ..window.settings import defaults
+
+        from ..window.settings import passed_on_disk, settings_path
+
+        s = defaults(Path.home(), config.library_root)
+        s.port = config.port
+        s.first_run_passed = passed_on_disk(settings_path(Path.home()))  # G14: read from the file, never set here
+        window = window_routes.WindowContext.create(Path.home(), settings=s, persist=False)
+
+    def _old_door(plan) -> None:
+        refusal = window_routes.old_door_refusal(app.state.window, plan)
+        if refusal:
+            raise HTTPException(status_code=409, detail=refusal)
+
+    def _changes_on() -> None:
+        """G14: every route here that can change a file asks the shared status's latch first."""
+        from ..window.filing import refuse_while_latched
+
+        refuse_while_latched(app.state.window)
+
+    def _library_here(cfg) -> None:
+        if not Path(cfg.library_root).is_dir():
+            raise HTTPException(status_code=409, detail=window_routes.PLUG_IN + " Nothing was changed.")
 
     def state(request: Request) -> AppState:
         return request.app.state.librarian
@@ -204,28 +240,31 @@ def create_app(config: AppConfig) -> FastAPI:
         few common music folders. ``rekordbox`` flags a stick whose play history
         pulse can read — the UI redirects those to Pulse for 'what I play most'."""
         cfg = st.config
-        home = Path.home()
+        w = getattr(app.state, "window", None)
+        home = Path(w.home) if w is not None else Path.home()
         cur = os.path.abspath(cfg.library_root)
         out: list[dict] = []
         seen: set[str] = set()
 
         def add(p: Path, kind: str, label: str | None = None) -> None:
             ap = os.path.abspath(Path(p).expanduser())
-            if ap in seen or not Path(ap).is_dir():
+            if ap in seen or library_refusal(ap) or not Path(ap).is_dir():
                 return
             seen.add(ap)
             out.append({"path": ap, "label": label or ap.replace(str(home), "~"),
                         "kind": kind, "rekordbox": _has_rb(Path(ap))})
 
         add(cfg.library_root, "current")
-        vols = Path("/Volumes")
-        if vols.is_dir():
-            for v in sorted(vols.iterdir()):
-                # skip symlinks — e.g. "/Volumes/Macintosh HD" is a link to "/",
-                # which must never be offered as a working root.
-                if v.is_dir() and not v.name.startswith(".") and not v.is_symlink():
-                    add(v, "usb", v.name)
-        for p in (home / "DJ" / "library", home / "DJ" / "inbox", home / "Music"):
+        # G17a: the folder most of his Rekordbox tracks live in, when that is another folder and
+        # it is there, from the facts already read (the picker never reads Rekordbox's library).
+        facts = getattr(getattr(w, "facts", None), "facts", None)
+        if facts is not None:
+            found = detect_library((t.path for t in facts.tracks.values()), home)
+            if found is not None:
+                add(found, "folder", f"{str(found).replace(str(home), '~')} {RB_FOLDER_LABEL}")
+        # G17: a drive's top folder (a USB stick's included) is never offered as the library,
+        # so the drives under /Volumes are not listed at all.
+        for p in (home / "Music",):  # no personal DJ-folder defaults (G2)
             add(p, "folder")
         return {"current": cur, "roots": out}
 
@@ -247,12 +286,21 @@ def create_app(config: AppConfig) -> FastAPI:
         if not any(real.startswith(b + os.sep) for b in bases):
             raise HTTPException(status_code=403,
                                 detail="folder must be under your home directory or /Volumes")
+        never = library_refusal(real)  # G17: never a drive's top folder or a Rekordbox export
+        if never:
+            raise HTTPException(status_code=409, detail=never)
+        # Keep the REAL folder: Rekordbox's paths name it, and the old doors compare
+        # against them (a link would otherwise hide every known file).
         with st.apply_lock:
-            st.config.library_root = Path(ap)
-            st.config.inbox_dir = Path(ap) / "Inbox"
+            st.config.library_root = Path(real)
+            st.config.inbox_dir = Path(real) / "Inbox"
             st.plans.clear()      # plans/dedupe were for the old root
             st.dedupe = None
-        return {"library_root": ap, "rekordbox": _has_rb(Path(ap))}
+            w = app.state.window
+            w.set_library(Path(real))  # the window's settings follow the switch (saved in app mode)
+            if w.persist:
+                st.config.runs_dir = w.runs_dir()
+        return {"library_root": real, "rekordbox": _has_rb(Path(real))}
 
     @app.get("/api/config")
     def get_config(st: AppState = Depends(state)) -> dict:
@@ -270,6 +318,7 @@ def create_app(config: AppConfig) -> FastAPI:
 
     @app.post("/api/plan", dependencies=[Depends(guard_origin)])
     def post_plan(req: PlanRequest, st: AppState = Depends(state)) -> dict:
+        _library_here(st.config)
         plan, report_md = _build(st, req)
         return _cache_and_serialize(st, plan, req.mode, report_md)
 
@@ -320,7 +369,7 @@ def create_app(config: AppConfig) -> FastAPI:
         "`librarian inbox <root>` (dry-run → review → apply → undo). Preview stays "
         "available above.")
 
-    @app.post("/api/apply", dependencies=[Depends(guard_origin)])
+    @app.post("/api/apply", dependencies=[Depends(guard_origin), Depends(_changes_on)])
     def post_apply(req: ApplyRequest, st: AppState = Depends(state)) -> dict:
         cfg = st.config
         if _has_rb(cfg.library_root):
@@ -338,6 +387,8 @@ def create_app(config: AppConfig) -> FastAPI:
                 raise HTTPException(status_code=422, detail=str(exc))
             if not subset.actions:
                 raise HTTPException(status_code=400, detail="no rows selected")
+            _library_here(cfg)
+            _old_door(subset)  # G7: never strand Rekordbox's rows
             journal = apply_plan(
                 subset, cfg.runs_dir, backup=req.backup, full_backup=req.full_backup
             )
@@ -372,17 +423,22 @@ def create_app(config: AppConfig) -> FastAPI:
     @app.post("/api/undo", dependencies=[Depends(guard_origin)])
     def post_undo(req: UndoRequest, st: AppState = Depends(state)) -> dict:
         with st.apply_lock:
+            _library_here(st.config)
+            refusal = window_routes.undo_refusal(app.state.window, st.config.runs_dir, req.run_id)
+            if refusal:
+                raise HTTPException(status_code=409, detail=refusal)
             # Pass the trusted launch-time root: a forged journal can't relocate
             # a file outside the library the operator actually chose.
             journal = undo_run(req.run_id, st.config.runs_dir, library_root=st.config.library_root)
         reverted = sum(1 for a in journal.actions if a.status == REVERTED)
         return {"run_id": journal.run_id, "status": journal.status, "reverted": reverted}
 
-    @app.post("/api/inbox/upload", dependencies=[Depends(guard_origin)])
+    @app.post("/api/inbox/upload", dependencies=[Depends(guard_origin), Depends(_changes_on)])
     def post_upload(
         files: list[UploadFile] = File(...), st: AppState = Depends(state)
     ) -> dict:
         cfg = st.config
+        _library_here(cfg)  # G12: never make folders where the drive should be
         inbox = cfg.inbox_dir
         inbox.mkdir(parents=True, exist_ok=True)
         saved, rejected = [], []
@@ -401,7 +457,12 @@ def create_app(config: AppConfig) -> FastAPI:
                 rejected.append({"name": upload.filename, "reason": "rejected path"})
                 continue
             reserved.add(norm_key(dest))  # same key collision_free tests against
-            written = _stream_to(upload, dest, cfg.max_upload_bytes)
+            try:
+                written = _stream_to(upload, dest, cfg.max_upload_bytes)
+            except EngineError:  # a file appeared there while this one was arriving
+                rejected.append({"name": upload.filename,
+                                 "reason": f"a file is already at {dest.name} in the Inbox, so it was not replaced"})
+                continue
             if written is None:
                 rejected.append({"name": upload.filename, "reason": "exceeds size limit"})
                 continue
@@ -475,6 +536,8 @@ def create_app(config: AppConfig) -> FastAPI:
                                 build_usb_playlists, read_usb_ratings)
         from ..organise import organise as run_organise
 
+        if not req.folder:
+            _library_here(st.config)
         root = Path(req.folder).expanduser() if req.folder else st.config.library_root
         if not root.is_dir():
             return JSONResponse(status_code=400, content={"detail": f"not a folder: {root}"})
@@ -499,6 +562,7 @@ def create_app(config: AppConfig) -> FastAPI:
 
     @app.get("/api/dedupe/plan")
     def get_dedupe(rescan: int = 0, st: AppState = Depends(state)) -> dict:
+        _library_here(st.config)
         """Metadata-dedupe buckets (auto-merge / manual-review / mixed). Cached;
         pass ``rescan=1`` to rebuild after files change."""
         from .. import dedupe
@@ -507,7 +571,7 @@ def create_app(config: AppConfig) -> FastAPI:
             st.dedupe = dedupe.analyze(st.config.library_root, pl_map=pl)
         return st.dedupe
 
-    @app.post("/api/dedupe/apply", dependencies=[Depends(guard_origin)])
+    @app.post("/api/dedupe/apply", dependencies=[Depends(guard_origin), Depends(_changes_on)])
     def post_dedupe_apply(req: DedupeApplyRequest, st: AppState = Depends(state)) -> dict:
         """Quarantine the chosen duplicates (never deleted; rekordbox repointed at
         each kept copy) through the reversible engine. Undo via /api/undo."""
@@ -524,6 +588,8 @@ def create_app(config: AppConfig) -> FastAPI:
         plan = dedupe.build_plan(cfg.library_root, decisions, rekordbox_xml=cfg.rekordbox_xml)
         if not plan.actions:
             raise HTTPException(status_code=400, detail="no valid duplicate groups selected")
+        _library_here(cfg)
+        _old_door(plan)  # G7: never strand Rekordbox's rows
         with st.apply_lock:
             journal = apply_plan(plan, cfg.runs_dir, backup=req.backup)
             st.dedupe = None  # files moved — force a rescan next time
@@ -663,6 +729,7 @@ def create_app(config: AppConfig) -> FastAPI:
         from ..setplan import store
         from ..setplan.search import build_set
         from ..setplan.spec import ARC_NAMES, GigSpec, parse_journey
+        _library_here(st.config)  # G12: the pool and the plan live beside the library
         if req.arc not in ARC_NAMES:
             raise HTTPException(400, f"unknown arc {req.arc!r}")
         try:
@@ -694,6 +761,7 @@ def create_app(config: AppConfig) -> FastAPI:
                             st: AppState = Depends(state)) -> dict:
         from ..setplan import store
         from ..setplan.search import build_set
+        _library_here(st.config)
         d = _load_setplan(plan_id, st)
         spec = store.spec_from_dict(d["spec"])
         spec.seed = req.seed if req.seed is not None else ((spec.seed or 0) + 1)
@@ -710,6 +778,7 @@ def create_app(config: AppConfig) -> FastAPI:
     @app.get("/api/setplan/{plan_id}/export")
     def get_setplan_export(plan_id: str, fmt: Literal["m3u8", "md", "xml"],
                            st: AppState = Depends(state)):
+        _library_here(st.config)
         d = _load_setplan(plan_id, st)
         lines_m3u, lines_md = [], []
         if fmt == "m3u8":
@@ -754,23 +823,30 @@ def create_app(config: AppConfig) -> FastAPI:
         return PlainTextResponse(out.read_text(encoding="utf-8"), media_type="application/xml",
                                  headers={"Content-Disposition": f'attachment; filename="{plan_id}.rekordbox.xml"'})
 
+    window_routes.install(app, window)  # Home, Runs, jobs, the guard (before the static pages)
+    if the_window_app:
+        olddoors.close_the_old_pages(app)  # G15: only the six pages and the routes they call
+
     if WEB_DIR.is_dir():
-        app.mount("/", StaticFiles(directory=str(WEB_DIR), html=True), name="web")
+        app.mount("/", olddoors.static_pages(app, WEB_DIR), name="web")
 
     return app
 
 
 def _stream_to(upload: UploadFile, dest: Path, max_bytes: int) -> int | None:
-    """Stream an upload to a temp ``.part`` then atomically rename into ``dest``.
+    """Stream an upload to its own hidden temp ``.part`` file, then move it into ``dest``
+    with the engine's never-replacing rename.
 
-    Returns bytes written, or None (and cleans up) if it exceeds ``max_bytes``.
-    The ``.part`` suffix isn't an audio extension, so a dropped connection never
-    leaves a half-written file that a later scan would treat as real.
+    Returns bytes written, or None (and cleans up) if it exceeds ``max_bytes``. Raises
+    ``EngineError`` (and cleans up) when a file is at ``dest`` by then: it is never replaced.
+    The ``.part`` suffix isn't an audio extension, so a dropped connection never leaves a
+    half-written file that a later scan would treat as real; each upload has its own temp
+    name, made new ("x"), so two uploads never share one.
     """
-    tmp = dest.with_name(f"{dest.name}.{os.getpid()}.part")
+    tmp = dest.with_name(f".{dest.name}.{uuid4().hex}.part")
     total = 0
     try:
-        with tmp.open("wb") as f:
+        with tmp.open("xb") as f:
             while chunk := upload.file.read(1 << 20):
                 total += len(chunk)
                 if total > max_bytes:
@@ -780,7 +856,7 @@ def _stream_to(upload: UploadFile, dest: Path, max_bytes: int) -> int | None:
                 f.write(chunk)
             f.flush()
             os.fsync(f.fileno())
-        os.replace(tmp, dest)
+        _place_excl(tmp, dest)
     finally:
         tmp.unlink(missing_ok=True)
     return total

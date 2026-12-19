@@ -35,6 +35,15 @@ def _genre_fit(genre: str, block: str | None, adjacency: dict) -> float:
     return 0.0
 
 
+def genre_fit(cand, block: str | None, adjacency: dict) -> float:
+    """A candidate that carries ``genres`` (his genre names, the Sets page) fits a
+    block it belongs to; otherwise its tag genre and the adjacency table decide."""
+    genres = getattr(cand, "genres", None)
+    if genres is not None:
+        return 0.5 if not block else (1.0 if block in genres else 0.0)
+    return _genre_fit(cand.genre, block, adjacency)
+
+
 def _proven_mix(plays: int, max_plays: int, freshness: float) -> float:
     proven = math.log(1 + plays) / math.log(1 + max(1, max_plays))
     novelty = 1.0 if plays == 0 else 0.3
@@ -52,7 +61,7 @@ def score_slot(cand, prev, ctx) -> tuple[float, str]:
                          rising=ctx["rising"], mode=ctx["harmonic_mode"]) if prev else 0.5
     t = _bpm_transition(prev.bpm if prev else None, cand.bpm) if prev else 0.5
     a = _arc_fit(cand.bpm, ctx["target_bpm"])
-    g = _genre_fit(cand.genre, ctx["block"], ctx["adjacency"])
+    g = genre_fit(cand, ctx["block"], ctx["adjacency"])
     pm = _proven_mix(cand.plays, ctx["max_plays"], ctx["freshness"])
     fb = _follows_boost(ctx["follows"], prev_key, cand.norm_key)
     base = 0.20 * h + 0.10 * t + 0.10 * a + 0.15 * g + 0.20 * pm + 0.25 * fb

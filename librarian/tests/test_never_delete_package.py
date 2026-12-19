@@ -8,8 +8,8 @@ until someone reads it and either makes it safe or explains it; a stale entry
 fails too, so the list never drifts from the code.
 
 Call sites that CAN destroy or silently replace a user's audio file are not
-allowed: they live in ``KNOWN_UNSAFE`` and the strict xfail at the bottom keeps
-them visible until they are fixed.
+allowed: ``KNOWN_UNSAFE`` is empty, and the test at the bottom keeps it so (the
+two sites once listed there now use the engine's never-replacing rename).
 
 Sites are keyed by (module, enclosing function, call) and counted, so the list
 survives line moves but not new calls.
@@ -32,8 +32,9 @@ _MODULE_CALLS = {
     "os": {"remove", "unlink", "rmdir", "removedirs", "rename", "renames", "replace", "truncate"},
     "shutil": {"rmtree", "move", "copy", "copy2", "copyfile", "copytree"},
 }
-# Methods (Path and friends) that delete or move/replace a file.
-_METHODS = {"unlink", "rmdir", "rename", "rmtree"}
+# Methods (Path and friends) that delete or move/replace a file. renamex_np is the
+# macOS rename reached through ctypes (copy-in's no-replace rename): it moves a file.
+_METHODS = {"unlink", "rmdir", "rename", "rmtree", "renamex_np"}
 # Path.replace(target) takes one argument; str.replace(old, new) takes two.
 
 
@@ -117,6 +118,17 @@ ALLOWED: dict[tuple[str, str, str], tuple[int, str]] = {
         "undo puts back the rekordbox XML this run rewrote (only if journal says "
         "rewritten), from its own backup; an XML, never audio",
     ),
+    # COPY-IN (window ruling N6), read 18 Dec 2026.
+    ("engine.py", "_place_excl", ".renamex_np()"): (
+        1,
+        "moves the copy-in's own hidden temp copy into its place with RENAME_EXCL: the "
+        "kernel refuses when anything is at the destination, so it never replaces a file",
+    ),
+    ("engine.py", "_place_excl", "os.rename"): (
+        1,
+        "only where the drive cannot do RENAME_EXCL: the destination is checked free just "
+        "before renaming the copy-in's own temp copy into the library",
+    ),
     ("journal.py", "write_journal", "os.replace"): (
         1,
         "atomic write of the tool's own journal.json from its own per-process temp file",
@@ -129,6 +141,17 @@ ALLOWED: dict[tuple[str, str, str], tuple[int, str]] = {
     ("setplan/store.py", "_atomic_write", "os.replace"): (
         1,
         "atomic write of the set-plan store's own JSON/text file from its .tmp sibling",
+    ),
+    ("window/settings.py", "save", "os.replace"): (
+        1,
+        "atomic write of the window's own config.json (Application Support) from its .tmp "
+        "sibling; never audio, never a database",
+    ),
+    ("window/sets.py", "SetStore.save", "os.replace"): (
+        2,
+        "the Sets page's own draft files (Application Support/Librarian/sets/<name>.json): an atomic write "
+        "from its .tmp sibling, and a renamed set's file renamed only when the new name is free; never "
+        "audio, never a database",
     ),
     ("rekordbox_sync.py", "backup_db", "shutil.copy2"): (
         1,
@@ -181,6 +204,21 @@ ALLOWED: dict[tuple[str, str, str], tuple[int, str]] = {
         "removes a leftover swap temp file (W10) only when it sits in master.db's "
         "folder and its name starts '.librarian-swap-'; never master.db or audio",
     ),
+    # W5a (rb-writer rulings, version 5): the one place a refused run's backup goes, read
+    # 18 Dec 2026. Not pruning: that backup guards a change that never happened.
+    ("rb_run.py", "forget_unused_backup", "os.unlink"): (
+        1,
+        "W5a: a run or undo refused before it changed anything (its journal not written, or "
+        "the run's journal as it was when the undo began) removes only its own backup files "
+        "by their exact names (master.db, masterPlaylists6.xml in rekordbox-db), each after "
+        "its SHA-256 equals the live file's; a failed proof keeps everything",
+    ),
+    ("rb_run.py", "forget_unused_backup", "os.rmdir"): (
+        1,
+        "W5a: then the folders that run or undo made (rekordbox-db, then the run's or the "
+        "undo-N folder) with rmdir, which fails on a folder that is not empty; never a "
+        "recursive delete",
+    ),
     ("pulse_usb.py", "stick_copy", "shutil.copyfile"): (
         1,
         "copies a stick's database file INTO a fresh mkdtemp folder (W1 stick reads on "
@@ -192,29 +230,19 @@ ALLOWED: dict[tuple[str, str, str], tuple[int, str]] = {
     ),
     ("webapp/app.py", "_stream_to", ".unlink()"): (
         2,
-        "deletes only the upload's own half-written '<name>.<pid>.part' temp file "
-        "(over the size limit, or leftover after the rename)",
+        "deletes only the upload's own hidden '.<name>.<uuid>.part' temp file, made new by it "
+        "(over the size limit, or left when a file at the destination refused the rename)",
     ),
 }
 
 # Call sites that can destroy or silently replace a user's audio file. NOT
 # allowed; listed so the suite stays green while they are open, and kept honest
 # by the strict xfail below.
-KNOWN_UNSAFE: dict[tuple[str, str, str], tuple[int, str]] = {
-    ("ingest.py", "apply_ingest", "os.rename"): (
-        2,
-        "scout F12: raw os.rename outside the engine (no journal, no undo, no "
-        "backup). The survivor's dest is chosen at plan time; os.rename silently "
-        "replaces a file that exists there by apply time. The quarantine rename "
-        "re-checks just before, so only a race is left there.",
-    ),
-    ("webapp/app.py", "_stream_to", "os.replace"): (
-        1,
-        "upload: dest is checked free before a long stream, then os.replace "
-        "overwrites whatever is there; two concurrent uploads of the same name "
-        "(same process, so the same '.part' temp) can replace one with the other.",
-    ),
-}
+KNOWN_UNSAFE: dict[tuple[str, str, str], tuple[int, str]] = {}
+# The two sites that were here (ingest.apply_ingest's raw os.rename, the old upload's
+# os.replace in webapp/app.py _stream_to) now place each file with engine._place_excl, the
+# never-replacing rename (window rulings, "Nothing in the package can replace a file").
+FIXED = (("ingest.py", "apply_ingest", "os.rename"), ("webapp/app.py", "_stream_to", "os.replace"))
 
 
 def test_package_delete_and_replace_calls_are_all_accounted_for():
@@ -237,6 +265,14 @@ def test_allow_list_has_reasons_and_no_overlap():
         assert n >= 1 and len(reason) > 20, key
 
 
+def test_w5a_is_one_call_site_listed_with_its_ruling():
+    """W5a: the removal of a refused run's backup lives in one function, listed by name."""
+    w5a = {k for k, (_, why) in ALLOWED.items() if why.startswith("W5a")}
+    assert {(m, f) for m, f, _ in w5a} == {("rb_run.py", "forget_unused_backup")}
+    assert {c for _, _, c in w5a} == {"os.unlink", "os.rmdir"}
+    assert not [k for k in package_sites() if k[2] in ("os.rmdir", ".rmdir()", "os.unlink") and k not in w5a]
+
+
 def test_no_module_imports_a_delete_primitive_by_name():
     # `from os import remove` would hide a delete from a plain text search.
     for py in PKG.rglob("*.py"):
@@ -254,17 +290,19 @@ def test_the_detector_sees_each_kind_of_call(tmp_path: Path):
         "def f(p, q):\n"
         "    os.remove(p); os.unlink(p); sh.rmtree(p); sh.move(p, q); os.rename(p, q)\n"
         "    Path(p).unlink(); Path(p).rename(q); Path(p).replace(q); os.replace(p, q)\n"
+        "    libc.renamex_np(p, q, 4)\n"
         "    'a-b'.replace('-', ' ')\n",
         encoding="utf-8",
     )
     labels = sorted(label for _, label in _sites(src))
     assert labels == sorted([
         "os.remove", "os.unlink", "shutil.rmtree", "shutil.move", "os.rename",
-        ".unlink()", ".rename()", ".replace()", "os.replace",
+        ".unlink()", ".rename()", ".replace()", "os.replace", ".renamex_np()",
     ])
 
 
-@pytest.mark.xfail(strict=True, reason="open: see KNOWN_UNSAFE (ingest raw os.rename, upload os.replace)")
 def test_no_known_unsafe_call_sites_remain():
     found = package_sites()
-    assert not [k for k in KNOWN_UNSAFE if found.get(k)]
+    assert KNOWN_UNSAFE == {}
+    assert not [k for k in FIXED if found.get(k)]
+    assert not [k for k in found if k[:2] in {f[:2] for f in FIXED} and k[2] in ("os.rename", "os.replace", ".rename()", ".replace()")]

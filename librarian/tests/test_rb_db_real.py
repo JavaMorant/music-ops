@@ -10,11 +10,10 @@ from __future__ import annotations
 
 import hashlib
 import os
-import shutil
 from pathlib import Path
 
 import pytest
-from rb_testdb import _remove_scratch_folders, JsonJournal, fake_probes, make_file
+from rb_testdb import _remove_scratch_folders, JsonJournal, fake_probes, his_db_copy, make_file
 
 from librarian import rb_db, rb_undo
 from librarian.rb_db import AddToPlaylist, AddTrack, CreatePlaylist, DbRun, Relink, SetGenre, fold, nfc
@@ -38,14 +37,7 @@ def master_sig():
 @pytest.fixture
 def live(tmp_path: Path, master_sig) -> Path:
     """A copy of the master (and its playlist XML) standing in for Rekordbox's folder."""
-    folder = tmp_path / "live"
-    folder.mkdir()
-    shutil.copyfile(FIXTURE, folder / "master.db")
-    os.chmod(folder / "master.db", 0o644)
-    xml = FIXTURE.with_name("masterPlaylists6.xml")
-    if xml.exists():
-        shutil.copyfile(xml, folder / xml.name)
-    return folder / "master.db"
+    return his_db_copy(tmp_path / "live", FIXTURE)  # rows at stand-ins: never a path of his drives
 
 
 def _run(live: Path, tmp_path: Path, name: str, kind: str = "run") -> DbRun:

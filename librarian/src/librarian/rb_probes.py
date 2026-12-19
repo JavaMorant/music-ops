@@ -21,13 +21,36 @@ from typing import Callable
 PREFIX = "rekordbox"
 
 
-def rekordbox_processes() -> list[str]:
-    """Names of running processes whose name starts with "rekordbox" (probe a)."""
+class ProbeError(OSError):
+    """The list of running programs could not be read: the guard refuses (never a pass)."""
+
+
+def _programs():
+    """The running programs, each as a ``psutil.Process``. The list itself is read once;
+    when it cannot be read, ``ProbeError``. A program that quits, or whose details cannot
+    be read at this moment, is skipped (here and by the callers): probes never crash."""
     import psutil
 
+    try:
+        pids = list(psutil.pids())
+    except Exception as exc:  # noqa: BLE001  (any failure of the list itself refuses)
+        raise ProbeError(f"the list of running programs could not be read ({exc})") from exc
+    for pid in pids:
+        try:
+            proc = psutil.Process(pid)
+        except Exception:  # noqa: BLE001  (it has just quit, or cannot be read now)
+            continue
+        yield proc
+
+
+def rekordbox_processes() -> list[str]:
+    """Names of running processes whose name starts with "rekordbox" (probe a)."""
     found = []
-    for proc in psutil.process_iter(["name"]):
-        name = (proc.info.get("name") or "").strip()
+    for proc in _programs():
+        try:
+            name = (proc.name() or "").strip()
+        except Exception:  # noqa: BLE001  (skipped like a program that has just quit)
+            continue
         if name.lower().startswith(PREFIX):
             found.append(name)
     return sorted(found)
@@ -35,17 +58,19 @@ def rekordbox_processes() -> list[str]:
 
 def holders(paths: list[Path]) -> list[str]:
     """Processes that hold any of ``paths`` open, as "name (pid)" (probe b)."""
-    import psutil
-
     targets = {os.path.realpath(p) for p in paths}
     found = []
-    for proc in psutil.process_iter(["name"]):
+    for proc in _programs():
         try:
             files = proc.open_files()
-        except (psutil.AccessDenied, psutil.NoSuchProcess, psutil.ZombieProcess, OSError):
+        except Exception:  # noqa: BLE001  (skipped like a program that has just quit)
             continue
         if any(os.path.realpath(f.path) in targets for f in files):
-            found.append(f"{proc.info.get('name') or '?'} ({proc.pid})")
+            try:
+                name = proc.name() or "?"
+            except Exception:  # noqa: BLE001
+                name = "?"
+            found.append(f"{name} ({proc.pid})")
     return found
 
 

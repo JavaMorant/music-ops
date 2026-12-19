@@ -1,0 +1,446 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>librarian · New music</title>
+<link rel="stylesheet" href="/window.css" />
+</head>
+<body data-ws-prompt="off">
+<header>
+  <span class="brand">librarian</span>
+  <nav class="tabs" id="nav" data-active="new"></nav>
+  <span class="spacer"></span>
+</header>
+<main>
+  <h1>New music</h1>
+  <p class="lede">What is waiting in your Downloads, and anything in Rekordbox that lives outside your library: what each file is, whether you already have it, and which genre it goes in. Nothing moves until you file it, and filing can be undone.</p>
+  <div id="msg"></div>
+  <div id="offer"></div>
+  <div id="job"></div>
+  <div id="result"></div>
+  <div class="panel" id="top"><div class="muted">Reading…</div></div>
+  <div id="genresNote"></div>
+  <div id="preview"></div>
+  <div id="groups"></div>
+  <div class="applybar" id="bar" hidden>
+    <span id="barCount" class="muted"></span>
+    <span class="spacer"></span>
+    <span class="faint" id="barHint">Build the preview to see where each ticked track goes, then file them.</span>
+    <button class="secondary" id="previewBtn">Build preview</button>
+  </div>
+</main>
+<script src="/nav.js"></script>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) =>
+  ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;" }[c]));
+let page = null, poll = null;
+
+async function api(path, opts) {
+  let r;
+  try { r = await fetch(path, opts); }
+  catch (e) { throw new Error("Librarian is not running (it stops after two idle hours or when you quit it). Open it again from the Dock."); }
+  let body = null;
+  try { body = await r.json(); } catch (e) {}
+  if (!r.ok) throw new Error((body && body.detail) || "Librarian did not answer. Reload the page.");
+  return body;
+}
+const post = (path, body) => api(path, { method: "POST", headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(body || {}) });
+function say(kind, text) { $("msg").innerHTML = text ? `<div class="banner ${kind}">${esc(text)}</div>` : ""; }
+function plural(n, word) { return `${n} ${word}${n === 1 ? "" : "s"}`; }
+// The banner after an undo (U2): one headline, green only when everything went back, and
+// one line per file in an expander (open when something could not be put back).
+function undoBanner(r) {
+  const files = r.files || [], notes = r.notes || [];
+  const stayed = files.filter((f) => !f.back).length;
+  const rows = files.map((f) => `<li><b>${esc(f.name)}</b>: ${esc(f.where)}${f.why
+      ? `<div class="reason">${esc(f.why)}${f.todo ? " " + esc(f.todo) : ""}</div>` : ""}</li>`).join("")
+    + notes.map((n) => `<li class="reason">${esc(n)}</li>`).join("");
+  const details = rows ? `<details${stayed ? " open" : ""} style="margin-top:6px"><summary>${
+      stayed === files.length ? "Why each file could not be put back"
+        : stayed ? "Each file, and why some could not be put back" : "Each file"}</summary><ul>${rows}</ul></details>` : "";
+  $("msg").innerHTML = `<div class="banner ${r.tone === "ok" ? "ok" : "warm"}"><div>${esc(r.headline)}${details}</div></div>`;
+}
+function mins(s) {
+  if (!s) return "–";
+  const t = Math.round(s);
+  return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`;
+}
+function when(ts) {
+  return ts ? new Date(ts * 1000).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
+}
+
+// --- the top panel: where it looks, Scan ------------------------------------------------------
+function topPanel() {
+  const away = page.state !== "ready";
+  const scan = page.scan;
+  const looks = page.sources_shown.length ? page.sources_shown.map((s) => `<span class="mono">${esc(s)}</span>`).join(", ")
+    : "no folders";
+  const last = scan ? `Last scan ${esc(when(scan.finished))}.` : "Not scanned yet.";
+  $("top").innerHTML = `<div class="row">
+      <div style="flex:1;min-width:260px">
+        <div>Looks in ${looks} (loose files and one folder down), and at Rekordbox tracks outside your library.</div>
+        ${away ? "" : `<div class="muted">${last}</div>`}
+      </div>
+      <button id="scanBtn" ${away ? `disabled title="${esc(page.message)}"` : ""}>${scan ? "Scan again" : "Scan"}</button>
+    </div>
+    ${away ? `<div class="banner warm" style="margin:12px 0 0">${esc(page.message)}</div>` : ""}
+    ${scan ? countsLine(scan) : ""}`;
+  $("scanBtn").onclick = startScan;
+}
+
+function countsLine(scan) {
+  const c = scan.counts;
+  const bits = [[c.new, "new"], [c.possible, c.possible === 1 ? "possible duplicate" : "possible duplicates"],
+    [c.have, "already in your library"], [c.samples, c.samples === 1 ? "sample or loop" : "samples and loops"],
+    [c.not_filed, "not filed automatically"], [c.cloud, "in iCloud"]];
+  return `<div class="counts" style="margin-top:12px">${bits.map(([n, l]) => `<span><b>${n}</b>${esc(l)}</span>`).join("")}</div>`;
+}
+
+// --- the groups --------------------------------------------------------------------------------
+const NOTES = {
+  new: "ticked tracks are filed into the genre shown",
+  possible: "not ticked: check them against the copy you have",
+  have: "not filed again; tick the ones to clear from your Downloads into the holding folder (never deleted)",
+  samples: "left alone",
+  not_filed: "left alone, with the reason",
+  cloud: "download them in Finder, then scan again",
+};
+
+function genreControl(r) {
+  const names = (page.scan.genres.names || []);
+  if (!names.length) return '<span class="faint">No genres to choose from</span>';
+  const cur = r.genre || r.guess || "";
+  const opts = (r.genre ? "" : `<option value="" ${cur ? "" : "selected"} disabled>Choose a genre…</option>`)
+    + names.map((g) => `<option ${g === cur ? "selected" : ""}>${esc(g)}</option>`).join("");
+  const sel = `<select data-genre="${esc(r.id)}" class="${r.genre ? "" : "choose"}">${opts}</select>`;
+  const use = !r.genre && r.guess ? `<button class="secondary small" data-use="${esc(r.id)}" title="Use the best guess">Use</button>` : "";
+  return `<div class="genrepick">${sel}${use}</div><div class="genrewhy">${esc(r.genre_why || "")}</div>`;
+}
+
+function destCell(r) {
+  if (!r.dest) return '<span class="faint">Pick a genre first</span>';
+  return `<div class="dest"><span class="folder">${esc(r.dest_folder)}/</span>${esc(r.dest_name)}</div>`;
+}
+
+function nameCell(r) {
+  const tags = r.artist || r.title ? `<div class="muted">${esc(r.artist || "?")} – ${esc(r.title || "?")}</div>` : "";
+  const extra = [];
+  if (r.reason && (r.group === "possible" || r.group === "have")) extra.push(`<div class="reason warm">${esc(r.reason)}</div>`);
+  if (r.another_version) extra.push(`<div class="reason">${esc(r.another_version)}</div>`);
+  if (r.rb_known) extra.push('<div class="reason">In your Rekordbox Collection.</div>');
+  if (r.length_note) extra.push(`<div class="reason">${esc(r.length_note)}</div>`);
+  return `<div>${esc(r.name)}</div>${tags}${extra.join("")}`;
+}
+
+function trackTable(rows, withGenre) {
+  return `<table><thead><tr>
+      <th style="width:34px"></th><th>Track</th><th style="width:62px">Length</th><th style="width:62px">Format</th>
+      <th style="width:150px">Where it is</th>${withGenre ? '<th style="width:215px">Genre</th><th style="width:220px">Goes to</th>' : ""}
+    </tr></thead><tbody>${rows.map((r) => `<tr>
+      <td>${r.tickable ? `<input type="checkbox" data-tick="${esc(r.id)}" ${r.ticked ? "checked" : ""} ${r.genre ? "" : "disabled title=\"Pick a genre first\""}>` : ""}</td>
+      <td>${nameCell(r)}</td><td>${mins(r.length_s)}</td><td>${esc(r.format)}</td><td class="muted">${esc(r.where)}</td>
+      ${withGenre ? `<td>${genreControl(r)}</td><td>${destCell(r)}</td>` : ""}
+    </tr>`).join("")}</tbody></table>`;
+}
+
+function reasonTable(rows) {
+  return `<table><thead><tr><th>File</th><th style="width:62px">Length</th><th style="width:62px">Format</th>
+      <th style="width:170px">Where it is</th><th style="width:330px">Why</th></tr></thead><tbody>${rows.map((r) => `<tr>
+      <td>${esc(r.name)}${r.artist || r.title ? `<div class="muted">${esc(r.artist || "?")} – ${esc(r.title || "?")}</div>` : ""}</td>
+      <td>${mins(r.length_s)}</td><td>${esc(r.format)}</td><td class="muted">${esc(r.where)}</td>
+      <td class="reason">${esc(r.reason)}</td></tr>`).join("")}</tbody></table>`;
+}
+
+// One line per copy he already has: what clearing it does in Rekordbox (L5). A copy whose
+// cues would stay behind is never ticked for him and is left out of the whole-group tick (L4).
+function haveTable(rows) {
+  const can = rows.filter((r) => r.clear_all);
+  const all = can.length && can.every((r) => r.clear);
+  const held = rows.filter((r) => r.clearable && r.clear_warn).length;
+  const head = can.length ? `<input type="checkbox" id="clearAll" ${all ? "checked" : ""} title="Tick every copy to clear it from your Downloads (never deleted); a copy whose cues would stay behind is left for you to tick">` : "";
+  const heldNote = held ? `<div class="banner warm" style="margin:0 0 10px">${held === 1 ? "1 copy is" : `${held} copies are`} not ticked by the box at the top: ${held === 1 ? "its" : "their"} Rekordbox ${held === 1 ? "entry has" : "entries have"} cues your library copy does not have, and cues do not move. Tick ${held === 1 ? "it" : "them"} yourself only if you do not need those cues.</div>` : "";
+  return `${heldNote}<table><thead><tr><th style="width:34px">${head}</th><th>Waiting</th><th style="width:62px">Length</th><th style="width:150px">Where it is</th>
+      <th>Your library copy</th></tr></thead><tbody>${rows.map((r) => {
+    // The Rekordbox sentences run the full width under the file's row, not in its narrow column.
+    const notes = `${r.clear_block ? `<div class="reason warm">${esc(r.clear_block)}</div>` : ""}${
+        r.clear_warn ? `<div class="reason warm">${esc(r.clear_warn)}</div>` : ""}${
+        !r.clear_block && r.clear_line ? `<div class="reason">${esc(r.clear_line)}</div>` : r.rb_known && !r.clear_block ? '<div class="reason">In your Rekordbox Collection.</div>' : ""}`;
+    return `<tr${notes ? ' class="has-sub"' : ""}>
+      <td>${r.clearable ? `<input type="checkbox" data-clear="${esc(r.id)}" ${r.clear ? "checked" : ""} title="Clear this copy into the holding folder (never deleted)">`
+        : `<input type="checkbox" disabled title="${esc(r.clear_block || "")}">`}</td>
+      <td>${esc(r.name)}${r.artist || r.title ? `<div class="muted">${esc(r.artist || "?")} – ${esc(r.title || "?")}</div>` : ""}</td>
+      <td>${mins(r.length_s)}</td><td class="muted">${esc(r.where)}</td>
+      <td class="path">${esc((r.library_match || "").split("/").slice(-2).join("/"))}${r.better ? `<div class="reason warm">${esc(r.better)}</div>` : ""}</td></tr>${
+      notes ? `<tr class="sub"><td></td><td colspan="4">${notes}</td></tr>` : ""}`;
+  }).join("")}</tbody></table>`;
+}
+
+function groups() {
+  const scan = page.scan;
+  if (!scan) { $("groups").innerHTML = ""; $("bar").hidden = true; return; }
+  const html = scan.groups.map((g) => {
+    if (!g.rows.length) return "";
+    const head = `<h2>${esc(g.title)} <span class="n">${g.rows.length}</span><span class="note">${esc(NOTES[g.id])}</span></h2>`;
+    const body = g.id === "new" || g.id === "possible" ? trackTable(g.rows, true)
+      : g.id === "have" ? haveTable(g.rows) : reasonTable(g.rows);
+    if (g.id === "samples") return `<details class="panel group"><summary>${head}</summary>${body}</details>`;
+    return `<section class="panel group">${head}${body}</section>`;
+  }).join("");
+  const nothing = scan.groups.every((g) => !g.rows.length)
+    ? `<div class="panel muted">Nothing is waiting in ${esc(scan.looked_in.join(", ") || "your folders")}.</div>` : "";
+  const arch = scan.archives.line ? `<div class="panel muted">${esc(scan.archives.line)}</div>` : "";
+  const notes = scan.notes.length ? `<div class="panel muted">${scan.notes.map(esc).join("<br>")}</div>` : "";
+  const away = scan.elsewhere_count ? `<details class="panel group"><summary><h2>Rekordbox tracks elsewhere on this Mac
+      <span class="n">${scan.elsewhere_count}</span><span class="note">left alone</span></h2></summary>
+      <table><thead><tr><th>Folder</th><th style="width:90px">Tracks</th></tr></thead><tbody>${scan.elsewhere.map((e) =>
+        `<tr><td class="path">${esc(e.folder)}</td><td>${e.count}</td></tr>`).join("")}</tbody></table></details>` : "";
+  $("groups").innerHTML = nothing + html + away + arch + notes;
+  document.querySelectorAll("[data-tick]").forEach((el) => { el.onchange = () => tick(el.dataset.tick, el.checked); });
+  document.querySelectorAll("[data-clear]").forEach((el) => { el.onchange = () => clearTick(el.dataset.clear, el.checked); });
+  if ($("clearAll")) $("clearAll").onchange = () => clearAll($("clearAll").checked);
+  document.querySelectorAll("[data-genre]").forEach((el) => { el.onchange = () => pickGenre(el.dataset.genre, el.value, false); });
+  document.querySelectorAll("[data-use]").forEach((el) => {
+    el.onclick = () => pickGenre(el.dataset.use, document.querySelector(`[data-genre="${el.dataset.use}"]`).value, false);
+  });
+  const c = scan.counts;
+  $("bar").hidden = !(c.new || c.possible || c.have);
+  $("barCount").textContent = `${plural(c.ticked, "track")} ticked` + (c.choose ? ` · ${c.choose} still need${c.choose === 1 ? "s" : ""} a genre` : "")
+    + (c.clear ? ` · ${c.clear} to clear` : "");
+}
+
+function genresNote() {
+  const g = page.scan ? page.scan.genres : page.genres;
+  $("genresNote").innerHTML = g && g.message ? `<div class="banner warm">${esc(g.message)}</div>` : "";
+}
+
+// --- changing rows -----------------------------------------------------------------------------
+function replaceScan(scan) { page.scan = scan; groups(); topPanel(); clearPreview(); }
+
+async function pickGenre(id, genre, remember) {
+  if (!genre) return;
+  try {
+    const r = await post(`/api/newmusic/rows/${encodeURIComponent(id)}/genre`, { genre, remember });
+    replaceScan(r.scan);
+    if (r.message) say("ok", r.message);
+    offer(r.offer_alias, id);
+  } catch (e) { say("bad", e.message); }
+}
+
+function offer(o, id) {
+  if (!o) { $("offer").innerHTML = ""; return; }
+  $("offer").innerHTML = `<div class="banner ok" style="align-items:center">
+      <span style="flex:1">Always file tracks tagged "${esc(o.tag)}" under ${esc(o.genre)}?</span>
+      <button class="small" id="remember">Remember</button><button class="secondary small" id="noRemember">Not now</button></div>`;
+  $("remember").onclick = () => { $("offer").innerHTML = ""; pickGenre(id, o.genre, true); };
+  $("noRemember").onclick = () => { $("offer").innerHTML = ""; };
+}
+
+async function tick(id, on) {
+  try {
+    const r = await post(`/api/newmusic/rows/${encodeURIComponent(id)}/tick`, { ticked: on });
+    const row = page.scan.groups.flatMap((g) => g.rows).find((x) => x.id === id);
+    if (row) row.ticked = r.row.ticked;
+    page.scan.counts = r.counts;
+    groups(); clearPreview();
+  } catch (e) { say("bad", e.message); load(); }
+}
+
+async function clearTick(id, on) {
+  try {
+    const r = await post(`/api/newmusic/rows/${encodeURIComponent(id)}/clear`, { ticked: on });
+    const row = page.scan.groups.flatMap((g) => g.rows).find((x) => x.id === id);
+    if (row) row.clear = r.row.clear;
+    page.scan.counts = r.counts;
+    groups(); clearPreview();
+  } catch (e) { say("bad", e.message); load(); }
+}
+
+async function clearAll(on) {
+  try { const r = await post("/api/newmusic/clear-all", { ticked: on }); replaceScan(r.scan); }
+  catch (e) { say("bad", e.message); load(); }
+}
+
+// --- the preview -------------------------------------------------------------------------------
+const BAR_HINT = "Build the preview to see where each ticked track goes, then file them.";
+function clearPreview() { $("preview").innerHTML = ""; $("barHint").textContent = BAR_HINT; }
+
+async function buildPreview() {
+  try { showPreview(await post("/api/newmusic/preview"), true); } catch (e) { say("bad", e.message); }
+}
+
+let shownPreview = null;
+
+function applyWords(p) {
+  const m = p.clear_count || 0;
+  if (!m) return `File ${plural(p.count, "track")}`;
+  const clear = `clear ${m} ${m === 1 ? "copy" : "copies"}`;
+  return p.count ? `File ${plural(p.count, "track")} and ${clear}` : clear[0].toUpperCase() + clear.slice(1);
+}
+
+// The cues that stay with spare entries, said once (L4): only copies he ticked himself carry them.
+function cuesLeft(p) {
+  const n = (p.clears || []).reduce((t, c) => t + (c.lacking || 0), 0);
+  return n ? ` ${n === 1 ? "1 cue stays" : `${n} cues stay`} with the spare ${n === 1 ? "entry" : "entries"} in the holding folder: cues do not move.` : "";
+}
+
+// What happens, in the preview's own terms: filing, clearing, or both.
+function previewFootnote(p) {
+  const m = (p.clears || []).length;
+  if (!p.count) return `Each copy goes straight to the holding folder (never deleted). Clearing can be undone.`;
+  return "Each track is copied into your library and checked; then its original goes to the holding folder (never deleted)."
+    + (m ? " A copy you already have goes straight to the holding folder." : "") + " Filing can be undone.";
+}
+
+function applyBar(p) {
+  const g = p.apply.guard || { found: false, ok: true, reasons: [] };
+  if (g.latched) {  // G14: changes are switched off until the first supervised run; the server refuses too
+    return `<div class="row" style="margin-top:14px;align-items:flex-start">
+      <button id="applyBtn" disabled title="${esc(p.apply.message)}">${applyWords(p)}</button>
+      <div class="banner warm" style="margin:0;flex:1"><div>${esc(p.apply.message)}</div></div></div>`;
+  }
+  const refused = g.found && !g.ok;
+  const words = refused
+    ? `<div class="banner warm" style="margin:0;flex:1"><div><b>Rekordbox must be closed before filing.</b><ul>${
+        g.reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul></div></div>`
+    : `<span class="muted" style="flex:1">${esc(g.reasons[0] || p.apply.message)}</span>`;
+  return `<div class="row" style="margin-top:14px;align-items:flex-start">
+      <button id="applyBtn" ${p.apply.enabled ? "" : `disabled title="${esc(p.apply.message)}"`}>${applyWords(p)}</button>
+      ${words}${refused ? '<button class="secondary small" id="checkAgain">Check again</button>' : ""}</div>`;
+}
+
+function showPreview(p, scroll) {
+  shownPreview = p;
+  const probs = p.problems.length ? `<div class="banner warm"><div>${p.problems.map(esc).join("<br>")}</div></div>` : "";
+  const table = p.items.length ? `<table><thead><tr><th>From</th><th style="width:28px"></th><th>To</th>
+      <th style="width:120px">Genre</th><th style="width:270px">Rekordbox</th></tr></thead><tbody>${p.items.map((i) => `<tr>
+      <td class="path">${esc(i.src_name)}</td><td class="arrow">→</td>
+      <td class="dest"><span class="folder">${esc(i.dest_folder)}/</span>${esc(i.dest_name)}</td>
+      <td>${esc(i.genre)}</td><td class="reason">${esc(i.rekordbox)}</td></tr>`).join("")}</tbody></table>` : "";
+  const clears = (p.clears || []).length ? `<h2 style="margin-top:14px">Clear from your Downloads <span class="n">${p.clear_count}</span>
+      <span class="note">into the holding folder (never deleted)</span></h2><table><thead><tr><th>Copy you already have</th><th>Your library copy</th>
+      <th style="width:380px">Rekordbox</th></tr></thead><tbody>${p.clears.map((c) => `<tr>
+      <td class="path">${esc(c.src_name)}<div class="faint">${esc(c.src_folder)}</div></td><td class="dest"><span class="folder">${esc(c.keep_folder)}/</span>${esc(c.keep_name)}</td>
+      <td class="reason">${esc(c.rekordbox)}${c.warn ? `<div class="reason warm">${esc(c.warn)}</div>` : ""}</td></tr>`).join("")}</tbody></table>` : "";
+  $("preview").innerHTML = `<section class="panel group" id="previewPanel"><h2>Preview <span class="n">${p.count + (p.clear_count || 0)}</span>
+      <span class="note">${esc(p.message)}</span></h2>${probs}${table}${clears}
+      <div id="applyBar">${applyBar(p)}</div>
+      <div class="faint" style="margin-top:8px">${esc(previewFootnote(p))}</div></section>`;
+  $("barHint").textContent = "The preview is above: check it, then press the button under it.";
+  wireApply();
+  if (scroll) $("previewPanel").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function wireApply() {
+  if ($("applyBtn")) $("applyBtn").onclick = applyPreview;
+  if ($("checkAgain")) $("checkAgain").onclick = checkAgain;
+}
+
+async function checkAgain() {
+  try {
+    const g = await api("/api/rekordbox/guard");
+    const p = shownPreview;
+    p.apply.guard = g;
+    p.apply.enabled = p.count + (p.clear_count || 0) > 0 && g.ok;
+    $("applyBar").innerHTML = applyBar(p);
+    wireApply();
+    say(g.ok ? "ok" : "warm", g.ok ? `Rekordbox is closed now: you can ${p.count ? "file" : "clear"}.` : "Rekordbox is still not ready: see the reasons below the preview.");
+  } catch (e) { say("bad", e.message); }
+}
+
+async function applyPreview() {
+  const p = shownPreview;
+  if (!p) return;
+  const each = p.count ? "Each original goes" : (p.clear_count === 1 ? "It goes" : "Each copy goes");
+  if (!confirm(`${applyWords(p)}? ${each} to the holding folder; nothing is deleted, and you can undo it.${cuesLeft(p)}`)) return;
+  say("", "");
+  try { await post("/api/newmusic/apply", { preview_id: p.id }); clearPreview(); watchJob(); }
+  catch (e) { say("bad", e.message); }
+}
+
+// --- the result of a filing (N7) ----------------------------------------------------------------
+function showResult(r) {
+  if (!r) { $("result").innerHTML = ""; return; }
+  const kind = r.ok ? "ok" : r.partial ? "bad" : "warm";
+  const head = r.ok ? r.headline : r.message;
+  const files = (r.files || []).length ? `<details><summary class="muted">Show each track</summary><table><thead><tr><th>Track</th><th>Filed as</th></tr></thead><tbody>${
+      r.files.map((f) => `<tr><td>${esc(f.name)}</td><td class="dest"><span class="folder">${esc(f.dest_folder)}/</span>${esc(f.dest_name)}</td></tr>`).join("")}</tbody></table></details>` : "";
+  const cleared = (r.cleared_files || []).length ? `<details><summary class="muted">Show each cleared copy</summary><table><thead><tr><th>Copy</th><th>Was in</th></tr></thead><tbody>${
+      r.cleared_files.map((f) => `<tr><td>${esc(f.name)}</td><td class="muted">${esc(f.from)}</td></tr>`).join("")}</tbody></table></details>` : "";
+  const lines = [...(r.originals || []), r.rekordbox, ...(r.reasons || []), ...(r.notes || [])].filter(Boolean)
+    .map((x) => `<div class="reason">${esc(x)}</div>`).join("");
+  const left = r.left_alone_count ? `<details><summary class="muted">Left alone: ${plural(r.left_alone_count, "file")}, with the reason</summary>
+      <table><thead><tr><th>File</th><th>Why</th></tr></thead><tbody>${r.left_alone.map((x) =>
+        `<tr><td>${esc(x.name)}</td><td class="reason">${esc(x.why)}</td></tr>`).join("")}</tbody></table>${
+        r.left_alone_count > r.left_alone.length ? `<div class="faint">and ${r.left_alone_count - r.left_alone.length} more</div>` : ""}</details>` : "";
+  const undo = r.run_id && r.undo ? `<button class="secondary" id="undoFiling">${r.filed || !r.cleared ? "Undo this filing" : "Undo this"}</button>` : "";
+  // Headed by what was asked: a run that only clears copies is not a filing.
+  const asked = { clear: "Not cleared", both: "Not filed or cleared" }[r.asked] || "Not filed";
+  $("result").innerHTML = `<section class="panel group" id="resultPanel"><h2>${r.ok ? (r.filed || !r.cleared ? "Filed" : "Cleared") : asked}
+      <span class="note">${esc(when(r.finished))}</span></h2>
+      <div class="banner ${kind}" style="margin:0 0 10px">${esc(head)}</div>${lines}${files}${cleared}${left}
+      <div class="row" style="margin-top:12px">${undo}<span class="spacer"></span>${r.run_id ? `<span class="faint mono">${esc(r.run_id)}</span>` : ""}</div></section>`;
+  if ($("undoFiling")) $("undoFiling").onclick = () => undoFiling(r);
+}
+
+async function undoFiling(res) {
+  if (!confirm(res.undo_question || "Undo this run? Nothing is deleted.")) return;
+  try {
+    const r = await post("/api/window/undo", { run_id: res.run_id });
+    undoBanner(r);
+    $("result").innerHTML = "";
+  } catch (e) { say("bad", e.message); }
+  watchJob();
+}
+
+// --- the scan job ------------------------------------------------------------------------------
+function jobStrip(j) {
+  if (!j || (j.state !== "running" && j.state !== "queued")) { $("job").innerHTML = ""; return false; }
+  const p = j.progress, pct = p.total ? Math.round(100 * p.done / p.total) : 0;
+  $("job").innerHTML = `<div class="panel"><div class="row"><b>${esc(j.title)}</b>
+      <span class="muted">${esc(p.label)}${p.total ? ` · ${p.done} of ${p.total}` : ""}</span><span class="spacer"></span>
+      ${j.cancellable ? `<button class="secondary small" id="jobCancel" ${j.cancel_asked ? "disabled" : ""}>${j.cancel_asked ? "Stopping…" : "Cancel"}</button>` : ""}</div>
+      ${!j.cancellable && j.kind === "file-new-music" ? '<div class="muted" style="margin-top:6px">Filing cannot be stopped once it has started changing things. It finishes by itself, and you can undo it afterwards.</div>' : ""}
+      <div class="bar" style="margin-top:10px"><span style="width:${pct}%"></span></div></div>`;
+  if ($("jobCancel")) $("jobCancel").onclick = async () => {
+    try { await api(`/api/jobs/${j.id}/cancel`, { method: "POST" }); } catch (e) { say("bad", e.message); }
+  };
+  return true;
+}
+
+async function watchJob() {
+  clearTimeout(poll);
+  try {
+    const { job } = await api("/api/jobs/current");
+    if (jobStrip(job)) { if ($("scanBtn")) $("scanBtn").disabled = true; poll = setTimeout(watchJob, 400); return; }
+    if (job && job.kind === "file-new-music" && job.state === "failed") say("bad", `Filing stopped: ${job.error}`);
+    if (job && job.kind === "scan-new-music") {
+      if (job.state === "failed") say("bad", `The scan stopped: ${job.error}`);
+      if (job.state === "cancelled") say("warm", "Scan cancelled. Nothing was changed.");
+    }
+    await load();
+  } catch (e) { say("bad", e.message); }
+}
+
+async function startScan() {
+  say("", ""); $("offer").innerHTML = ""; clearPreview();
+  try { await api("/api/newmusic/scan", { method: "POST" }); watchJob(); }
+  catch (e) { say("bad", e.message); }
+}
+
+async function load() {
+  try { page = await api("/api/newmusic"); } catch (e) { say("bad", e.message); return; }
+  topPanel(); genresNote(); groups(); showResult(page.result);
+  // A preview built before (and still current) is shown again, above the groups.
+  if (page.preview) showPreview(page.preview, false);
+  else { shownPreview = null; clearPreview(); }
+}
+
+$("previewBtn").onclick = buildPreview;
+load().then(watchJob);
+</script>
+</body>
+</html>

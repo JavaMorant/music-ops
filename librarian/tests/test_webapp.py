@@ -19,6 +19,11 @@ from librarian.webapp.state import AppConfig
 from conftest import make_library, tree_digest
 
 
+@pytest.fixture(autouse=True)
+def _first_run_latch_on(first_run_home):
+    """The test home's settings switch the first-run latch on (window ruling G14)."""
+
+
 def _client(tmp_path: Path, *, rekordbox_xml: Path | None = None) -> tuple[TestClient, Path]:
     root = tmp_path / "lib"
     root.mkdir(exist_ok=True)

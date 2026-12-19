@@ -657,7 +657,11 @@ def apply(
         typer.secho("\nApply FAILED partway — the library is partially changed, NOT unchanged.",
                     fg="red", err=True)
         typer.secho(f"Cause: {exc.__cause__ or exc}", fg="red", err=True)
-        if exc.journal.rekordbox_db is not None:
+        if isinstance(exc.__cause__, OSError):  # the drive went away mid-run: say what to do first
+            look = (f"librarian runs --library {p.library_root}" if p.rekordbox_db
+                    else f"librarian runs --runs-dir {rd}")
+            typer.secho(_plain_failure(exc.__cause__, look), fg="red", err=True)
+        if exc.journal.rekordbox_db is not None and "Rekordbox library was not changed" not in str(exc):
             typer.secho("Your Rekordbox library was not changed. Press Undo to put the moved files "
                         "back, and do not use Relocate in Rekordbox meanwhile.", fg="yellow", err=True)
         typer.secho(f"Run {exc.run_id} is recorded and undoable:\n"
@@ -738,13 +742,15 @@ def undo(
     if retags:
         bits.append(f"{retags} tag repair{'s' if retags != 1 else ''}")
     typer.secho(f"Undid run {run_id}: reversed {', '.join(bits)}.", fg="green")
-    for line in (journal.rekordbox_db or {}).get("files_left_alone") or []:
-        typer.secho(f"  left alone: {line}", fg="yellow")
     undos = (journal.rekordbox_db or {}).get("undos") or []
+    report = (undos[-1].get("undo_plan") or {}) if undos else {}
+    kept = list(dict.fromkeys(list((journal.rekordbox_db or {}).get("files_left_alone") or [])
+                              + list(journal.undo_notes) + list(report.get("left_alone") or [])))
+    if kept:  # each sentence says itself what was left as it is, once (never "left alone: ... left alone")
+        typer.secho("Left as it is:", fg="yellow")
+        for line in kept:
+            typer.secho(f"  - {line}", fg="yellow")
     if undos:
-        report = undos[-1].get("undo_plan") or {}
-        for line in report.get("left_alone", []):
-            typer.secho(f"  left alone: {line}", fg="yellow")
         for line in report.get("notes", []):
             typer.echo(f"  {line}")
         for w in undos[-1].get("warnings") or []:
@@ -789,7 +795,8 @@ def _list_runs(rd: Path, library: Optional[Path]) -> None:
     for b in broken:
         typer.secho(f"✗ broken run  {b.path}: {b.message}", fg="red")
     if not journals:
-        typer.echo(f"No runs recorded under {rd}.")
+        if not broken:  # (a broken run is a run: never "no runs" beside it)
+            typer.echo(f"No runs recorded under {rd}.")
         return
     busy = None
     for j in journals:
@@ -828,6 +835,22 @@ def _describe_edit(r: dict) -> str:
                 + (" (already in it)" if r["skipped"] else f" at the end (no. {r['track_no']})"))
     if t == "track_add":
         return f"add a track row for {r['path']} (title {r['title']!r})"
+    if t == "repoint":
+        return (f"playlist {r['playlist_id']}, place {r['track_no']}: track {r['dropped_id']} -> track "
+                f"{r['keeper_id']}" + (" (it is there already: the place is taken out, the tracks after it move "
+                                       "up one)" if r["mode"] == "removed" else ""))
+    if t == "merge_stats":
+        return (f"add the plays of track{'s' if len(r['dropped_ids']) != 1 else ''} {', '.join(r['dropped_ids'])} "
+                f"({r['plays_added']}) to track {r['keeper_id']}; its rating {r['old_rating']} -> {r['merged_rating']}")
+    if t == "mytag_move":
+        return f"My Tag {r['tag_id']}: from track {r['dropped_id']} to track {r['keeper_id']}"
+    if t == "history_move":
+        return f"history entry (list {r['history_id']}): from track {r['dropped_id']} to track {r['keeper_id']}"
+    if t == "take_library_copy":
+        spare = ", ".join(r["spare_ids"])
+        return (f"track {r['moved_id']} (at {r['old_path']}) moves onto your library copy {r['library_copy']}"
+                + (f"; its old entry {spare} follows the cleared file to {r['new_path']}" if spare else "")
+                + ("; it takes the library copy's genre" if r["old_genre_id"] != r["new_genre_id"] else ""))
     return t
 
 
@@ -867,29 +890,77 @@ def rekordbox_edits(
         typer.echo(f"{i:>3} {_describe_edit(r)}")
 
 
-@app.command()
-def serve(
-    library_root: Annotated[Path, typer.Argument(exists=True, file_okay=False, help="Library root to manage")],
-    rekordbox_xml: Annotated[Optional[Path], typer.Option("--rekordbox-xml", exists=True, dir_okay=False, help="rekordbox collection XML to keep in sync")] = None,
-    runs_dir: Annotated[Optional[Path], typer.Option("--runs-dir", help="Where undo journals + backups are kept (default <root>/.librarian/runs)")] = None,
-    port: Annotated[int, typer.Option("--port", help="Port for the local web app")] = 8765,
+SERVE_CLOSED = ("librarian serve has been replaced by the Librarian app. Use the Dock icon, or run: "
+                "librarian app")
+
+
+@app.command(context_settings={"allow_extra_args": True, "ignore_unknown_options": True})
+def serve(ctx: typer.Context) -> None:
+    """Closed: replaced by the Librarian app (librarian app). Starts nothing."""
+    # G15a: its pages read USB sticks and offered the old rules. Whatever it is given, it
+    # says so in one sentence and starts nothing.
+    typer.secho(SERVE_CLOSED, fg="red", err=True)
+    raise typer.Exit(1)
+
+
+@app.command("app")
+def app_cmd(
+    port: Annotated[Optional[int], typer.Option("--port", help="Port to use (default: the one in your settings, 8791)")] = None,
+    no_browser: Annotated[bool, typer.Option("--no-browser", help="Do not open the browser")] = False,
+    home: Annotated[Optional[Path], typer.Option("--home", hidden=True, help="Home folder for the settings (tests)")] = None,
+    idle_minutes: Annotated[float, typer.Option("--idle-minutes", hidden=True, help="Stop after this many idle minutes")] = 120.0,
+    rekordbox_db: Annotated[Optional[Path], typer.Option("--rekordbox-db", hidden=True, help="A test Rekordbox database (tests and driven runs)")] = None,
+    background: Annotated[bool, typer.Option("--background", help="Start it as its own process (log: ~/Library/Logs/Librarian/app.log), open the tab and return (the Dock icon uses this)")] = False,
 ) -> None:
-    """Run the local review web app (FastAPI) over this library on 127.0.0.1."""
+    """Open the librarian window: start it (unless it is already running) and open Home in the browser."""
     try:
-        from .webapp.server import serve as run_server
+        from .window import launcher
+        from .window.launcher import AppError
     except ModuleNotFoundError:
-        typer.secho(
-            "web extra not installed — run:  pip install -e '.[web]'", fg="red", err=True
-        )
+        typer.secho("web extra not installed — run:  pip install -e '.[web]'", fg="red", err=True)
         raise typer.Exit(1)
-    typer.echo(f"librarian web app → http://127.0.0.1:{port}  (library: {library_root})")
-    typer.echo("Dry-run first: scan, review the table, untick rows, Apply. Ctrl-C to stop.")
-    run_server(
-        library_root.absolute(),
-        rekordbox_xml=rekordbox_xml.absolute() if rekordbox_xml else None,
-        runs_dir=runs_dir.absolute() if runs_dir else None,
-        port=port,
-    )
+    the_home = (home or Path.home()).absolute()
+    try:
+        if background:
+            child_args: list[str] = []
+            if idle_minutes != 120.0:
+                child_args += ["--idle-minutes", str(idle_minutes)]
+            if rekordbox_db:
+                child_args += ["--rekordbox-db", str(rekordbox_db.absolute())]
+            launcher.run_app_background(the_home, port=port, open_browser=not no_browser,
+                                        child_args=child_args)
+            return
+        launcher.run_app(the_home, port=port, open_browser=not no_browser,
+                         idle_seconds=idle_minutes * 60, check_every=min(30.0, max(1.0, idle_minutes * 60 / 4)),
+                         rb_live=rekordbox_db.absolute() if rekordbox_db else None)
+    except AppError as exc:
+        typer.secho(str(exc), fg="red", err=True)
+        raise typer.Exit(1)
+
+
+@app.command("app-bundle")
+def app_bundle(
+    folder: Annotated[Path, typer.Argument(help="Folder to write Librarian.app into")],
+) -> None:
+    """Write a minimal Librarian.app (double-click opens the window) into FOLDER, and say
+    which folder's code the icon will run and that folder's commit."""
+    from .window import launcher
+
+    command = launcher.launcher_command()
+    try:
+        bundle = launcher.write_app_bundle(folder, command=command)
+    except launcher.AppError as exc:
+        typer.secho(str(exc), fg="red", err=True)
+        raise typer.Exit(1)
+    typer.echo(f"Wrote {bundle}. Drag it to the Dock; a double-click opens Librarian.")
+    code, commit = launcher.code_folder(command)
+    if code is None:
+        typer.echo("Could not tell which folder's code the icon will run: start the icon once and read "
+                   "~/Library/Logs/Librarian/app.log.")
+        return
+    typer.echo(f"The icon runs the code in {code}")
+    typer.echo(f"That folder's commit: {commit}" if commit
+               else "That folder is not in a git checkout, so it has no commit to show.")
 
 
 if __name__ == "__main__":

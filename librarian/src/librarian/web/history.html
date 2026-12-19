@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>librarian · History</title>
+<link rel="stylesheet" href="/window.css" />
+<style>
+  /* History only: the window choice, the view tabs and the plain bars (H6). */
+  .seg { display:inline-flex; gap:2px; padding:3px; border:1px solid var(--line); border-radius:10px;
+    background:rgba(255,255,255,.02); }
+  .seg button { background:transparent; color:var(--dim); box-shadow:none; padding:5px 12px; font-size:12.5px; }
+  .seg button:hover:not(:disabled) { color:var(--text); filter:none; }
+  .seg button.on { color:var(--text); background:var(--raised); box-shadow:var(--shadow-1); }
+  .hnote { border-left:3px solid var(--cold); padding:9px 14px; background:rgba(116,184,216,.07);
+    border-radius:0 var(--r-sm) var(--r-sm) 0; color:var(--text); font-size:13px; margin:0 0 14px; }
+  .views { margin:22px 0 12px; }
+  .hbar { display:grid; grid-template-columns:minmax(120px,220px) 1fr 64px 58px; gap:10px; align-items:center;
+    padding:4px 0; font-size:12.5px; }
+  .hbar .name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .hbar .track { height:12px; background:var(--inset); border:1px solid var(--line); border-radius:4px; overflow:hidden; }
+  .hbar .fill { display:block; height:100%; background:var(--cold); border-radius:3px 0 0 3px; }
+  .hbar.other .fill, .hbar.none .fill { background:var(--line-2); }
+  .hbar .num { text-align:right; color:var(--dim); font-variant-numeric:tabular-nums; }
+  .mini { display:inline-block; vertical-align:middle; height:6px; background:var(--cold); border-radius:3px;
+    margin-left:8px; opacity:.8; }
+  td.num, th.num { text-align:right; font-variant-numeric:tabular-nums; }
+  .t-title { font-weight:600; }
+  .t-artist { color:var(--dim); font-size:12px; }
+  .copies { color:var(--faint); font-size:11.5px; }
+  tr.sess { cursor:pointer; }
+  tr.sess td:first-child::before { content:"▸ "; color:var(--faint); }
+  tr.sess.open td:first-child::before { content:"▾ "; }
+  tr.inside > td { background:var(--inset); padding:6px 14px 14px; }
+  .two { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+  @media (max-width:900px) { .two { grid-template-columns:1fr; } }
+  .panel h3 { margin:0 0 4px; font-size:11px; font-weight:700; letter-spacing:.14em; text-transform:uppercase; color:var(--dim); }
+  .panel .sub { color:var(--faint); font-size:12px; margin:0 0 10px; }
+</style>
+</head>
+<body data-ws-prompt="off">
+<header>
+  <span class="brand">librarian</span>
+  <nav class="tabs" id="nav" data-active="history"></nav>
+  <span class="spacer"></span>
+</header>
+<main>
+  <h1>History</h1>
+  <p class="lede">What you have played, from the history Rekordbox keeps. This page only reads: it changes nothing in Rekordbox or in your library.</p>
+  <div id="msg"></div>
+  <div class="hnote" id="note" hidden></div>
+  <div class="row" id="pick" hidden>
+    <span class="muted">Show</span>
+    <span class="seg" id="windows"></span>
+    <span class="spacer"></span>
+  </div>
+  <div class="counts" id="counts" style="margin-top:12px"></div>
+  <div class="faint" id="empty" style="margin-top:6px"></div>
+  <div class="views" id="viewsRow" hidden><span class="seg" id="views"></span></div>
+  <div id="view"></div>
+</main>
+<script src="/nav.js"></script>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) =>
+  ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;" }[c]));
+const VIEWS = [
+  ["most", "Most played"], ["trends", "Risers and fallers"], ["sessions", "Sessions"],
+  ["mix", "The mix"], ["fresh", "Not played yet"],
+];
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const q = new URLSearchParams(location.search);
+let win = ["10", "30", "all"].includes(q.get("window")) ? q.get("window") : "30";
+let view = VIEWS.some(([k]) => k === q.get("view")) ? q.get("view") : "most";
+let openId = q.get("open");
+let overview = null;
+
+async function api(path) {
+  let r;
+  try { r = await fetch(path); }
+  catch (e) { throw new Error("Librarian is not running (it stops after two idle hours or when you quit it). Open it again from the Dock."); }
+  let body = null;
+  try { body = await r.json(); } catch (e) {}
+  if (!r.ok) throw new Error((body && body.detail) || "Librarian did not answer. Reload the page.");
+  return body;
+}
+function say(kind, text) { $("msg").innerHTML = text ? `<div class="banner ${kind}">${esc(text)}</div>` : ""; }
+function count(n, word, many) { return `${Number(n).toLocaleString()} ${n === 1 ? word : (many || word + "s")}`; }
+function day(d) {
+  if (!d) return "";
+  const [y, m, dd] = d.split("-").map(Number);
+  return `${dd} ${MONTHS[m - 1]} ${y}`;
+}
+function bpm(t) { return t == null ? "" : (Math.round(t * 10) / 10).toString(); }
+function len(s) { if (!s) return ""; const m = Math.floor(s / 60); return `${m}:${String(s % 60).padStart(2, "0")}`; }
+function trackCell(t) {
+  const copies = t.copies > 1 ? `<div class="copies">${t.copies} entries in Rekordbox, counted as one</div>` : "";
+  return `<div class="t-title">${esc(t.title)}</div>${t.artist ? `<div class="t-artist">${esc(t.artist)}</div>` : ""}${copies}`;
+}
+function remember() {
+  const p = new URLSearchParams({ view, window: win });
+  if (openId && view === "sessions") p.set("open", openId);
+  history.replaceState(null, "", `?${p}`);
+}
+
+function seg(el, items, current, onpick) {
+  el.innerHTML = items.map(([k, label]) =>
+    `<button type="button" class="${k === current ? "on" : ""}" data-k="${esc(k)}">${esc(label)}</button>`).join("");
+  el.querySelectorAll("button").forEach((b) => { b.onclick = () => onpick(b.dataset.k); });
+}
+
+async function load() {
+  let d;
+  try { d = await api(`/api/history?window=${win}`); } catch (e) { say("bad", e.message); return; }
+  overview = d;
+  $("note").textContent = d.note;
+  $("note").hidden = false;
+  if (d.state !== "ready") {
+    say("warm", d.message);
+    $("pick").hidden = $("viewsRow").hidden = true;
+    $("counts").innerHTML = $("empty").textContent = $("view").innerHTML = "";
+    return;
+  }
+  say("", "");
+  $("empty").textContent = d.empty_note || "";
+  if (!d.sessions) {
+    say("warm", d.message);
+    $("pick").hidden = $("viewsRow").hidden = true;
+    $("counts").innerHTML = $("view").innerHTML = "";
+    return;
+  }
+  $("pick").hidden = $("viewsRow").hidden = false;
+  seg($("windows"), d.windows.map((w) => [w.key, w.label]), win, (k) => { win = k; openId = null; remember(); load(); });
+  seg($("views"), VIEWS, view, (k) => { view = k; openId = null; remember(); load(); });
+  const w = d.window;
+  const span = w.from === w.to ? `read in on ${day(w.from)}` : `read in from ${day(w.from)} to ${day(w.to)}`;
+  $("counts").innerHTML = `<span><b>${w.sessions.toLocaleString()}</b>${w.sessions === 1 ? "session" : "sessions"}</span>
+    <span><b>${w.plays.toLocaleString()}</b>${w.plays === 1 ? "play" : "plays"}</span>
+    <span><b>${w.recordings.toLocaleString()}</b>different ${w.recordings === 1 ? "track" : "tracks"}</span>
+    <span>${esc(span)}</span>`;
+  remember();
+  showView();
+}
+
+async function showView() {
+  $("view").innerHTML = '<div class="panel muted">Reading…</div>';
+  try {
+    if (view === "most") return most(await api(`/api/history/most?window=${win}`));
+    if (view === "trends") return trends(await api("/api/history/trends"));
+    if (view === "sessions") return sessions(await api(`/api/history/sessions?window=${win}`));
+    if (view === "mix") return mix(await api(`/api/history/mix?window=${win}`));
+    return fresh(await api("/api/history/not-played"));
+  } catch (e) { $("view").innerHTML = ""; say("bad", e.message); }
+}
+
+function windowWords() { return overview ? overview.window.label.replace(/^Last/, "your last").replace(/^Everything.*/, "all your sessions") : ""; }
+
+function most(d) {
+  const rows = d.tracks;
+  if (!rows.length) { $("view").innerHTML = '<div class="panel muted">Nothing was played in these sessions.</div>'; return; }
+  const top = rows[0].plays || 1;
+  $("view").innerHTML = `<div class="panel">
+    <h3>Most played</h3><p class="sub">Times played in ${esc(windowWords())}, then Rekordbox's own play count for the track. ${rows.length < 50 ? "Every track played in them is listed." : `The top ${rows.length} are shown.`}</p>
+    <table><thead><tr><th style="width:36px">#</th><th>Track</th><th class="num" style="width:120px">Played</th>
+      <th class="num" style="width:84px">Sessions</th><th class="num" style="width:110px">Plays</th>
+      <th style="width:150px">Genre</th><th class="num" style="width:72px">BPM</th><th style="width:60px">Key</th></tr></thead>
+    <tbody>${rows.map((t, i) => `<tr><td class="faint">${i + 1}</td><td>${trackCell(t)}</td>
+      <td class="num">${t.plays}<span class="mini" style="width:${Math.max(3, Math.round(40 * t.plays / top))}px"></span></td>
+      <td class="num">${t.sessions}</td><td class="num">${t.counter}</td><td>${esc(t.genre || "")}</td>
+      <td class="num">${bpm(t.tempo)}</td><td>${esc(t.key || "")}</td></tr>`).join("")}</tbody></table></div>`;
+}
+
+// Plays per session: the 20 before are twice as many sessions as the last 10, so equal plays mean half the rate.
+function rate(plays, of) {
+  const r = Math.round(100 * plays / of) / 100;
+  return `${r} a session`;
+}
+
+function trendTable(rows, empty) {
+  if (!rows.length) return `<div class="muted">${esc(empty)}</div>`;
+  return `<table><thead><tr><th>Track</th><th class="num" style="width:140px">Last 10 sessions</th><th class="num" style="width:140px">The 20 before</th>
+    <th style="width:130px">Genre</th><th class="num" style="width:72px">BPM</th><th style="width:60px">Key</th></tr></thead>
+    <tbody>${rows.map((t) => `<tr><td>${trackCell(t)}</td>
+      <td class="num">${count(t.recent_plays, "play")}<div class="faint">in ${count(t.recent_sessions, "session")}</div><div class="faint">${rate(t.recent_plays, 10)}</div></td>
+      <td class="num">${count(t.before_plays, "play")}<div class="faint">in ${count(t.before_sessions, "session")}</div><div class="faint">${rate(t.before_plays, 20)}</div></td>
+      <td>${esc(t.genre || "")}</td><td class="num">${bpm(t.tempo)}</td><td>${esc(t.key || "")}</td></tr>`).join("")}</tbody></table>`;
+}
+
+function trends(d) {
+  if (d.message) { $("view").innerHTML = `<div class="panel muted">${esc(d.message)}</div>`; return; }
+  $("view").innerHTML = `<p class="faint">Always your last 10 sessions against the 20 before them, whatever is chosen above. Fifteen of each at most.</p>
+    <div class="panel"><h3>Risers</h3><p class="sub">Played in at least 2 of your last 10 sessions, and at least twice as often per session as in the 20 before. The 20 before are twice as many sessions, so the same number of plays there is half the rate.</p>
+      ${trendTable(d.risers, "No track is rising: nothing was played in 2 or more of your last 10 sessions at twice its earlier rate.")}</div>
+    <div class="panel"><h3>Fallers</h3><p class="sub">Played in at least 3 of the 20 sessions before your last 10, and in none of the last 10.</p>
+      ${trendTable(d.fallers, "No track is falling: everything you played in 3 or more of those 20 sessions came back in the last 10.")}</div>`;
+}
+
+function sessions(d) {
+  const rows = d.sessions;
+  if (!rows.length) { $("view").innerHTML = '<div class="panel muted">No sessions here.</div>'; return; }
+  $("view").innerHTML = `<div class="panel">
+    <h3>Sessions</h3><p class="sub">Newest first. Open one to see its tracks in the order you played them.</p>
+    <table><thead><tr><th style="width:150px">Read in</th><th class="num" style="width:70px">Tracks</th>
+      <th style="width:110px">BPM</th><th>Top genres</th><th style="width:220px">In Rekordbox</th></tr></thead>
+    <tbody>${rows.map((s) => `<tr class="sess${s.id === openId ? " open" : ""}" data-id="${esc(s.id)}">
+      <td>${esc(day(s.date))}</td><td class="num">${s.tracks}</td>
+      <td>${s.tempo_low == null ? '<span class="faint">no BPM</span>' : s.tempo_low === s.tempo_high ? bpm(s.tempo_low) : `${bpm(s.tempo_low)}–${bpm(s.tempo_high)}`}</td>
+      <td>${s.genres.length ? esc(s.genres.join(", ")) : '<span class="faint">no genre</span>'}</td>
+      <td class="faint">${esc(s.name)}</td></tr>`).join("")}</tbody></table></div>`;
+  document.querySelectorAll("tr.sess").forEach((tr) => { tr.onclick = () => toggle(tr); });
+  if (openId) { const tr = document.querySelector(`tr.sess[data-id="${CSS.escape(openId)}"]`); if (tr) open(tr); }
+}
+
+function toggle(tr) {
+  const next = tr.nextElementSibling;
+  if (next && next.classList.contains("inside")) { next.remove(); tr.classList.remove("open"); openId = null; remember(); return; }
+  open(tr);
+}
+
+async function open(tr) {
+  document.querySelectorAll("tr.inside").forEach((x) => x.remove());
+  document.querySelectorAll("tr.sess.open").forEach((x) => x.classList.remove("open"));
+  openId = tr.dataset.id; remember();
+  tr.classList.add("open");
+  const inside = document.createElement("tr");
+  inside.className = "inside";
+  inside.innerHTML = '<td colspan="5" class="muted">Reading…</td>';
+  tr.after(inside);
+  let d;
+  try { d = await api(`/api/history/sessions/${encodeURIComponent(openId)}`); }
+  catch (e) { inside.innerHTML = `<td colspan="5" class="muted">${esc(e.message)}</td>`; return; }
+  inside.innerHTML = `<td colspan="5"><table><thead><tr><th style="width:36px">#</th><th>Track</th>
+    <th class="num" style="width:72px">BPM</th><th style="width:60px">Key</th><th style="width:150px">Genre</th>
+    <th class="num" style="width:76px">Length</th></tr></thead>
+    <tbody>${d.tracks.map((t) => `<tr><td class="faint">${t.n}</td><td>${trackCell(t)}</td><td class="num">${bpm(t.tempo)}</td>
+      <td>${esc(t.key || "")}</td><td>${esc(t.genre || "")}</td><td class="num">${len(t.length)}</td></tr>`).join("")}</tbody></table></td>`;
+}
+
+function bars(rows, total, cls) {
+  const top = Math.max(1, ...rows.map((r) => r.plays));
+  return rows.map((r) => `<div class="hbar ${cls(r)}"><span class="name" title="${esc(r.name)}">${esc(r.name)}${r.genres ? ` <span class="faint">(${r.genres} genres)</span>` : ""}</span>
+    <span class="track"><span class="fill" style="width:${(100 * r.plays / top).toFixed(1)}%"></span></span>
+    <span class="num">${r.share}%</span><span class="num">${r.plays.toLocaleString()}</span></div>`).join("");
+}
+
+function mix(d) {
+  if (!d.total) { $("view").innerHTML = '<div class="panel muted">Nothing was played in these sessions.</div>'; return; }
+  const kind = (r) => r.name === "Other" ? "other" : (r.name === "No genre" || r.name === "No BPM") ? "none" : "";
+  const tempos = d.tempos.map((r) => r.name === "No tempo" ? { ...r, name: "No BPM" } : r);
+  $("view").innerHTML = `<div class="two">
+    <div class="panel"><h3>Genres</h3><p class="sub">Share of the ${count(d.total, "play")} in ${esc(windowWords())}: your top 12 genres, then the rest together.</p>
+      ${bars(d.genres, d.total, kind)}</div>
+    <div class="panel"><h3>BPM</h3><p class="sub">Plays per band of 5 BPM, as Rekordbox analysed each track.</p>
+      ${bars(tempos, d.total, kind)}</div></div>`;
+}
+
+function fresh(d) {
+  if (d.state !== "ready") { $("view").innerHTML = `<div class="panel muted">${esc(d.message)}</div>`; return; }
+  if (!d.count) {
+    $("view").innerHTML = `<div class="panel muted">Everything in your library that you got since 21 June 2026 has been played at least once. ${esc(d.note)}</div>`;
+    return;
+  }
+  $("view").innerHTML = `<div class="panel">
+    <h3>Not played yet</h3><p class="sub">${count(d.count, "track")} in your library that you have not played yet, newest first, by genre. ${esc(d.note)} This list is the same whatever is chosen under Show: never played means in none of your sessions.</p>
+    ${d.groups.map((g, i) => `<details class="group"${i === 0 ? " open" : ""} style="margin-top:10px"><summary><h2>${esc(g.genre)} <span class="n">${g.count.toLocaleString()}</span>
+      <span class="note">newest ${esc(day(g.newest))}</span></h2></summary>
+      <table><thead><tr><th>Track</th><th style="width:120px">Got it</th><th class="num" style="width:72px">BPM</th>
+        <th style="width:60px">Key</th><th class="num" style="width:76px">Length</th></tr></thead>
+      <tbody>${g.tracks.map((t) => `<tr><td>${trackCell(t)}</td><td>${esc(day(t.got))}</td><td class="num">${bpm(t.tempo)}</td>
+        <td>${esc(t.key || "")}</td><td class="num">${len(t.length)}</td></tr>`).join("")}
+      ${g.more ? `<tr><td colspan="5" class="faint">and ${count(g.more, "more track")}</td></tr>` : ""}</tbody></table></details>`).join("")}</div>`;
+}
+
+load();
+</script>
+</body>
+</html>

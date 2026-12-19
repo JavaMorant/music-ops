@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 
 import pytest
@@ -243,7 +244,9 @@ def test_undo_after_a_rekordbox_session_reverses_only_untouched_edits(runs, lib,
     assert (lib / "a.mp3").exists() and (lib / "m" / "b.mp3").exists()  # b's file stays: its row moved
     assert plan.files_kept == [str(lib / "m" / "b.mp3")]
     report = " ".join(plan.left_alone)
-    assert "track 2" in report and "Genre of track 3" in report and "already taken out" in report
+    assert '"b.mp3" now points at another file' in report and 'The genre of "c.mp3" stays as it is' in report
+    assert '"a.mp3" was already taken out of the playlist "Librarian test"' in report
+    assert not re.search(r"track \d|playlist \d", report, re.I)  # named, never by a database ID (G10)
     assert _entries(live, HOUSE_PLAYLIST) == [("3", 1), ("1", 2)]  # renumbered 1..n
     assert any("move up one place" in n for n in plan.notes)
 
@@ -301,7 +304,7 @@ def test_relink_of_a_doubled_file_undoes_both_rows_or_neither(runs, lib, live):
     with rb_db.snapshot(live) as snap:
         plan = rb_undo.plan_undo(run.section, snap.query)
     assert plan.reversals == [] and plan.files_back == [] and plan.files_kept == [moves[0][1]]
-    assert "track 4" in plan.left_alone[0]
+    assert '"a.mp3" now points at another file (y.mp3, in x)' in plan.left_alone[0]
 
 
 # --- edits 6 and 7: journal format and their inverses --------------------------------------
@@ -314,7 +317,9 @@ def test_inverses_of_edits_6_and_7(runs, lib, live):
         {"type": "merge_stats", "dropped_id": "2", "keeper_id": "1", "plays_added": 2, "old_rating": 3,
          "merged_rating": 5},
         {"type": "repoint", "entry_id": "gone", "playlist_id": HOUSE_PLAYLIST, "dropped_id": "2",
-         "keeper_id": "1", "mode": "removed", "track_no": 1, "removed_row": {"ID": "gone", "ContentID": "2"}},
+         "keeper_id": "1", "mode": "removed", "track_no": 1,
+         "removed_row": {"ID": "gone", "PlaylistID": HOUSE_PLAYLIST, "ContentID": "2", "TrackNo": 1, "UUID": "u-gone",
+                         "created_at": "2026-12-17 10:00:00.000 +00:00", "updated_at": "2026-12-17 10:00:00.000 +00:00"}},
     ]
     with rb_db.snapshot(live) as snap:
         plan = rb_undo.plan_undo({"edits": edits}, snap.query)
@@ -323,12 +328,13 @@ def test_inverses_of_edits_6_and_7(runs, lib, live):
                                  "rating_from": 5, "rating_to": 3}
     undo = runs.new("undo")
     undo.prepare()
-    undo.apply(plan.reversals[1:])
+    undo.apply(plan.reversals)
     with rb_db.reader(undo.scratch) as q:
         assert q("SELECT DJPlayCount, Rating FROM djmdContent WHERE ID = '1'")[0] == (5, 3)
         assert q("SELECT ContentID FROM djmdSongPlaylist WHERE ID = 'e-keep'")[0][0] == "2"
-    with pytest.raises(RbError, match="duplicates step"):
-        undo.apply(plan.reversals[:1], commit=False)
+        # the removed entry is back at its old number, the later ones one further down
+        assert q("SELECT ID, TrackNo FROM djmdSongPlaylist ORDER BY TrackNo") == [
+            ("gone", 1), (f"e-{HOUSE_PLAYLIST}-3", 2), ("e-keep", 3)]
     undo.close()
 
 
@@ -348,3 +354,27 @@ def test_undo_plan_is_json(runs, lib, live):
     assert json.loads(json.dumps(plan.to_dict()))["files_back"] == [[m[1], m[0]] for m in reversed(run.moves)]
     assert listdir(live.parent) == ["master.db", "masterPlaylists6.xml"]
     assert GENRES_FOLDER  # the seeded folder is untouched by undo planning
+
+
+def test_a_hard_link_at_the_old_place_is_another_file_there(tmp_path):
+    """Polish list: a hard link at a file's old place (another name for the same bytes) is
+    not the same place: the file is kept and reported, and nothing is renamed through a
+    temporary name (which would leave "<name>.librarian-rename-tmp" behind)."""
+    from librarian.engine import EngineError, _safe_move
+    from librarian.rb_undo import TAKEN, cannot_go_back, kept_reason
+
+    new = make_file(tmp_path / "lib" / "_quarantine" / "a.mp3", b"same bytes")
+    old = tmp_path / "lib" / "House" / "a copy.mp3"
+    old.parent.mkdir(parents=True)
+    os.link(new, old)
+    assert kept_reason(str(new), str(old)) == TAKEN
+    said = cannot_go_back(str(new), str(old), rows_at_old=True, where=lambda f: f.name)
+    assert said.startswith("a.mp3 stays where it is, in _quarantine: another file is now at its old place, in House")
+    with pytest.raises(EngineError, match="refusing to overwrite"):
+        _safe_move(new, old)
+    assert sorted(os.listdir(old.parent)) == ["a copy.mp3"] and new.exists()  # no rename temp left
+    case = tmp_path / "lib" / "House" / "A COPY.mp3"  # a case-only rename is still the very same file
+    if case.exists():  # (a case-insensitive volume, as on his Mac)
+        assert cannot_go_back(str(case), str(old)) is None
+        _safe_move(old, case)
+        assert sorted(os.listdir(old.parent)) == ["A COPY.mp3"]

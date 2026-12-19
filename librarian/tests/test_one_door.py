@@ -32,6 +32,8 @@ ALLOW = {
     ("rb_db.py", "_rb_open"),             # the one pyrekordbox open: scratch copies only
     ("pulse_usb.py", "rekordcrate_dump"),  # stick reader: refuses anything but a stick_copy
     ("pulse_usb.py", "_sqlcipher"),        # stick reader: refuses anything but a stick_copy
+    ("metacache.py", "__init__"),          # the window's own tag cache under Application Support (G6),
+                                           # never a Rekordbox or stick database
     # The one-off run_*.py drivers on the retire list (not part of the package or CLI).
     ("run_extend_crates.py", "main"),
     ("run_pulse.py", "main"),
@@ -201,7 +203,8 @@ def test_pulse_reads_a_snapshot_with_plain_sql(live):
     assert _unchanged(live) == before
 
 
-def test_web_pulse_uses_a_snapshot(live, monkeypatch):
+def test_web_pulse_is_closed_and_takes_no_snapshot(live, monkeypatch):
+    """P3: the old /api/pulse is closed in the window; the History page replaces it."""
     from fastapi.testclient import TestClient
 
     from librarian.webapp.app import create_app
@@ -213,9 +216,9 @@ def test_web_pulse_uses_a_snapshot(live, monkeypatch):
     monkeypatch.setattr(rb_db, "snapshot", lambda p, **k: seen.append(p) or real(p, **k))
     before = _unchanged(live)
     app = create_app(AppConfig(library_root=live.parent, runs_dir=live.parent / "runs"))
-    r = TestClient(app).get("/api/pulse")
-    assert r.status_code == 200 and r.json()["library"] == 2
-    assert seen == [live] and _unchanged(live) == before
+    r = TestClient(app, base_url="http://127.0.0.1").get("/api/pulse")  # G3: Host is checked
+    assert r.status_code == 410 and "History page" in r.json()["detail"]
+    assert seen == [] and _unchanged(live) == before
 
 
 def test_rekordbox_sync_guard_is_the_writers_guard(live):
