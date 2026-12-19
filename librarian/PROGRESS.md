@@ -2,6 +2,19 @@
 
 Newest first. Times come from the clock.
 
+## Sat 19 Dec 2026 05:52: back on mains; the three small rulings and the recheck running
+
+- The Mac went into its low-power sleep at 1% on 18 Dec at 18:19 and woke from it on mains on 19 Dec at 05:48: no
+  restart, both users still logged in, nothing lost. Battery 7%, charging. The SSD is not mounted (ejected
+  yesterday at 17:32).
+- Running now, run `wf_b71895b8-07e` (`~/dev/librarian-build/work/gate2-fix2.js`): one Opus fixer for the three
+  rulings of "After the gate's fix round" (tests never depend on his drives; a drive that drops out during an apply
+  gets a sentence; G17a what the folder picker offers), then the Opus recheck of everything since c30ae1b with the
+  gate's own scripts.
+- Then: the lead's suite run and push; the first-run sheet (`work/runbook.js`); the merge into `main`; the pinned
+  checkout for the icon.
+- A watch (`work/battery-watch-19.sh`) wakes the lead if the Mac goes back on battery at or below 40%.
+
 ## Fri 18 Dec 2026 17:33: battery 15%; the SSD ejected cleanly by the lead; nothing running
 
 - The battery fell from 29% at 16:58 to 15% at 17:31 with no agent running (the SSD attached, his other programs
