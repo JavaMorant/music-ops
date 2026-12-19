@@ -2,6 +2,33 @@
 
 Newest first. Times come from the clock.
 
+## Sat 19 Dec 2026 11:35: the sheet is final; the pinned copy and the icon are made; the run with him starts
+
+- The fix pass ended at 11:26: all 18 of the reader's findings mended in the sheet and the check script (a new
+  stage `as-before` for a manual restore; a state file saved only on ALL PASS and a baseline that cannot be
+  replaced; part 1's and part 2's checks now read the whole Collection by content; no tracebacks; a safety copy
+  before each of the four runs; the latch check asks the running app). Its last whole rehearsal from a fresh
+  world (world-r7): 193 checks, 0 wrong, all 18 check stages ALL PASS; every failure case on a fresh world
+  (world-f9): 0 wrong. The reader's 16 planted faults now fail in the widened stages (one passes by design: a
+  history row that looks like Rekordbox's own record of a play; ruled accepted). Nothing of ours was left
+  listening or running.
+- The lead read the changes against the 10:22 snapshot, ruled the mender's four questions (`notes/window-rulings.md`
+  in the build folder) and mended three places himself: who does what (he clicks, the lead runs the commands and
+  reads the app with GET only), B.2's session file, B.5's Time Machine entries.
+- 11:28: the pinned checkout `~/dev/librarian-app` made at the tag `librarian-first-run` (HEAD d120ad0, nothing
+  uncommitted), its own venv with the same 48 package versions as the dev venv, installed offline.
+- 11:29 to 11:34: the whole suite in that checkout with the SSD plugged in: **1307 passed, 3 skipped, 1 xfailed**
+  (338 s); the checkout still clean after it.
+- B.3 to B.5 as the sheet says: mains; the SSD and no stick; 14 GB free on the Mac, 442 GB on the SSD.
+- 11:34: step 0.1 wrote `~/Applications/Librarian.app`; it runs the pinned folder at d120ad0 (0.2 checked).
+  Nothing has been started yet; nothing has touched his Rekordbox.
+- **Next, with him, by the sheet:** part 0 (Dock, first start with every change switched off, a dry look at the
+  pages), part 1 (one cued track through the writer and back), the latch by hand, part 2 (one pair cleared and
+  undone, one small set written and undone, the missing-files check). Safe stops after each part. Honest length:
+  75 to 90 minutes in all.
+- Session files: `~/librarian-first-run/` (`b2.sh`, `notes.txt`, later `vars.sh` and the state files; his names
+  stay there). If anything fails: the sheet's failure line, then Quit Librarian and the latch back to false (L.6).
+
 ## Sat 19 Dec 2026 10:29: he is ready ("ssd plugged back in, sticks out"); the sheet is in its last fix pass
 
 - He wrote at about 10:20 that the SSD is plugged back in and the sticks are out. Seen from the clock and the
