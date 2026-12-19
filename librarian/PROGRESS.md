@@ -2,6 +2,32 @@
 
 Newest first. Times come from the clock.
 
+## Sat 19 Dec 2026 07:18: the recheck passed; the app is on `main`, tagged for the first run; the first-run sheet is being written
+
+- **Recheck: pass** (run `wf_b71895b8-07e`). The second fixer built the three small rulings (d29ae4b tests never
+  depend on his drives; f15e8b7 a drive that drops out during an apply gets a sentence; 10cb7d1 G17a what the folder
+  picker offers). The independent recheck of everything since c30ae1b: both must-fix closed, 184 real kills and 92
+  drive pulls clean by content, no hidden copy of a moved file anywhere (G16), the 344 closed-door requests all 410.
+  Reports: `~/dev/librarian-build/out/gate2/fixer2-report.txt` and `recheck-report.txt`.
+- **The lead's own suite runs:** 1307 passed, 3 skipped, 1 xfailed on `feat/librarian-window` at 10cb7d1 and again
+  on `main` after the merge. His SSD was not mounted in either.
+- **On `main`:** merge d120ad0 (the code is byte-for-byte 10cb7d1; only these notes differ), pushed, and tagged
+  **`librarian-first-run`** (pushed). That tag is what the supervised first run and the Dock icon use: what the gate
+  and the recheck passed is exactly what runs.
+- **Ruled, not built** (`~/dev/librarian-build/notes/window-rulings.md`, "After the recheck"): a set write whose
+  drive drops at its last record gets a sentence; a run whose every change was made but whose last record is missing
+  reads as done; `app-bundle` says when the icon's folder has uncommitted changes; the app's pages are never shown
+  from the browser's cache. All four are small and none is needed for the first run: they are built after it, by
+  `~/dev/librarian-build/work/gate2-fix3.js` (one builder, one independent check).
+- **Running now:** run `wf_f5557e09-0f2` (`work/runbook.js`): the sheet for the supervised first run rewritten for
+  this code, its check script, a rehearsal on a copy; then an independent reader follows it cold; then the mends.
+  Results go to `~/dev/librarian-build/out/first-run/`.
+- **Power:** the Mac went back on battery at 07:05 (56% at 07:18). A watch stops the work at 40%.
+- **Next, the lead alone:** read the sheet and the reader's verdict; make the pinned checkout `~/dev/librarian-app`
+  at the tag with its own venv (the same package versions as the build venv) and run the suite there through
+  `bin/lpy-app`. **Then with him** (about 45 minutes; SSD in, both USB sticks out, mains power): the dry look, the
+  supervised first run, the latch, the first batches of his Downloads.
+
 ## Sat 19 Dec 2026 05:52: back on mains; the three small rulings and the recheck running
 
 - The Mac went into its low-power sleep at 1% on 18 Dec at 18:19 and woke from it on mains on 19 Dec at 05:48: no
