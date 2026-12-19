@@ -2,6 +2,38 @@
 
 Newest first. Times come from the clock.
 
+## Sat 19 Dec 2026 10:29: he is ready ("ssd plugged back in, sticks out"); the sheet is in its last fix pass
+
+- He wrote at about 10:20 that the SSD is plugged back in and the sticks are out. Seen from the clock and the
+  machine: mains power, battery 100%; `/Volumes/Extreme SSD/Music/Library` is there; no stick; Rekordbox is closed
+  and its library was last written on 17 Dec 11:58 (no side file beside it). A Time Machine backup to his NAS is
+  running in the background (its two entries show under `/Volumes`; allowed).
+- The sheet (run `wf_7d016dc3-4c4`): written and rehearsed twice clean by 09:09 (172 checks a run, none wrong). The
+  independent reader (09:09 to 09:57) followed it cold in a world of its own: **every command, button and quoted
+  sentence of the normal path came out as written**; its verdict was "not ready" for the failure paths and the check
+  script (18 faults: 2 must-mend, 6 should-mend, 10 small; 12 planted faults that a check stage let pass after a look
+  in Rekordbox; 4 tracebacks). The third stage has been mending those since 09:57: the check script saves its state
+  only on ALL PASS and refuses to replace a baseline, reads the whole Collection by content after a look in
+  Rekordbox, has a new stage `as-before` for a restore and for a run that never reached Rekordbox, and never shows a
+  traceback; the sheet has a safety copy before each of its four runs. It is now running the failures and the
+  planted faults again on fresh worlds.
+- The lead, meanwhile: read the whole sheet and the check script's core (it reads only a private copy made by the
+  gated code's own `snapshot`, refuses while Rekordbox is open, writes only its state file); ruled on the writer's
+  four questions (`~/dev/librarian-build/notes/window-rulings.md`, last section: a near pair for part 2 since no pair
+  of his meets L8 to the letter; the app quit whenever Rekordbox is open; part 1's new file is a copy he makes; one
+  real file name in the 18 Dec record redacted); fetched the 48 package files of the dev venv into
+  `work/wheelhouse` and their exact versions into `work/pin-requirements.txt`, so the pinned venv installs offline
+  in under a minute.
+- Still not made, on purpose: the pinned checkout `~/dev/librarian-app` (no agent may be running).
+- **Next, in this order:** the fix pass ends; the lead reads what it changed (a snapshot of the three files from
+  10:22 is the "before") and its last rehearsal record; makes the pinned checkout and venv; runs the suite there with
+  the SSD in (expected 1307 passed, 3 skipped, 1 xfailed); then the supervised run with him by the sheet. With the
+  lead being an agent in his terminal, he does everything on screen and sends a screenshot or a few words after each
+  look, and the lead runs every command and check: allow 75 to 90 minutes for all of it, with a safe stop after
+  part 0, part 1 and part 2.
+- Memory is short while he works (his music program about 5.8 GB, a virtual machine about 4 GB, swap 15.0 of 16.4 GB
+  used; disk 17 GB free): one agent at a time, no suite of the lead's while the agent rehearses.
+
 ## Sat 19 Dec 2026 08:18: back on mains; the sheet writer restarted from the handoff
 
 - Mains power came back at 08:16 (battery 31%, charging). No sleep, no restart in between; nothing of ours was
