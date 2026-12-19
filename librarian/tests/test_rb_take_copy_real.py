@@ -11,11 +11,10 @@ from __future__ import annotations
 
 import hashlib
 import os
-import shutil
 from pathlib import Path
 
 import pytest
-from rb_testdb import _remove_scratch_folders, fake_probes, make_file  # noqa: F401
+from rb_testdb import _remove_scratch_folders, fake_probes, his_db_copy, make_file  # noqa: F401
 from test_rb_take_copy import proof_of
 
 from librarian import rb_db
@@ -32,11 +31,7 @@ pytestmark = pytest.mark.skipif(not FIXTURE.is_file(), reason="LIBRARIAN_RB_FIXT
 @pytest.fixture
 def live(tmp_path: Path) -> Path:
     sig = (FIXTURE.stat().st_size, FIXTURE.stat().st_mtime_ns)
-    folder = tmp_path / "rb"
-    folder.mkdir()
-    shutil.copyfile(FIXTURE, folder / "master.db")
-    os.chmod(folder / "master.db", 0o644)
-    yield folder / "master.db"
+    yield his_db_copy(tmp_path / "rb", FIXTURE)  # rows at stand-ins: never a path of his drives
     assert (FIXTURE.stat().st_size, FIXTURE.stat().st_mtime_ns) == sig, "the read-only master changed"
 
 

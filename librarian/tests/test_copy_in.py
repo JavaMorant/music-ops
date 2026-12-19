@@ -12,12 +12,11 @@ fixture; one test also uses a copy of the real-database fixture when it is set."
 from __future__ import annotations
 
 import os
-import shutil
 from pathlib import Path
 
 import pytest
 from rb_testdb import (  # noqa: F401  (_remove_scratch_folders is an autouse fixture)
-    _remove_scratch_folders, HOUSE_PLAYLIST, add_entry, add_track, build_db, fake_probes, make_file, nfd,
+    _remove_scratch_folders, HOUSE_PLAYLIST, add_entry, add_track, build_db, fake_probes, his_db_copy, make_file, nfd,
 )
 
 from librarian import engine, rb_db, rb_run
@@ -411,10 +410,7 @@ def test_copy_in_and_undo_on_a_copy_of_the_real_database(tmp_path, lib, dl, hold
     """A made-up file filed into a copy of the real database: one row more with the final
     path, then pointed back at the original by the undo. No value from the copy is read
     out beyond counts and the made-up row."""
-    live = tmp_path / "real" / "master.db"
-    live.parent.mkdir()
-    shutil.copyfile(FIXTURE, live)
-    os.chmod(live, 0o644)
+    live = his_db_copy(tmp_path / "real", FIXTURE)  # rows at stand-ins: never a path of his drives
     src, dest = _pairs(lib, dl)[1]
     plan = _plan(lib, holding, [(src, dest)], rekordbox_db=True,
                  rb_edits=[edit_to_dict(AddTrack(str(dest), source=str(src)))])

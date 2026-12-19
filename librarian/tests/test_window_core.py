@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import stat
 import threading
 import time
@@ -14,7 +13,7 @@ from pathlib import Path
 import pytest
 from rb_testdb import (  # noqa: F401  (_remove_scratch_folders is an autouse fixture)
     _remove_scratch_folders,
-    HOUSE_GENRE, HOUSE_PLAYLIST, add_entry, add_side_rows, add_track, build_db, fake_probes, sql,
+    HOUSE_GENRE, HOUSE_PLAYLIST, add_entry, add_side_rows, add_track, build_db, fake_probes, his_db_copy, sql,
 )
 
 from librarian import rb_db
@@ -171,9 +170,7 @@ def test_facts_keep_the_old_facts_when_a_copy_fails(live):
 
 @pytest.mark.skipif(not FIXTURE.is_file(), reason="LIBRARIAN_RB_FIXTURE not set")
 def test_facts_from_a_copy_of_the_real_library(tmp_path):
-    copy = tmp_path / "real" / "master.db"
-    copy.parent.mkdir()
-    shutil.copyfile(FIXTURE, copy)
+    copy = his_db_copy(tmp_path / "real", FIXTURE)  # rows at stand-ins: never a path of his drives
     os.chmod(copy, stat.S_IRUSR | stat.S_IWUSR)
     before = rb_db.sha256_file(copy)
     f = RbFacts(tmp_path, live=copy, probes=fake_probes())
