@@ -167,6 +167,8 @@ STEP_UP_SHARE = 0.3  # the folders beside a genre must hold this share of the tr
 # G17: the library is never a drive's top folder or a Rekordbox export.
 VOLUME_DIRS = ("/Volumes", "/System/Volumes/Data/Volumes")
 EXPORT_DIRS = ("pioneer", "contents")  # a drive's top-level folders that hold a Rekordbox export
+# G17a: how Home's folder picker names the folder most of his Rekordbox tracks live in.
+RB_FOLDER_LABEL = "(most of your Rekordbox tracks are here)"
 DRIVE_TOP = ("{path} is the top folder of a drive, not a library folder. Nothing was changed. Pick the folder on "
              "that drive that holds your music library.")
 DRIVE_EXPORT = ("{path} is inside the {name} folder at the top of a drive, where Rekordbox keeps an export for "

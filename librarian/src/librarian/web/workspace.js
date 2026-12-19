@@ -51,7 +51,7 @@
       .ws-opt:has(input:checked){border-color:#7da7ff;background:rgba(125,167,255,.08)}
       .ws-opt input{accent-color:#7da7ff}
       .ws-ico{width:18px;text-align:center}
-      .ws-lab{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      .ws-lab{flex:1;overflow-wrap:anywhere}
       .ws-rb{font-size:10px;font-weight:700;color:#56d38f;border:1px solid rgba(86,211,143,.4);
         border-radius:5px;padding:1px 6px;white-space:nowrap;letter-spacing:.04em}
       .ws-actions{display:flex;justify-content:space-between;align-items:center;gap:10px}

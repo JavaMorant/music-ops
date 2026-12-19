@@ -28,7 +28,7 @@ from ..organize import OrganizeError, OrganizeSpec, build_organize_plan
 from ..paths import audio_files, collision_free, is_track_file, norm_key, sanitize_component
 from ..planner import build_plan
 from ..select import select_actions
-from ..window.settings import library_refusal
+from ..window.settings import RB_FOLDER_LABEL, detect_library, library_refusal
 from .security import guard_origin, install_guard
 from .state import AppConfig, AppState
 
@@ -240,7 +240,8 @@ def create_app(config: AppConfig, window=None) -> FastAPI:
         few common music folders. ``rekordbox`` flags a stick whose play history
         pulse can read — the UI redirects those to Pulse for 'what I play most'."""
         cfg = st.config
-        home = Path.home()
+        w = getattr(app.state, "window", None)
+        home = Path(w.home) if w is not None else Path.home()
         cur = os.path.abspath(cfg.library_root)
         out: list[dict] = []
         seen: set[str] = set()
@@ -254,6 +255,13 @@ def create_app(config: AppConfig, window=None) -> FastAPI:
                         "kind": kind, "rekordbox": _has_rb(Path(ap))})
 
         add(cfg.library_root, "current")
+        # G17a: the folder most of his Rekordbox tracks live in, when that is another folder and
+        # it is there, from the facts already read (the picker never reads Rekordbox's library).
+        facts = getattr(getattr(w, "facts", None), "facts", None)
+        if facts is not None:
+            found = detect_library((t.path for t in facts.tracks.values()), home)
+            if found is not None:
+                add(found, "folder", f"{str(found).replace(str(home), '~')} {RB_FOLDER_LABEL}")
         # G17: a drive's top folder (a USB stick's included) is never offered as the library,
         # so the drives under /Volumes are not listed at all.
         for p in (home / "Music",):  # no personal DJ-folder defaults (G2)
