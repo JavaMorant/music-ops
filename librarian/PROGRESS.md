@@ -2,6 +2,22 @@
 
 Newest first. Times come from the clock.
 
+## Sun 20 Dec 2026 05:17: mains is back; the four small rulings are being built ahead on the branch
+
+- The battery ran down to 1% and the Mac slept from 21:56 on 19 Dec; he plugged it in at 05:12 on 20 Dec (battery
+  12% and charging at 05:17). Seen at 05:13: **the SSD is not connected**; no stick; Rekordbox untouched (library
+  last written 17 Dec 11:58); the app never started; the icon, the pinned copy and the session folder are as left.
+- He has not written since 19 Dec 10:20. The first run still waits for him: SSD in, sticks out, on mains, "go".
+- Meanwhile, so the wait is not idle: run `wf_05fb3eeb-41c` (`work/gate2-fix3.js`, one Opus builder then one
+  independent Opus check) builds the four small rulings of "After the recheck" on `feat/librarian-window` in
+  `~/dev/music-ops-wt-lib-win` (a set write with the drive gone; a run whose last record is missing reads as done;
+  the icon's folder with uncommitted changes; pages never from the browser's cache). **This changes nothing the
+  first run uses:** the pinned copy stays at the tag `librarian-first-run`. Not merged, not tagged, not pinned
+  until the first run has passed. If he says "go", the run is stopped first (the sheet: nothing else of ours
+  running).
+- A watch stops the work again if the Mac goes back on battery at or below 40%.
+- **ETA:** the builder and its check: about an hour to an hour and a half. The first run: his to start.
+
 ## Sat 19 Dec 2026 19:23: stopped at 40% battery, as he was told; everything is ready and waits for him
 
 - At 11:36 the lead told him "We can begin" and gave round 1 (drag the icon to the Dock, double-click, answer
