@@ -15,11 +15,12 @@ from pathlib import Path
 
 import pytest
 from rb_testdb import _remove_scratch_folders  # noqa: F401  (autouse fixture)
+from test_window_done_unrecorded import reads_done
 from test_window_sets_routes import _client, _playlist, _proposed, lib, live  # noqa: F401  (fixtures)
 
 from librarian import engine, rb_db, rb_run
 from librarian.journal import APPLIED
-from librarian.window import filing
+from librarian.window import filing, routes
 
 AWAY = "The drive that holds your library was disconnected."
 NOT_BEGUN = f"Nothing was written and nothing was changed: {AWAY} {filing.NOT_BEGUN_TODO_DRIVE}"
@@ -178,6 +179,13 @@ def test_the_drive_dropping_out_at_any_point_of_a_set_write_is_a_sentence(tmp_pa
     in_rekordbox = said in (AT_SWAP, AT_END)
     pid, _parent, entries = _playlist(live, "Friday")
     assert (len(entries) == 10) == in_rekordbox, (said, entries)
+    # with the drive back, Runs says what it found: no run, a run stopped before the swap (as today),
+    # a swap settled as done, or a run done whose last record is missing (after the recheck)
+    rows = client.get("/api/window/runs").json()["runs"]
+    words = {NOT_BEGUN: None, IN_BETWEEN: routes._STATUS_WORDS["applying"], AT_SWAP: "Done.",
+             AT_END: routes.INTERRUPTED_DONE}[said]
+    assert (rows[0]["status_words"] if rows else None) == words, rows[:1]
+    assert not rows or rows[0]["unfinished"] == (said == IN_BETWEEN)
     # when the drive is back, Undo (if offered) finishes clean: no track of the set is left in a playlist
     _undo_all(client)
     pid, _parent, entries = _playlist(live, "Friday")
@@ -208,6 +216,18 @@ def test_at_the_last_record_the_draft_knows_it_was_written_and_undo_finishes(tmp
 
     rec = load_journal(ctx.runs_dir() / w["run_id"])
     assert rec.status != APPLIED and rec.rekordbox_db["outcome"] == "swapped"
+    # it reads as done (after the recheck, FINAL): Runs, Home and the Sets page, with Undo and its question
+    row = reads_done(client, ctx, w["run_id"])
+    assert row["what"] == 'Wrote the set "Friday" into Rekordbox: a playlist in your Sets folder with 10 tracks.'
+    assert row["rekordbox"] == ('Rekordbox was updated: the playlist "Friday" was made in your Sets folder, with '
+                                "its tracks in order.")
+    assert row["undo_question"] == ('Undo the set "Friday"? Its 10 tracks are taken back out of the playlist "Friday" '
+                                    "in Rekordbox; a track you added there yourself stays. No file moves, and the "
+                                    "playlist itself stays: delete it in Rekordbox if you want.")
+    ws = client.get(f"/api/sets/{v['id']}").json()["written_state"]
+    assert ws["words"] == (f"{routes.INTERRUPTED_DONE} " 'Written into Rekordbox as "Friday" in your Sets folder, '
+                           "with 10 tracks. Open Rekordbox to play it.")
+    assert ws["done"] and ws["undo_here"] and ws["undo_words"] is None and ws["undo_question"] == row["undo_question"]
     row = client.get("/api/window/runs").json()["runs"][0]
     assert row["run_id"] == w["run_id"] and row["undoable"] and row["undo_refusal"] is None, row
     u = client.post("/api/window/undo", json={"run_id": w["run_id"]})

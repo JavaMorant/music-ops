@@ -370,7 +370,7 @@ async function writeCheck() {
 function written() {
   const ws = draft.written_state, result = shownResult;
   let html = "";
-  const undoBtn = ws && ws.status === "applied" && ws.undo_here ? `<button class="secondary small" id="undoSet">Undo this set</button>` : "";
+  const undoBtn = ws && ws.done && ws.undo_here ? `<button class="secondary small" id="undoSet">Undo this set</button>` : "";
   if (result) {
     const kind = result.ok ? "ok" : "warm";
     html += `<div class="banner ${kind}" style="margin:12px 0 0"><div>${esc(result.ok ? result.headline : result.message)}${

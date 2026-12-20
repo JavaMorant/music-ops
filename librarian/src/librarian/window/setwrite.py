@@ -414,15 +414,19 @@ def set_undo_words(j, msg: str, notes: list, tone: str = "ok") -> tuple[str, lis
 
 
 def written_state(ctx, d) -> dict | None:
-    """The last write of draft ``d`` as the page shows it: done, undone or unfinished."""
+    """The last write of draft ``d`` as the page shows it: done, undone or unfinished. ``done``:
+    recorded as done, or done with only its last record missing (both offer Undo here)."""
     w = d.written
     if not w:
         return None
+    from .routes import INTERRUPTED_DONE, done_unrecorded
+
     runs = ctx.runs_dir()
-    status = None
+    status, unrecorded = None, False
     if runs is not None and (runs / w["run_id"] / "journal.json").is_file():
         try:
-            status = load_journal(runs / w["run_id"]).status
+            j = load_journal(runs / w["run_id"])
+            status, unrecorded = j.status, done_unrecorded(j)
         except Exception:
             status = None
     if status not in (None, "undone") and w.get("merged"):
@@ -435,6 +439,8 @@ def written_state(ctx, d) -> dict | None:
     else:
         words = (f'Written into Rekordbox as "{w["playlist"]}" {w["where"]}, with '
                  f'{_plural(w.get("tracks") or 0, "track")}. Open Rekordbox to play it.')
+    if unrecorded:  # every change was made; only the run's last record is missing (after the recheck)
+        words = f"{INTERRUPTED_DONE} {words}"
     undo_here, undo_words, question = False, None, None
     if status not in (None, "undone"):
         # Undo is offered here only when this run is the newest one that is not undone (G8);
@@ -451,8 +457,8 @@ def written_state(ctx, d) -> dict | None:
         if not undo_here:
             undo_words = ("Other changes were made after this set, so it cannot be undone from here. Undo the newer "
                           "runs first, newest first, on the Runs page.")
-    return {**w, "status": status, "words": words, "undo_here": undo_here, "undo_words": undo_words,
-            "undo_question": question}
+    return {**w, "status": status, "done": status == "applied" or unrecorded, "words": words,
+            "undo_here": undo_here, "undo_words": undo_words, "undo_question": question}
 
 
 __all__ = ["write_view", "write_job", "set_run_words", "set_undo_words", "written_state", "where",

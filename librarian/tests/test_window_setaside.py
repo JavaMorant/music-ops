@@ -276,6 +276,9 @@ def test_the_drive_dropping_out_at_the_last_record_of_a_setting_aside_is_a_sente
     monkeypatch.setattr(engine, "write_journal", real)
     pulled["away"].rename(drive)
     _idle(client)
+    from test_window_done_unrecorded import reads_done
+
+    reads_done(client, ctx, r["run_id"])  # every change was made: Runs and Home say done (after the recheck)
     row = client.get("/api/window/runs").json()["runs"][0]
     assert row["run_id"] == r["run_id"] and row["undoable"] and row["undo_refusal"] is None, row
     u = client.post("/api/window/undo", json={"run_id": r["run_id"]})

@@ -10,6 +10,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from rb_testdb import _remove_scratch_folders  # noqa: F401  (autouse fixture)
+from test_window_done_unrecorded import reads_done
 from test_window_filing import _file, _idle, _ready_to_file
 from test_window_newmusic import home, lib, live  # noqa: F401  (fixtures)
 
@@ -57,6 +58,7 @@ def test_the_drive_dropping_out_at_the_last_record_of_a_filing_is_a_sentence_and
     monkeypatch.setattr(engine, "write_journal", real)
     pulled["away"].rename(drive)  # the drive is back
     _idle(client)
+    reads_done(client, ctx, r["run_id"])  # every change was made: Runs and Home say done (after the recheck)
     listing = client.get("/api/window/runs").json()
     row = listing["runs"][0]
     assert row["run_id"] == r["run_id"] and row["undoable"] and row["undo_refusal"] is None, row

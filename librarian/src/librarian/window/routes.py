@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import os
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable
 
@@ -143,6 +143,22 @@ WORKING_REKORDBOX = "Rekordbox is updated as its last step."
 WAIT_FOR_IT = "A change is being made right now. Undo is offered here when it has finished: reload the page then."
 
 
+# A run whose every change was made, but whose last record is missing (after the recheck, FINAL):
+# its record says "applying", its Rekordbox outcome is "swapped", every file step is recorded done
+# and no undo has begun. The engine does nothing after the swap but write that record, so such a
+# run (a kill, a drive pulled, between the swap and that record) reads as done. Words only: the
+# record on disk, the settling and the undo are as they were.
+INTERRUPTED_DONE = ("Done. The app was interrupted just before it could record this run as finished; every change "
+                    "had been made.")
+
+
+def done_unrecorded(j) -> bool:
+    """Is ``j`` a run whose every change was made but whose last record is missing?"""
+    db = j.rekordbox_db
+    return (j.status == "applying" and db is not None and db.get("outcome") == "swapped"
+            and not db.get("undos") and all(a.status == "done" for a in j.actions))
+
+
 def _looks_unfinished(j) -> bool:
     """Does the run's record say it, or an undo of it, has not finished?"""
     db = j.rekordbox_db or {}
@@ -182,6 +198,11 @@ def describe_run(j, *, home: Path | None = None, working: str | None = None) -> 
     from .filing import describe_copy_ins
     from .undowords import lines, notes, rekordbox_after_undo, undo_question
 
+    recorded = j.status
+    unrecorded = not working and done_unrecorded(j)
+    if unrecorded:  # described as the done run it is (only the words; the record stays as it is)
+        j = replace(j, status="applied")
+
     def did(kind: str) -> int:  # what the run itself did, whether or not it was undone since
         return sum(1 for a in j.actions if a.action.kind == kind and a.status in ("done", "reverted"))
 
@@ -220,13 +241,15 @@ def describe_run(j, *, home: Path | None = None, working: str | None = None) -> 
     from .setwrite import set_run_words  # Sets (S7): a set written into Rekordbox says so
 
     what, rb, status = set_run_words(j, what, rb, _status_words(j))
+    if unrecorded:
+        status = INTERRUPTED_DONE
     if working:  # what it has done so far stands; its state is "working", never "stopped partway"
         status = WORKING_UNDO if working == "undo" else WORKING_APPLY
         if working == "apply" and db is not None:
             rb = WORKING_REKORDBOX
     created = _when(j.created) or j.created
     undone = j.status == "undone"
-    return {"run_id": j.run_id, "status": j.status, "when": created,
+    return {"run_id": j.run_id, "status": recorded, "when": created,
             "status_words": status, "what": what, "rekordbox": rb, "running": bool(working),
             "unfinished": not working and (j.status == "applying" or bool(db and db.get("outcome") is None)),
             "broken": False, "undoable": False, "undo_refusal": None,
