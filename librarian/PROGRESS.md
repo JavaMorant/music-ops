@@ -2,6 +2,30 @@
 
 Newest first. Times come from the clock.
 
+## Sun 20 Dec 2026 19:18: stopped at 40% battery again; he said go at 06:55 and did not come to round 1
+
+- At about 06:55 he wrote "check now, is it not plugged in? and I am on 100%, run like that". Seen at 06:56: the
+  SSD mounted (it had not been at 06:34), no stick, on battery at 100%. The lead read that as his go for the first
+  run on battery (the 40% stop kept), stopped the follow-up run `wf_638ae167-f4e` first (the sheet: nothing else
+  of ours running), ran B.1, B.3, B.4 and B.5 again (all pass; Rekordbox closed; the app never started; the icon
+  as written) and gave him round 1.
+- No answer came. At 19:14 the watch fired: on battery at 40%. The lead stopped, as promised. Nothing had to be
+  stopped: no agent, no suite, no app.
+- Seen at 19:14 to 19:17: **the SSD is not connected again**; no stick; battery 39%; no Rekordbox process, its
+  library last written 17 Dec 11:58, no side files; nothing on port 8791 and no
+  `~/Library/Application Support/Librarian`: the app has still never been started. So nothing has run on his
+  real Rekordbox or his files. The keyboard or mouse had been used half a minute earlier: he was at the Mac.
+- The follow-up (ruling S8) is part done: its builder made one commit before the stop, fa2bbab, local on
+  `feat/librarian-window` (worktree clean). Not pushed, not read by the lead, no suite, no independent check
+  yet. Origin's branch stays at the checked 8b87a0e.
+- A watch for mains power coming back is running (`work/battery-watch-mains-back.sh`). When it fires and he has
+  not asked for the run, the follow-up round is finished: about an hour to an hour and a quarter.
+- **Status:** unchanged. Steps 1 to 4 are on `main`, gated; the sheet, the pinned copy and the icon are ready.
+  **What is left before "done" on 31 Dec:** the supervised first run with him (about 15, 25 and 40 minutes for
+  its three parts, a safe stop after each), then his real Downloads through the app, then the merge of the
+  branch and the polish list. **ETA:** the run is his to start (charger in, SSD in, sticks out, then round 1);
+  eleven days are left. The lead's work after the run is about half a day.
+
 ## Sun 20 Dec 2026 06:35: the four small rulings are built and checked on the branch; one follow-up is being built
 
 - Run `wf_05fb3eeb-41c` ended at 06:26. The builder made four commits on `feat/librarian-window` (1283246,

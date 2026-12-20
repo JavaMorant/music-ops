@@ -3,19 +3,32 @@
 START HERE: read `librarian/PROGRESS.md` (newest first), then this file, then the whole sheet
 `~/dev/librarian-build/out/first-run/runbook.md` before anything is run with him. The Decision Spec is
 `~/Skye/00-Inbox/grill-dj-librarian-app-2026-12-17.md`. Written Sat 19 Dec 2026 19:23; updated Sun 20 Dec 2026
-06:35.
+19:18.
 
 **Everything is ready for the supervised first run; it waits for him.** He wrote at about 10:20 on 19 Dec "ssd
 plugged back in, sticks out". The lead was ready at 11:36 and gave him round 1 (drag the icon to the Dock,
 double-click it, answer macOS's questions, say "open"). He had not answered by 19:21, when the Mac (on battery
 since between 15:12 and 15:27) reached 40% and the lead stopped, as he was promised. The battery then ran to 1%
-and the Mac slept from 21:56; he plugged it in at 05:12 on 20 Dec and has written nothing. **Since then the SSD is
-not connected** (seen at 05:13 and 06:34): the run needs it plugged back in. Rekordbox is closed, its library last
-written 17 Dec 11:58; the app has never been started (no `~/Library/Application Support/Librarian`, no logs, no
-holding folder).
+and the Mac slept from 21:56; he plugged it in at 05:12 on 20 Dec and wrote nothing until about 06:55.
 
-**Running while he is away (20 Dec):** work on the branch only, which changes nothing the first run uses (the
-pinned copy stays at the tag). If he says "go": stop the running workflow first (TaskStop), then B.1, B.4, B.5.
+**20 Dec:** at about 06:55 he wrote "check now, is it not plugged in? and I am on 100%, run like that". Seen at
+06:56: the SSD mounted (it had not been at 05:13 or 06:34), no stick, on battery at 100%. The lead read that as
+his go for the run on battery (the 40% stop kept), stopped the follow-up run first, ran B.1, B.3, B.4 and B.5
+again (all pass) and gave him round 1 (session note of 06:56:56). No answer came. At 19:14 the watch fired at 40%
+on battery and the lead stopped, as promised. So twice he has said go and then not come to round 1.
+
+Seen at 19:14 to 19:17 on 20 Dec: **the SSD is not connected again**; no stick; battery 39%; Rekordbox closed, its
+library last written 17 Dec 11:58, no side files; the app has never been started (no
+`~/Library/Application Support/Librarian`, nothing on port 8791); the keyboard or mouse had been used half a
+minute before, so he was at the Mac. **The run cannot be done without him:** he clicks and looks in Rekordbox, the
+lead runs the commands. If its length is what stops him, offer parts 0 and 1 alone (about 40 minutes) and part 2
+another day: the sheet allows a stop after each part.
+
+**Nothing of ours is running** except a watch for mains power coming back
+(`~/dev/librarian-build/work/battery-watch-mains-back.sh`). When mains is back and he has not asked for the run:
+finish the follow-up round (State, below); it is work on the branch only, which changes nothing the first run
+uses (the pinned copy stays at the tag). If he says "go" or "open" at any time, the run comes first: stop any
+running workflow (TaskStop), then B.1, B.4, B.5.
 
 ## State
 
@@ -37,7 +50,14 @@ pinned copy stays at the tag). If he says "go": stop the running workflow first 
     run `wf_05fb3eeb-41c`; the independent check said **pass**, reports in `out/gate2/fixer3-report.txt` and
     `fix3-check-report.txt`; the lead's suite there: 1326 passed, 3 skipped, 1 xfailed; pushed).
   - One follow-up, ruling **S8** (`window-rulings.md`, last section: a set's draft remembers the run that is
-    writing it): run `wf_638ae167-f4e` (`work/gate2-fix4.js`), started 20 Dec 06:34. When it ends: read
+    writing it): run `wf_638ae167-f4e` (`work/gate2-fix4.js`) started 20 Dec 06:34 and was **stopped by the
+    lead at 06:56**, when he wrote. Its builder had made one commit, **fa2bbab**, local on `feat/librarian-window`
+    in `~/dev/music-ops-wt-lib-win` (worktree clean): **not pushed, not read by the lead, no suite, no independent
+    check.** Origin's branch stays at the checked 8b87a0e. To finish the round (never during the first run, never
+    on battery at or below 40%): in the same session
+    `Workflow({scriptPath: '/Users/awandedibidi/dev/librarian-build/work/gate2-fix4.js', resumeFromRunId: 'wf_638ae167-f4e'})`;
+    in a new session the same script without the run id (its builder's brief has it read `git status` and
+    `git log` first and carry on from what an interrupted builder left). When it ends: read
     `fix4:build` and `fix4:check` (`bin/lpy notes/showres.py <journal> fix4:check keys`), read the diff
     `8b87a0e..HEAD`, run the suite on the branch, push the branch. One round only: what its check still finds
     goes to the polish list unless it is a must-fix.
@@ -69,7 +89,9 @@ pinned copy stays at the tag). If he says "go": stop the running workflow first 
   read the running app with GET only (`http://127.0.0.1:8791/api/home`, `/api/jobs`, ...), never a POST.
 - Conditions before part 1 (the sheet's rules): **mains power**, the SSD in, both sticks out, Rekordbox closed
   until a step opens it, nothing else of ours running. Part 0 (the dry look, latch off) changes nothing, but do
-  the whole run on mains anyway. Get his go before 1.10 (the first command that changes Rekordbox).
+  the whole run on mains anyway. On 20 Dec he said to run on battery ("I am on 100%, run like that"): if he says
+  so again it is his choice, but the 40% stop stays, so begin a part on battery only when it can end well above
+  40% (the lead's rule of thumb: 60% or more at the start of a part). Get his go before 1.10 (the first command that changes Rekordbox).
 - Order: part 0 (Dock, first start, latch check `check latch --want off`, Home, New music scan and preview,
   Duplicates, Sets draft "Librarian test set", History, Quit; ask him to remember one track listed under "New
   tracks"); part 1 (one cued track moved and put back by the command line, checks `before`, `after-run`,
@@ -106,7 +128,8 @@ pinned copy stays at the tag). If he says "go": stop the running workflow first 
 
 ## Waiting on him
 
-- **The run itself:** he does round 1 (or says when). On mains, SSD in, sticks out.
+- **The run itself:** he does round 1 (or says when). Charger in (or, by his word, on battery well above 40%), SSD
+  in, sticks out. He has to be at the Mac for it: about 15, 25 and 40 minutes for the three parts.
 - Whether he objects to ruling G16: the app keeps no hidden second copy of a file it only moves (the holding folder
   and the set-aside folder hold the only copy until he empties them). Told on 18 Dec; no answer; built as ruled.
 - "copy": whether to copy the surviving versions off the sticks onto the SSD. 30 of the 35 are on DIBSSS (207 MB),
@@ -141,7 +164,7 @@ pinned copy stays at the tag). If he says "go": stop the running workflow first 
   read Rekordbox's `options.json` ourselves. His track, artist and playlist names never go into the repo, a sheet
   or a report: counts and IDs only.
 - The work stops when the Mac is on battery at or below 40% (promised to him twice; done on 19 Dec at 07:58 and
-  at 19:21). One agent at a time on this Mac: memory is short (swap nearly full while FL Studio is open).
+  at 19:21, and on 20 Dec at 19:14). One agent at a time on this Mac: memory is short (swap nearly full while FL Studio is open).
 
 ## Where things are
 
