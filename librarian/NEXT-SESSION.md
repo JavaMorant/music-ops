@@ -2,14 +2,20 @@
 
 START HERE: read `librarian/PROGRESS.md` (newest first), then this file, then the whole sheet
 `~/dev/librarian-build/out/first-run/runbook.md` before anything is run with him. The Decision Spec is
-`~/Skye/00-Inbox/grill-dj-librarian-app-2026-12-17.md`. Written Sat 19 Dec 2026 19:23.
+`~/Skye/00-Inbox/grill-dj-librarian-app-2026-12-17.md`. Written Sat 19 Dec 2026 19:23; updated Sun 20 Dec 2026
+06:36.
 
 **Everything is ready for the supervised first run; it waits for him.** He wrote at about 10:20 on 19 Dec "ssd
 plugged back in, sticks out". The lead was ready at 11:36 and gave him round 1 (drag the icon to the Dock,
 double-click it, answer macOS's questions, say "open"). He had not answered by 19:21, when the Mac (on battery
-since between 15:12 and 15:27) reached 40% and the lead stopped, as he was promised. Nothing of ours is running.
-At 19:22: the SSD is plugged in, no stick, Rekordbox closed, its library last written 17 Dec 11:58, the app never
-started (no `~/Library/Application Support/Librarian`, no logs, no holding folder).
+since between 15:12 and 15:27) reached 40% and the lead stopped, as he was promised. The battery then ran to 1%
+and the Mac slept from 21:56; he plugged it in at 05:12 on 20 Dec and has written nothing. **Since then the SSD is
+not connected** (seen at 05:13 and 06:34): the run needs it plugged back in. Rekordbox is closed, its library last
+written 17 Dec 11:58; the app has never been started (no `~/Library/Application Support/Librarian`, no logs, no
+holding folder).
+
+**Running while he is away (20 Dec):** work on the branch only, which changes nothing the first run uses (the
+pinned copy stays at the tag). If he says "go": stop the running workflow first (TaskStop), then B.1, B.4, B.5.
 
 ## State
 
@@ -26,10 +32,17 @@ started (no `~/Library/Application Support/Librarian`, no logs, no holding folde
     run" (`~/dev/librarian-build/out/gate2/gate-result.txt`); two fix rounds; the independent recheck at 10cb7d1
     said **pass** (`out/gate2/recheck-report.txt`). What the gate and the recheck passed is exactly what the tag
     holds.
-  - Ruled on 19 Dec, NOT built (`window-rulings.md`, "After the recheck": four small points, none needed for the
-    first run). They are built AFTER the first run: `Workflow({scriptPath:
-    '~/dev/librarian-build/work/gate2-fix3.js'})`, no arguments (one Opus builder, one independent Opus check), then
-    the lead's suite run, the merge and a new tag for the pinned checkout. Never re-pin before the first run.
+  - The four small rulings of 19 Dec (`window-rulings.md`, "After the recheck"; none needed for the first run)
+    are **built ahead on the branch** since 20 Dec: `feat/librarian-window` at 8b87a0e (four commits on 10cb7d1;
+    run `wf_05fb3eeb-41c`; the independent check said **pass**, reports in `out/gate2/fixer3-report.txt` and
+    `fix3-check-report.txt`; the lead's suite there: 1326 passed, 3 skipped, 1 xfailed; pushed).
+  - One follow-up, ruling **S8** (`window-rulings.md`, last section: a set's draft remembers the run that is
+    writing it): run `wf_638ae167-f4e` (`work/gate2-fix4.js`), started 20 Dec 06:35. When it ends: read
+    `fix4:build` and `fix4:check` (`bin/lpy notes/showres.py <journal> fix4:check keys`), read the diff
+    `8b87a0e..HEAD`, run the suite on the branch, push the branch. One round only: what its check still finds
+    goes to the polish list unless it is a must-fix.
+  - **Not merged, not tagged, not pinned until the first run has passed.** The tag and `~/dev/librarian-app`
+    stay at d120ad0 (code 10cb7d1): what the gate and the recheck passed is what the first run uses.
 - **The first-run sheet: FINAL** (run `wf_7d016dc3-4c4`, ended 19 Dec 11:26; three stages: writer, independent
   reader, mender). Files in `~/dev/librarian-build/out/first-run/`: `runbook.md` (the sheet), `first_run_check.py`
   (the checks; sha256 begins `a009876a`, noted in the session notes), `rehearsal.md` (the record). Last whole
@@ -75,8 +88,9 @@ started (no `~/Library/Application Support/Librarian`, no logs, no holding folde
 
 ## After the first run
 
-1. The four small rulings (`gate2-fix3.js`), the lead's suite, the diff read, push, merge, a new tag, a new
-   pinned checkout.
+1. Merge `feat/librarian-window` (the four small rulings and S8, built and checked ahead) into `main`, the lead's
+   suite on the merge, a new tag, a new pinned checkout (`work/first-run-session/make-pin.sh` shows how), the
+   icon written again by `app-bundle` from the new checkout.
 2. The polish list (`~/dev/librarian-build/notes/polish-list.md`).
 3. Duplicates (set aside) in rising sizes on another day (A.6); emptying the holding folder when he is happy (A.5).
 - The worktrees `~/dev/music-ops-wt-lib`, `~/dev/music-ops-wt-lib-rb` and `~/dev/music-ops-wt-lib-sets` are no longer
@@ -133,7 +147,8 @@ started (no `~/Library/Application Support/Librarian`, no logs, no holding folde
 
 - `~/dev/librarian-build/notes`: his rebuild plan, scout reports (`scout/*.md`), the writer's rules, both skeptics'
   results, the window draft, `window-rulings.md`, `install-checklist.md`, `polish-list.md`; helpers `showres.py`
-  (a workflow agent's result by label) and `agtail.py` (the tail of an agent's transcript).
+  (a workflow agent's result by label), `agtail.py` (the tail of an agent's transcript) and `findcmd.py` (an
+  agent's shell commands that match a pattern, to check a run against the hard rules).
 - `~/dev/librarian-build/out`: `first-run/` (the sheet, the check script, the record), `gate2/` (the gate, the fix
   rounds, the recheck), `step1/` (real-library and December reports), `quarantine-check/` (the lost-versions list).
 - `~/dev/librarian-build/work`: `first-run/` (the rehearsal harness and its logs `out/world-*.log`),

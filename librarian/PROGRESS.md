@@ -2,6 +2,29 @@
 
 Newest first. Times come from the clock.
 
+## Sun 20 Dec 2026 06:35: the four small rulings are built and checked on the branch; one follow-up is being built
+
+- Run `wf_05fb3eeb-41c` ended at 06:26. The builder made four commits on `feat/librarian-window` (1283246,
+  967ea06, 0b613a4, 8b87a0e; base 10cb7d1), a failing test first each time. The independent check: **pass**, no
+  must-fix: nine real drive pulls of a set write end in a true sentence at every point; a run whose last record is
+  missing reads "Done. The app was interrupted just before it could record this run as finished; every change had
+  been made." on Runs, Home and the Sets page, with Undo clean by content; the engine's undo, `rb_run.py` and
+  `rb_undo.py` untouched; filing and setting aside say exactly last round's sentences.
+- The lead read the whole diff and ran the suite on 8b87a0e himself: **1326 passed, 3 skipped, 1 xfailed** (06:30
+  to 06:34). The branch is pushed. **Not merged, not tagged, not pinned** until the first run has passed: the
+  Dock icon still runs the tag `librarian-first-run`.
+- Left open by the check, ruled at 06:31 (`window-rulings.md`, "After the check of the four rulings", **S8**): when
+  the app is killed (or the drive drops) at the last step of writing a set, the set is in Rekordbox and Runs says
+  so, but the Sets page does not know and tells him to rename the set and write it again. One cause, one small
+  fix: the set's draft remembers the run that is writing it, and the Sets page reads that run's own record. Run
+  `wf_638ae167-f4e` (`work/gate2-fix4.js`, one Opus builder, one independent Opus check with the last check's own
+  kill and pull scripts) started at 06:35. One round only; three nits went to the polish list.
+- The builder's one slip (a bare `python3 -` outside the wrapper) was read in its transcript: it ran no code.
+- Seen at 06:34: on mains, battery 99%; **the SSD is still not connected**; Rekordbox untouched; the app never
+  started. He has not written since 19 Dec 10:20.
+- **ETA:** the follow-up and its check: about an hour to an hour and a quarter. The first run: his to start (SSD
+  in, sticks out, on mains, "go"); if he says "go" the running work is stopped first.
+
 ## Sun 20 Dec 2026 05:17: mains is back; the four small rulings are being built ahead on the branch
 
 - The battery ran down to 1% and the Mac slept from 21:56 on 19 Dec; he plugged it in at 05:12 on 20 Dec (battery
