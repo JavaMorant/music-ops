@@ -18,7 +18,7 @@ Newest first. Times come from the clock.
   so, but the Sets page does not know and tells him to rename the set and write it again. One cause, one small
   fix: the set's draft remembers the run that is writing it, and the Sets page reads that run's own record. Run
   `wf_638ae167-f4e` (`work/gate2-fix4.js`, one Opus builder, one independent Opus check with the last check's own
-  kill and pull scripts) started at 06:35. One round only; three nits went to the polish list.
+  kill and pull scripts) started at 06:34. One round only; three nits went to the polish list.
 - The builder's one slip (a bare `python3 -` outside the wrapper) was read in its transcript: it ran no code.
 - Seen at 06:34: on mains, battery 99%; **the SSD is still not connected**; Rekordbox untouched; the app never
   started. He has not written since 19 Dec 10:20.

@@ -3,7 +3,7 @@
 START HERE: read `librarian/PROGRESS.md` (newest first), then this file, then the whole sheet
 `~/dev/librarian-build/out/first-run/runbook.md` before anything is run with him. The Decision Spec is
 `~/Skye/00-Inbox/grill-dj-librarian-app-2026-12-17.md`. Written Sat 19 Dec 2026 19:23; updated Sun 20 Dec 2026
-06:36.
+06:35.
 
 **Everything is ready for the supervised first run; it waits for him.** He wrote at about 10:20 on 19 Dec "ssd
 plugged back in, sticks out". The lead was ready at 11:36 and gave him round 1 (drag the icon to the Dock,
@@ -37,7 +37,7 @@ pinned copy stays at the tag). If he says "go": stop the running workflow first 
     run `wf_05fb3eeb-41c`; the independent check said **pass**, reports in `out/gate2/fixer3-report.txt` and
     `fix3-check-report.txt`; the lead's suite there: 1326 passed, 3 skipped, 1 xfailed; pushed).
   - One follow-up, ruling **S8** (`window-rulings.md`, last section: a set's draft remembers the run that is
-    writing it): run `wf_638ae167-f4e` (`work/gate2-fix4.js`), started 20 Dec 06:35. When it ends: read
+    writing it): run `wf_638ae167-f4e` (`work/gate2-fix4.js`), started 20 Dec 06:34. When it ends: read
     `fix4:build` and `fix4:check` (`bin/lpy notes/showres.py <journal> fix4:check keys`), read the diff
     `8b87a0e..HEAD`, run the suite on the branch, push the branch. One round only: what its check still finds
     goes to the polish list unless it is a must-fix.
