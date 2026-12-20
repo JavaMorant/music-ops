@@ -249,7 +249,10 @@ def _doors(app: FastAPI) -> _Doors:
 
 
 class _Pages(StaticFiles):
-    """StaticFiles that never serves a closed page, whatever address reached its file."""
+    """StaticFiles that never serves a closed page, whatever address reached its file. Every
+    page, script and stylesheet it serves says "Cache-Control: no-cache": the browser asks the
+    server each time (a 304 to a matching If-None-Match or If-Modified-Since keeps the header),
+    so after an update the pages are the ones the running server has (after the recheck)."""
 
     def __init__(self, *args, doors: _Doors, **kwargs):
         super().__init__(*args, **kwargs)
@@ -259,4 +262,6 @@ class _Pages(StaticFiles):
         body = self._doors.page_by_file(full_path)
         if body is not None:
             return HTMLResponse(body, status_code=GONE)
-        return super().file_response(full_path, stat_result, scope, status_code)
+        response = super().file_response(full_path, stat_result, scope, status_code)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
