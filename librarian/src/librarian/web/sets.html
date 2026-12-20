@@ -379,8 +379,11 @@ function written() {
       html += `<div class="row" style="margin-top:10px"><span class="spacer"></span>${undoBtn}<span class="faint mono">${esc(ws.run_id)}</span></div>`;
     }
   } else if (ws) {
+    // A write that was interrupted and is not known yet (S8): its sentence, with the link to Runs beside it.
+    const runs = '<a href="/runs.html" style="color:var(--accent)">Open Runs</a>';
     html += `<div class="row" style="margin-top:12px"><span class="muted" style="flex:1">${esc(ws.words)}${
-      ws.undo_words ? `<div class="faint">${esc(ws.undo_words)} <a href="/runs.html" style="color:var(--accent)">Open Runs</a></div>` : ""}</span>${undoBtn}
+      ws.interrupted ? ` ${runs}` : ""}${
+      ws.undo_words ? `<div class="faint">${esc(ws.undo_words)} ${runs}</div>` : ""}</span>${undoBtn}
       <span class="faint mono">${esc(ws.run_id)}</span></div>`;
   }
   $("result").innerHTML = html;

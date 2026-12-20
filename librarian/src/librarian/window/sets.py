@@ -76,6 +76,9 @@ class Draft:
     seed: int = 0
     proposed: float | None = None
     written: dict | None = None                     # the last write: run id, playlist, where
+    # the mark (after the check of the four rulings, S8): the run writing it now, saved before the
+    # engine is called (run id, playlist, where, when); off once that run's outcome is known
+    writing: dict | None = None
     created: float = field(default_factory=time.time)
     updated: float = field(default_factory=time.time)
 

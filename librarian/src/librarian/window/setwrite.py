@@ -8,6 +8,13 @@ Before the run every track's file must be on this Mac (a stat, never a read); th
 guard's status sits next to the button. The run shows on Runs. Undo takes the
 tracks back out of the playlist; the playlist stays, and the words say what is in it
 now and that he can delete it in Rekordbox.
+
+The draft remembers the run that is writing it (after the check of the four rulings, S8):
+the job saves the mark (the run's id, the playlist, where, when) after its point of no
+return and before the engine is called, and takes it off once the engine has answered,
+except at the swap. A mark left behind (a kill, a logout, the drive gone at the swap) is
+read from that run's own record whenever the Sets page reads the draft (``check_mark``);
+the Sets page never settles a run.
 """
 
 from __future__ import annotations
@@ -15,15 +22,17 @@ from __future__ import annotations
 import json
 import os
 import stat
+import threading
 import time
 import unicodedata
 from pathlib import Path
 
-from ..engine import EngineError, LastRecordError, PartialApplyError, apply_plan
+from ..engine import DbSwapError, EngineError, LastRecordError, PartialApplyError, apply_plan
 from ..journal import load_journal, new_run_id
 from ..model import Plan
-from ..rb_db import POST_SWAP_WARNING, AddToPlaylist, CreatePlaylist, edit_to_dict
-from .filing import NOT_BEGUN_TODO_DRIVE, apply_stopped, drive_away, latch_refusal, plain_cause
+from ..rb_db import OUT_NOT_SWAPPED, OUT_SWAPPED, POST_SWAP_WARNING, AddToPlaylist, CreatePlaylist, edit_to_dict
+from .filing import (APPLY_TODO, APPLY_TODO_DRIVE, NOT_BEGUN_TODO_DRIVE, apply_stopped, drive_away, latch_refusal,
+                     plain_cause)
 from .metacache import is_cloud_only
 
 SETS_FOLDER = "Sets"
@@ -142,6 +151,10 @@ def write_view(ctx, d, pool, *, guard: dict | None = None) -> dict:
     out = {"enabled": False, "message": "", "where": place, "name_refusal": None, "missing": [],
            "unusable": sum(1 for c in cands if c is None), "guard": None, "latch": False,
            "button": f'Write "{d.name}" into Rekordbox'}
+    interrupted = interrupted_words(ctx, d)  # S8: not known yet; before any other words, the name check too
+    if interrupted:
+        out["message"] = interrupted
+        return out
     lib_state, lib_words = ctx.library_state()
     if not d.places:
         out["message"] = "Propose a set first."
@@ -209,20 +222,134 @@ def build_plan(ctx, d, pool, parent: str) -> Plan:
 DOING, NOTHING = "Writing the set", "Nothing was written"  # filing's sentences, for a set (G10, G12)
 
 
-def _record_written(store, draft_id: str, j, d, place: dict) -> dict:
-    """The draft knows it was written (S7): the run, the playlist, where, how many tracks."""
+def _written_of(j, playlist: str, where: str, at: float) -> dict:
+    """What the draft keeps of a write (S7) from its run's record: the run, the playlist, where,
+    how many tracks, when, and whether they went into a playlist that was already there."""
     recs = (j.rekordbox_db or {}).get("edits") or []
     created = next((r for r in recs if r["type"] == "playlist_create"), {})
     added = sum(1 for r in recs if r["type"] == "playlist_add" and not r.get("skipped"))
     merged = not created.get("created")  # S7: two sets are never merged; the check before the run missed it
-    written = {"run_id": j.run_id, "playlist": d.name, "playlist_id": created.get("playlist_id"),
-               "where": place["short"], "tracks": added, "at": time.time(), "merged": merged}
+    return {"run_id": j.run_id, "playlist": playlist, "playlist_id": created.get("playlist_id"),
+            "where": where, "tracks": added, "at": at, "merged": merged}
+
+
+def _record_written(store, draft_id: str, j, d, place: dict) -> dict:
+    """The draft knows it was written (S7), and its mark comes off in the same save (S8)."""
+    written = _written_of(j, d.name, place["short"], time.time())
     with store.lock:
         live = store.get(draft_id)
         if live is not None:
             live.written = written
+            if (live.writing or {}).get("run_id") == j.run_id:
+                live.writing = None
             store.save(live)
     return written
+
+
+# --- the mark (after the check of the four rulings, S8) ----------------------------------------------
+INTERRUPTED = "Writing this set was interrupted."
+MARK_NOT_SAVED = ("Nothing was written and nothing was changed: this set could not be saved on this Mac just now, "
+                  "so writing it did not start. Try again.")
+_LIVE: set[str] = set()  # the runs a write job of this app is making right now: their marks are the job's own
+_LIVE_LOCK = threading.Lock()
+
+
+def _is_live(run_id) -> bool:
+    with _LIVE_LOCK:
+        return run_id in _LIVE
+
+
+def _save_mark(store, draft_id: str, mark: dict) -> None:
+    """Under the store's lock, the draft records the run about to write it; raises when that
+    cannot be saved, and the draft in memory is then as it was."""
+    with store.lock:
+        live = store.get(draft_id)
+        if live is None:
+            raise LookupError(draft_id)
+        was = live.writing
+        live.writing = mark
+        try:
+            store.save(live)
+        except BaseException:
+            live.writing = was
+            raise
+
+
+def _mark_off(store, draft_id: str, run_id: str) -> None:
+    """The set is not in Rekordbox: the mark comes off. When that save fails the mark stays in
+    the saved file, and the next read of the draft takes it off from the run's record."""
+    with store.lock:
+        live = store.get(draft_id)
+        if live is None or (live.writing or {}).get("run_id") != run_id:
+            return
+        live.writing = None
+        try:
+            store.save(live)
+        except Exception:
+            pass
+
+
+def _mark_record(ctx, mark: dict):
+    """S8.3, from that run's own record and nothing else: ``("written", journal)``, ``("off",
+    None)`` (the run never began, or nothing was swapped) or ``(None, None)`` (not known: the
+    drive is away, the record has no outcome yet, or it cannot be read). Reads only."""
+    if drive_away(ctx):
+        return None, None
+    runs = ctx.runs_dir()
+    if runs is None:
+        return None, None
+    run_dir = runs / str(mark.get("run_id") or "")
+    try:
+        os.stat(run_dir / "journal.json")
+    except (FileNotFoundError, NotADirectoryError):  # no runs folder yet, or no record of that run
+        return (None, None) if drive_away(ctx) else ("off", None)
+    except OSError:
+        return None, None
+    try:
+        j = load_journal(run_dir)
+    except Exception:
+        return None, None
+    outcome = (j.rekordbox_db or {}).get("outcome")
+    if outcome == OUT_SWAPPED:
+        return "written", j
+    if outcome == OUT_NOT_SWAPPED:
+        return "off", None
+    return None, None
+
+
+def check_mark(ctx, store, d) -> None:
+    """S8.3: when draft ``d`` carries the mark of a write that is not being made right now, read
+    that run's record. When it decides, the draft is saved: recorded as written from the record
+    (the same fields as after a clean write), or the mark taken off. When that save fails, the
+    draft in memory still says what the record says. Never settles a run, never changes a record."""
+    mark = d.writing
+    if not mark or _is_live(mark.get("run_id")):
+        return
+    decided, j = _mark_record(ctx, mark)
+    if decided is None:
+        return
+    with store.lock:
+        live = store.get(d.id) or d
+        if live.writing != mark:  # changed meanwhile
+            return
+        if decided == "written":
+            live.written = _written_of(j, mark.get("playlist") or live.name, mark.get("where") or "",
+                                       mark.get("at") or time.time())
+        live.writing = None
+        try:
+            store.save(live)
+        except Exception:
+            pass
+
+
+def interrupted_words(ctx, d) -> str | None:
+    """While the draft's mark is not known (S8.3; read by ``check_mark`` first): the one sentence
+    the page and the write button say, else None. A mark whose write is being made right now is
+    the job's own: the draft reads as it does while any write is made."""
+    mark = d.writing
+    if not mark or _is_live(mark.get("run_id")):
+        return None
+    return f"{INTERRUPTED} {APPLY_TODO_DRIVE if drive_away(ctx) else APPLY_TODO}"
 
 
 def write_job(ctx, store, cache, draft_id: str, lock):
@@ -247,6 +374,8 @@ def _write(ctx, store, cache, draft_id: str, h) -> dict:
         d0 = store.get(draft_id)
         if d0 is None:
             return {"ok": False, "message": "That set is not here any more. Nothing was written."}
+    check_mark(ctx, store, d0)  # S8: a mark an earlier try left is read from its run's record first
+    with store.lock:
         d = Draft.from_dict(json.loads(json.dumps(d0.to_dict())))
     pool = cache.get(ctx, must=d.must)
     view = write_view(ctx, d, pool)  # under the apply lock: the shared status again (G7, G14)
@@ -257,12 +386,30 @@ def _write(ctx, store, cache, draft_id: str, h) -> dict:
     plan = build_plan(ctx, d, pool, place["parent"])
     run_id = new_run_id()
     h.point_of_no_return()
+    with _LIVE_LOCK:
+        _LIVE.add(run_id)
+    try:
+        return _write_marked(ctx, store, draft_id, h, d, place, plan, run_id)
+    finally:
+        with _LIVE_LOCK:
+            _LIVE.discard(run_id)
+
+
+def _write_marked(ctx, store, draft_id: str, h, d, place: dict, plan: Plan, run_id: str) -> dict:
+    """S8.1 and S8.2: the mark is saved before the engine is called (if it cannot be, the engine
+    is not called), and taken off once the engine has answered, except at the swap."""
+    try:
+        _save_mark(store, draft_id, {"run_id": run_id, "playlist": d.name, "where": place["short"],
+                                     "at": time.time()})
+    except Exception:
+        return {"ok": False, "message": MARK_NOT_SAVED, "finished": time.time()}
     h.progress(0, 0, "Backing up your Rekordbox library, then writing the set")
     notices: list[str] = []
     try:
         j = apply_plan(plan, ctx.runs_dir(), rb_live=ctx.facts.live_db(), rb_probes=ctx.probes, notices=notices,
                        run_id=run_id)
-    except PartialApplyError as exc:
+    except PartialApplyError as exc:  # stopped before the swap: the set is not in Rekordbox
+        _mark_off(store, draft_id, run_id)
         todo = f" {NOT_BEGUN_TODO_DRIVE}" if drive_away(ctx) else ""
         return {"ok": False, "run_id": exc.run_id, "finished": time.time(), "notes": notices,
                 "message": (f"The set was not written: {plain_cause(exc.__cause__ or exc, ctx.library)} Rekordbox "
@@ -272,7 +419,11 @@ def _write(ctx, store, cache, draft_id: str, h) -> dict:
         written = _record_written(store, draft_id, exc.journal, d, place)
         return {**apply_stopped(ctx, exc, doing=DOING, nothing=NOTHING, run_id=exc.run_id, began=True),
                 "written": written, "notes": notices, "finished": time.time()}
-    except (EngineError, OSError) as exc:  # the swap; or before the run was recorded, nothing changed
+    except DbSwapError as exc:  # at the swap: not known yet, so the mark stays (S8.2)
+        return {**apply_stopped(ctx, exc, doing=DOING, nothing=NOTHING, run_id=run_id, began=False),
+                "notes": notices, "finished": time.time()}
+    except (EngineError, OSError) as exc:  # before the run was recorded, nothing changed
+        _mark_off(store, draft_id, run_id)
         return {**apply_stopped(ctx, exc, doing=DOING, nothing=NOTHING, run_id=run_id, began=False),
                 "notes": notices, "finished": time.time()}
     written = _record_written(store, draft_id, j, d, place)
@@ -415,7 +566,14 @@ def set_undo_words(j, msg: str, notes: list, tone: str = "ok") -> tuple[str, lis
 
 def written_state(ctx, d) -> dict | None:
     """The last write of draft ``d`` as the page shows it: done, undone or unfinished. ``done``:
-    recorded as done, or done with only its last record missing (both offer Undo here)."""
+    recorded as done, or done with only its last record missing (both offer Undo here). While its
+    mark is not known (S8), the mark's line: its sentence, no Undo here (the page links to Runs)."""
+    interrupted = interrupted_words(ctx, d)
+    if interrupted:
+        m = d.writing
+        return {"run_id": m.get("run_id"), "playlist": m.get("playlist"), "where": m.get("where"), "at": m.get("at"),
+                "status": None, "done": False, "words": interrupted, "undo_here": False, "undo_words": None,
+                "undo_question": None, "interrupted": True}
     w = d.written
     if not w:
         return None
@@ -458,8 +616,9 @@ def written_state(ctx, d) -> dict | None:
             undo_words = ("Other changes were made after this set, so it cannot be undone from here. Undo the newer "
                           "runs first, newest first, on the Runs page.")
     return {**w, "status": status, "done": status == "applied" or unrecorded, "words": words,
-            "undo_here": undo_here, "undo_words": undo_words, "undo_question": question}
+            "undo_here": undo_here, "undo_words": undo_words, "undo_question": question, "interrupted": False}
 
 
 __all__ = ["write_view", "write_job", "set_run_words", "set_undo_words", "written_state", "where",
-           "name_refusal", "deleted_name_refusal", "file_problems", "guard_now", "set_undo_question", "CANNOT_STOP"]
+           "name_refusal", "deleted_name_refusal", "file_problems", "guard_now", "set_undo_question", "CANNOT_STOP",
+           "check_mark", "interrupted_words"]

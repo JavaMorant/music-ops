@@ -77,6 +77,7 @@ def install_sets(app: FastAPI, ctx) -> None:
             raise HTTPException(409, S.BUSY)
 
     def full_view(d: S.Draft) -> dict:
+        W.check_mark(ctx, store, d)  # S8: a mark is read from its run's record before any view of the draft
         pool, problem = pool_or_problem(d.must)
         pf = getattr(ctx.facts.facts, "play", None) if pool is not None else None
         v = S.view(d, pool, pf=pf, problem=problem)
@@ -88,6 +89,8 @@ def install_sets(app: FastAPI, ctx) -> None:
     def sets_overview() -> dict:
         pool, problem = pool_or_problem()
         job = ctx.jobs.current()
+        for d in store.all():  # S8.5: the list's "written" agrees with the draft's own view
+            W.check_mark(ctx, store, d)
         return {
             "state": "ready" if pool is not None else "none", "message": problem,
             "genres": [g.name for g in pool.genres] if pool is not None else [],
@@ -245,6 +248,7 @@ def install_sets(app: FastAPI, ctx) -> None:
     def sets_write_check(draft_id: str) -> dict:
         """S7: everything the write button needs, the guard included ("Check again")."""
         d = draft(draft_id)
+        W.check_mark(ctx, store, d)
         pool, _problem = pool_or_problem(d.must)
         return W.write_view(ctx, d, pool)
 
@@ -254,6 +258,7 @@ def install_sets(app: FastAPI, ctx) -> None:
     @app.post("/api/sets/{draft_id}/write", dependencies=[Depends(_changes_on)])
     def sets_write(draft_id: str) -> dict:
         d = draft(draft_id)
+        W.check_mark(ctx, store, d)
         pool, problem = pool_or_problem(d.must)
         if pool is None:
             raise HTTPException(409, problem)
