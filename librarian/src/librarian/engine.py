@@ -81,6 +81,30 @@ class UndoPartialError(EngineError):
     and the same undo, run again, finishes it (ruling W13)."""
 
 
+class LastRecordError(OSError):
+    """The run's last record (its journal marked applied) could not be written, after every
+    change was made: the engine does nothing after the swap but write that record. Still the
+    disk's own OSError, of the same kind (a PermissionError stays one) with the same errno,
+    strerror and filename, plus the run's id and its journal (after the recheck, FINAL)."""
+
+    run_id: str | None = None
+    journal: "Journal | None" = None
+
+    @classmethod
+    def of(cls, cause: OSError, run_id: str, journal: "Journal") -> "LastRecordError":
+        kind = type(cause)
+        sub = cls if issubclass(cls, kind) else _LAST_RECORD_KINDS.get(kind)
+        if sub is None:
+            sub = _LAST_RECORD_KINDS[kind] = type(cls.__name__, (cls, kind), {"__module__": __name__})
+        err = (sub(cause.errno, cause.strerror, cause.filename, None, cause.filename2) if cause.errno is not None
+               else sub(*cause.args))
+        err.run_id, err.journal = run_id, journal
+        return err
+
+
+_LAST_RECORD_KINDS: dict[type, type] = {}
+
+
 def _norm(path: Path) -> str:
     """Case-folded absolute path, for collision/containment comparisons.
 
@@ -868,7 +892,10 @@ def _apply_plan(plan: Plan, runs_dir: Path, *, backup: bool, full_backup: bool, 
             db.close()
 
     journal.status = APPLIED
-    write_journal(journal)
+    try:
+        write_journal(journal)
+    except OSError as exc:  # every change was made; only this record is missing (the drive went away)
+        raise LastRecordError.of(exc, run_id, journal) from exc
     return journal
 
 

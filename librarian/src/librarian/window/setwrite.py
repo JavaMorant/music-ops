@@ -19,11 +19,11 @@ import time
 import unicodedata
 from pathlib import Path
 
-from ..engine import DbSwapError, EngineError, PartialApplyError, apply_plan
+from ..engine import EngineError, LastRecordError, PartialApplyError, apply_plan
 from ..journal import load_journal, new_run_id
 from ..model import Plan
 from ..rb_db import POST_SWAP_WARNING, AddToPlaylist, CreatePlaylist, edit_to_dict
-from .filing import latch_refusal
+from .filing import NOT_BEGUN_TODO_DRIVE, apply_stopped, drive_away, latch_refusal, plain_cause
 from .metacache import is_cloud_only
 
 SETS_FOLDER = "Sets"
@@ -206,9 +206,23 @@ def build_plan(ctx, d, pool, parent: str) -> Plan:
                 rb_edits=[edit_to_dict(e) for e in edits])
 
 
-def _plain(exc) -> str:
-    text = str(exc).strip()
-    return text if text.endswith((".", "!", "?")) else text + "."
+DOING, NOTHING = "Writing the set", "Nothing was written"  # filing's sentences, for a set (G10, G12)
+
+
+def _record_written(store, draft_id: str, j, d, place: dict) -> dict:
+    """The draft knows it was written (S7): the run, the playlist, where, how many tracks."""
+    recs = (j.rekordbox_db or {}).get("edits") or []
+    created = next((r for r in recs if r["type"] == "playlist_create"), {})
+    added = sum(1 for r in recs if r["type"] == "playlist_add" and not r.get("skipped"))
+    merged = not created.get("created")  # S7: two sets are never merged; the check before the run missed it
+    written = {"run_id": j.run_id, "playlist": d.name, "playlist_id": created.get("playlist_id"),
+               "where": place["short"], "tracks": added, "at": time.time(), "merged": merged}
+    with store.lock:
+        live = store.get(draft_id)
+        if live is not None:
+            live.written = written
+            store.save(live)
+    return written
 
 
 def write_job(ctx, store, cache, draft_id: str, lock):
@@ -249,30 +263,24 @@ def _write(ctx, store, cache, draft_id: str, h) -> dict:
         j = apply_plan(plan, ctx.runs_dir(), rb_live=ctx.facts.live_db(), rb_probes=ctx.probes, notices=notices,
                        run_id=run_id)
     except PartialApplyError as exc:
+        todo = f" {NOT_BEGUN_TODO_DRIVE}" if drive_away(ctx) else ""
         return {"ok": False, "run_id": exc.run_id, "finished": time.time(), "notes": notices,
-                "message": (f"The set was not written: {_plain(exc.__cause__ or exc)} Rekordbox was not changed. "
-                            "The Runs page lists this try as unfinished; nothing needs putting back.")}
-    except DbSwapError as exc:
-        return {"ok": False, "run_id": exc.run_id, "finished": time.time(), "notes": notices,
-                "message": f"{exc.__cause__ or exc} Open the Runs page: it checks the run first, and then offers Undo."}
-    except EngineError as exc:
-        return {"ok": False, "message": f"Nothing was written and nothing was changed: {_plain(exc)}",
+                "message": (f"The set was not written: {plain_cause(exc.__cause__ or exc, ctx.library)} Rekordbox "
+                            f"was not changed. The Runs page lists this try as unfinished; nothing needs putting "
+                            f"back.{todo}")}
+    except LastRecordError as exc:  # after the playlist was written and swapped in: the set IS in Rekordbox
+        written = _record_written(store, draft_id, exc.journal, d, place)
+        return {**apply_stopped(ctx, exc, doing=DOING, nothing=NOTHING, run_id=exc.run_id, began=True),
+                "written": written, "notes": notices, "finished": time.time()}
+    except (EngineError, OSError) as exc:  # the swap; or before the run was recorded, nothing changed
+        return {**apply_stopped(ctx, exc, doing=DOING, nothing=NOTHING, run_id=run_id, began=False),
                 "notes": notices, "finished": time.time()}
-    recs = (j.rekordbox_db or {}).get("edits") or []
-    created = next((r for r in recs if r["type"] == "playlist_create"), {})
-    added = sum(1 for r in recs if r["type"] == "playlist_add" and not r.get("skipped"))
-    merged = not created.get("created")  # S7: two sets are never merged; the check before the run missed it
+    written = _record_written(store, draft_id, j, d, place)
+    added, merged = written["tracks"], written["merged"]
     headline = (f'Written into Rekordbox: the playlist "{d.name}" {place["short"]}, with '
                 f'{_plural(added, "track")} in the order of the set. Open Rekordbox to play it.')
     if (j.rekordbox_db or {}).get("post_swap"):
         notices.append(POST_SWAP_WARNING)
-    written = {"run_id": j.run_id, "playlist": d.name, "playlist_id": created.get("playlist_id"),
-               "where": place["short"], "tracks": added, "at": time.time(), "merged": merged}
-    with store.lock:
-        live = store.get(draft_id)
-        if live is not None:
-            live.written = written
-            store.save(live)
     if merged:
         return {"ok": False, "run_id": j.run_id, "message": MERGED.format(name=d.name), "notes": notices,
                 "written": written, "undo": True, "finished": time.time()}
