@@ -2,6 +2,28 @@
 
 Newest first. Times come from the clock.
 
+## Mon 21 Dec 2026 01:57: mains is back; the follow-up's code is read by the lead and its independent check runs
+
+- The battery ran down on the evening of 20 Dec (2% by 21:39, low-power sleep from 22:26). He opened the Mac and
+  plugged in the charger at 01:44 on 21 Dec; the watch woke the lead. Seen from 01:45 to 01:56: on mains (4%,
+  then 25%); **the SSD is not connected**; Rekordbox closed, its library last written 17 Dec 11:58; the app still
+  never started; he was at the keyboard but has not written.
+- He was told again how to start the first run (SSD in, charger in, double-click Librarian, "open"), and that the
+  lead carries on with the follow-up meanwhile and stops it the moment he says "open".
+- The follow-up (ruling S8): the stopped builder's transcript shows it had finished. Its suite was green before
+  its commit (its words: 1340 passed, 3 skipped, 1 xfailed; 14 new tests), the commit fa2bbab is from 06:52, and
+  the stop at 06:56 came during one more suite run. The lead read the source diff against S8's letter (the mark
+  `Draft.writing`, saved before the engine is called; a stop at the swap leaves it; the Sets routes read the
+  mark's run record before any view of a set; the two sentences are filing's own) and found nothing against it.
+  So the builder is not run again: `work/gate2-fix4.js` takes the lead's facts in place of its report.
+- Run `wf_99c4e813-2e9` started at 01:56: one independent Opus check (the full suite, real kills and real drive
+  pulls at every point of a set write, the Sets page compared with the made-up Rekordbox database by content),
+  plus three questions of the lead's. The lead waited for the Mac to settle after waking before starting it.
+- A watch stops the work if the Mac goes back on battery at or below 40%.
+- **Not merged, not tagged, not pinned** until the first run has passed.
+- **ETA:** the check: about an hour. Then the lead's own suite on the branch and the push. The first run: his
+  to start; ten days are left before 31 Dec.
+
 ## Sun 20 Dec 2026 19:18: stopped at 40% battery again; he said go at 06:55 and did not come to round 1
 
 - At about 06:55 he wrote "check now, is it not plugged in? and I am on 100%, run like that". Seen at 06:56: the

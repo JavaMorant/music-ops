@@ -2,8 +2,8 @@
 
 START HERE: read `librarian/PROGRESS.md` (newest first), then this file, then the whole sheet
 `~/dev/librarian-build/out/first-run/runbook.md` before anything is run with him. The Decision Spec is
-`~/Skye/00-Inbox/grill-dj-librarian-app-2026-12-17.md`. Written Sat 19 Dec 2026 19:23; updated Sun 20 Dec 2026
-19:18.
+`~/Skye/00-Inbox/grill-dj-librarian-app-2026-12-17.md`. Written Sat 19 Dec 2026 19:23; updated Mon 21 Dec 2026
+01:57.
 
 **Everything is ready for the supervised first run; it waits for him.** He wrote at about 10:20 on 19 Dec "ssd
 plugged back in, sticks out". The lead was ready at 11:36 and gave him round 1 (drag the icon to the Dock,
@@ -24,11 +24,14 @@ minute before, so he was at the Mac. **The run cannot be done without him:** he 
 lead runs the commands. If its length is what stops him, offer parts 0 and 1 alone (about 40 minutes) and part 2
 another day: the sheet allows a stop after each part.
 
-**Nothing of ours is running** except a watch for mains power coming back
-(`~/dev/librarian-build/work/battery-watch-mains-back.sh`). When mains is back and he has not asked for the run:
-finish the follow-up round (State, below); it is work on the branch only, which changes nothing the first run
-uses (the pinned copy stays at the tag). If he says "go" or "open" at any time, the run comes first: stop any
-running workflow (TaskStop), then B.1, B.4, B.5.
+**Running (21 Dec):** run `wf_99c4e813-2e9`, the follow-up's independent check (State, below), started 01:56, and
+a watch that stops the work if the Mac goes back on battery at or below 40%
+(`~/dev/librarian-build/work/battery-watch-19.sh`). The battery had run flat on the evening of 20 Dec; he opened
+the Mac and plugged in the charger at 01:44 on 21 Dec, was at the keyboard, and had not written by 01:56; the SSD
+was still not connected. He was told again how to start the run (SSD in, charger in, double-click Librarian,
+"open"). The check is work on the branch only, which changes nothing the first run uses (the pinned copy stays
+at the tag). If he says "go" or "open" at any time, the run comes first: stop the running workflow (TaskStop),
+then B.1, B.4, B.5.
 
 ## State
 
@@ -51,15 +54,16 @@ running workflow (TaskStop), then B.1, B.4, B.5.
     `fix3-check-report.txt`; the lead's suite there: 1326 passed, 3 skipped, 1 xfailed; pushed).
   - One follow-up, ruling **S8** (`window-rulings.md`, last section: a set's draft remembers the run that is
     writing it): run `wf_638ae167-f4e` (`work/gate2-fix4.js`) started 20 Dec 06:34 and was **stopped by the
-    lead at 06:56**, when he wrote. Its builder had made one commit, **fa2bbab**, local on `feat/librarian-window`
-    in `~/dev/music-ops-wt-lib-win` (worktree clean): **not pushed, not read by the lead, no suite, no independent
-    check.** Origin's branch stays at the checked 8b87a0e. To finish the round (never during the first run, never
-    on battery at or below 40%): in the same session
-    `Workflow({scriptPath: '/Users/awandedibidi/dev/librarian-build/work/gate2-fix4.js', resumeFromRunId: 'wf_638ae167-f4e'})`;
-    in a new session the same script without the run id (its builder's brief has it read `git status` and
-    `git log` first and carry on from what an interrupted builder left). When it ends: read
-    `fix4:build` and `fix4:check` (`bin/lpy notes/showres.py <journal> fix4:check keys`), read the diff
-    `8b87a0e..HEAD`, run the suite on the branch, push the branch. One round only: what its check still finds
+    lead at 06:56**, when he wrote. Its builder had finished: one commit, **fa2bbab**, local on
+    `feat/librarian-window` in `~/dev/music-ops-wt-lib-win` (worktree clean; its own suite green before the
+    commit: 1340 passed, 3 skipped, 1 xfailed, by its last message). On 21 Dec the lead read the source diff
+    against S8's letter and found nothing against it, so the builder is not run again: the script now takes the
+    lead's facts in place of the builder's report (`args.built`) and three questions (`args.leadNotes`).
+    **Run `wf_99c4e813-2e9`, the independent check alone, started 21 Dec 01:56.** If it was interrupted: launch
+    the script again with the same args (they are in that run's json file under the session's `workflows`
+    folder); never during the first run, never on battery at or below 40%. **Still owed after it:** read
+    `fix4:check` (`bin/lpy notes/showres.py <journal> fix4:check keys`), the lead's own suite on fa2bbab, the
+    push of the branch (origin's branch stays at the checked 8b87a0e until then). One round only: what its check still finds
     goes to the polish list unless it is a must-fix.
   - **Not merged, not tagged, not pinned until the first run has passed.** The tag and `~/dev/librarian-app`
     stay at d120ad0 (code 10cb7d1): what the gate and the recheck passed is what the first run uses.
