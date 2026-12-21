@@ -3,7 +3,7 @@
 START HERE: read `librarian/PROGRESS.md` (newest first), then this file, then the whole sheet
 `~/dev/librarian-build/out/first-run/runbook.md` before anything is run with him. The Decision Spec is
 `~/Skye/00-Inbox/grill-dj-librarian-app-2026-12-17.md`. Written Sat 19 Dec 2026 19:23; updated Mon 21 Dec 2026
-01:57.
+02:20.
 
 **Everything is ready for the supervised first run; it waits for him.** He wrote at about 10:20 on 19 Dec "ssd
 plugged back in, sticks out". The lead was ready at 11:36 and gave him round 1 (drag the icon to the Dock,
@@ -24,14 +24,12 @@ minute before, so he was at the Mac. **The run cannot be done without him:** he 
 lead runs the commands. If its length is what stops him, offer parts 0 and 1 alone (about 40 minutes) and part 2
 another day: the sheet allows a stop after each part.
 
-**Running (21 Dec):** run `wf_99c4e813-2e9`, the follow-up's independent check (State, below), started 01:56, and
-a watch that stops the work if the Mac goes back on battery at or below 40%
-(`~/dev/librarian-build/work/battery-watch-19.sh`). The battery had run flat on the evening of 20 Dec; he opened
-the Mac and plugged in the charger at 01:44 on 21 Dec, was at the keyboard, and had not written by 01:56; the SSD
-was still not connected. He was told again how to start the run (SSD in, charger in, double-click Librarian,
-"open"). The check is work on the branch only, which changes nothing the first run uses (the pinned copy stays
-at the tag). If he says "go" or "open" at any time, the run comes first: stop the running workflow (TaskStop),
-then B.1, B.4, B.5.
+**Nothing of ours is running (21 Dec, 02:20)** except a watch that fires if the Mac goes on battery at or below
+40% (`~/dev/librarian-build/work/battery-watch-19.sh`). The battery had run flat on the evening of 20 Dec; he
+opened the Mac and plugged in the charger at 01:44 on 21 Dec, was at the keyboard, and had not written by 02:20;
+the SSD was still not connected. He was told again how to start the run (SSD in, charger in, double-click
+Librarian, "open"). While waiting, the lead finished the follow-up's check (State, below). **Nothing more is to be
+built ahead:** the next thing is the first run. When he says "go" or "open": B.1, B.4, B.5, then round 1.
 
 ## State
 
@@ -52,19 +50,14 @@ then B.1, B.4, B.5.
     are **built ahead on the branch** since 20 Dec: `feat/librarian-window` at 8b87a0e (four commits on 10cb7d1;
     run `wf_05fb3eeb-41c`; the independent check said **pass**, reports in `out/gate2/fixer3-report.txt` and
     `fix3-check-report.txt`; the lead's suite there: 1326 passed, 3 skipped, 1 xfailed; pushed).
-  - One follow-up, ruling **S8** (`window-rulings.md`, last section: a set's draft remembers the run that is
-    writing it): run `wf_638ae167-f4e` (`work/gate2-fix4.js`) started 20 Dec 06:34 and was **stopped by the
-    lead at 06:56**, when he wrote. Its builder had finished: one commit, **fa2bbab**, local on
-    `feat/librarian-window` in `~/dev/music-ops-wt-lib-win` (worktree clean; its own suite green before the
-    commit: 1340 passed, 3 skipped, 1 xfailed, by its last message). On 21 Dec the lead read the source diff
-    against S8's letter and found nothing against it, so the builder is not run again: the script now takes the
-    lead's facts in place of the builder's report (`args.built`) and three questions (`args.leadNotes`).
-    **Run `wf_99c4e813-2e9`, the independent check alone, started 21 Dec 01:56.** If it was interrupted: launch
-    the script again with the same args (they are in that run's json file under the session's `workflows`
-    folder); never during the first run, never on battery at or below 40%. **Still owed after it:** read
-    `fix4:check` (`bin/lpy notes/showres.py <journal> fix4:check keys`), the lead's own suite on fa2bbab, the
-    push of the branch (origin's branch stays at the checked 8b87a0e until then). One round only: what its check still finds
-    goes to the polish list unless it is a must-fix.
+  - One follow-up, ruling **S8** (`window-rulings.md`, "After the check of the four rulings": a set's draft remembers
+    the run that is writing it): **built, checked and pushed.** One commit, fa2bbab, on `feat/librarian-window`
+    (the builder's run `wf_638ae167-f4e` of 20 Dec was stopped at 06:56 when he wrote, with the build finished;
+    the lead read the source diff against S8's letter). The independent check, run `wf_99c4e813-2e9` (21 Dec,
+    01:56 to 02:13), said **pass**, no must-fix: 16 real kills and 10 real drive pulls of a set write, judged by
+    content (`out/gate2/fix4-check-report.txt`; `window-rulings.md`, "After the check of S8"). The lead's suite on
+    fa2bbab: 1340 passed, 3 skipped, 1 xfailed. Origin's branch is at fa2bbab since 21 Dec 02:20. The check's one
+    should-fix and two nits are on the polish list; no further round (S8 ruled one round).
   - **Not merged, not tagged, not pinned until the first run has passed.** The tag and `~/dev/librarian-app`
     stay at d120ad0 (code 10cb7d1): what the gate and the recheck passed is what the first run uses.
 - **The first-run sheet: FINAL** (run `wf_7d016dc3-4c4`, ended 19 Dec 11:26; three stages: writer, independent

@@ -2,6 +2,30 @@
 
 Newest first. Times come from the clock.
 
+## Mon 21 Dec 2026 02:20: the follow-up (S8) is checked and pushed; what is built ahead now waits for the first run
+
+- Run `wf_99c4e813-2e9` ended at 02:13 after 17 minutes: the independent check said **pass**, no must-fix. 16
+  real kills and 10 real drive pulls of a set write, read at four stages each and judged by content: the Sets
+  page never tells him to rename his own interrupted set, never says written when it was not, never offers to
+  write a set that is already in Rekordbox, and never settles a run. The earlier rounds' states and sentences
+  read as before; the engine, the undo and the settling have no diff.
+- The lead's own suite on fa2bbab: **1340 passed, 3 skipped, 1 xfailed** (02:14 to 02:20). The branch is pushed:
+  origin `feat/librarian-window` at fa2bbab (five commits on the tag's code 10cb7d1: the four small rulings and
+  S8). **Not merged, not tagged, not pinned** until the first run has passed.
+- The check's one should-fix and two nits went to the polish list with no further round (S8 ruled one round).
+  The should-fix needs two rare things at once (a set write interrupted at its last step, and a change of
+  library folder before Runs is opened) and loses nothing. Record: `window-rulings.md`, "After the check of S8";
+  report: `out/gate2/fix4-check-report.txt`.
+- The check's commands were read against the hard rules: none went outside them. Nothing of ours is left running
+  except the battery watch.
+- Seen at 02:20: on mains, battery 66%; **the SSD is not connected**; Rekordbox closed; the app never started; he
+  has not written since 20 Dec 06:55.
+- **Status:** nothing more is built ahead. The next thing is the first run, and only he can start it. **What is
+  left before "done" on 31 Dec:** the supervised first run with him (about 15, 25 and 40 minutes for its three
+  parts), then his real Downloads through the app, then the merge of the branch (ready), a new tag and pinned
+  copy, and the polish list. **ETA:** the run is his to start; ten days are left. The lead's work after the run
+  is about half a day.
+
 ## Mon 21 Dec 2026 01:57: mains is back; the follow-up's code is read by the lead and its independent check runs
 
 - The battery ran down on the evening of 20 Dec (2% by 21:39, low-power sleep from 22:26). He opened the Mac and
