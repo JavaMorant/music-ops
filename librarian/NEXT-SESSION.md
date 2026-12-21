@@ -3,7 +3,7 @@
 START HERE: read `librarian/PROGRESS.md` (newest first), then this file, then the whole sheet
 `~/dev/librarian-build/out/first-run/runbook.md` before anything is run with him. The Decision Spec is
 `~/Skye/00-Inbox/grill-dj-librarian-app-2026-12-17.md`. Written Sat 19 Dec 2026 19:23; updated Mon 21 Dec 2026
-02:20.
+23:02.
 
 **Everything is ready for the supervised first run; it waits for him.** He wrote at about 10:20 on 19 Dec "ssd
 plugged back in, sticks out". The lead was ready at 11:36 and gave him round 1 (drag the icon to the Dock,
@@ -24,12 +24,15 @@ minute before, so he was at the Mac. **The run cannot be done without him:** he 
 lead runs the commands. If its length is what stops him, offer parts 0 and 1 alone (about 40 minutes) and part 2
 another day: the sheet allows a stop after each part.
 
-**Nothing of ours is running (21 Dec, 02:20)** except a watch that fires if the Mac goes on battery at or below
-40% (`~/dev/librarian-build/work/battery-watch-19.sh`). The battery had run flat on the evening of 20 Dec; he
-opened the Mac and plugged in the charger at 01:44 on 21 Dec, was at the keyboard, and had not written by 02:20;
-the SSD was still not connected. He was told again how to start the run (SSD in, charger in, double-click
-Librarian, "open"). While waiting, the lead finished the follow-up's check (State, below). **Nothing more is to be
-built ahead:** the next thing is the first run. When he says "go" or "open": B.1, B.4, B.5, then round 1.
+**Nothing of ours is running (21 Dec, 23:02), not even a watch.** The battery had run flat on the evening of 20
+Dec; he opened the Mac and plugged in the charger at 01:44 on 21 Dec and did not write; while waiting, the lead
+finished the follow-up's check (State, below). At about 16:38 he asked "Is this just awaiting testing then" and
+was told yes: only the supervised first run is left, it needs him at the Mac for about 40 minutes (parts 0 and
+1), and until then the app previews but changes nothing; the three steps were given again (SSD in, double-click
+Librarian, "open"). At 23:02 the Mac was on battery at 40% (the watch fired with nothing to stop); the SSD was not
+connected and the app had never been started. **Nothing more is to be built ahead:** the next thing is the first
+run. When he says "go" or "open": check the power first (on battery, begin a part only at 60% or more), start a
+battery watch (`~/dev/librarian-build/work/battery-watch-19.sh`), then B.1, B.4, B.5, then round 1.
 
 ## State
 

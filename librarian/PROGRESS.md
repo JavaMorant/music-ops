@@ -2,6 +2,20 @@
 
 Newest first. Times come from the clock.
 
+## Mon 21 Dec 2026 23:02: on battery at 40% with nothing running; he has been told it only awaits his test
+
+- At about 16:38 he asked "Is this just awaiting testing then". The lead answered yes: the building and the checks
+  on made-up libraries are done, and the one thing left is the supervised first run on his real library, with him
+  at the Mac for about 40 minutes (parts 0 and 1; part 2 can be another day). The three steps were given again
+  (SSD in, double-click Librarian, "open"), and that until then the app can scan and preview but change nothing.
+- No run started. At 23:02 the watch fired: on battery at 40%. Nothing had to be stopped: nothing of ours was
+  running. Seen at 23:02: the SSD not connected; Rekordbox closed, its library last written 17 Dec 11:58; the app
+  still never started; he had been away from the keyboard for 17 minutes; `main` and the branch equal to origin.
+- No watch is left running: there is nothing to resume when mains comes back.
+- **Status:** unchanged since 02:20. Everything built is checked and pushed; nothing more is built ahead.
+  **ETA:** the first run is his to start; ten days are left before 31 Dec; the lead's work after the run is
+  about half a day.
+
 ## Mon 21 Dec 2026 02:20: the follow-up (S8) is checked and pushed; what is built ahead now waits for the first run
 
 - Run `wf_99c4e813-2e9` ended at 02:13 after 17 minutes: the independent check said **pass**, no must-fix. 16
