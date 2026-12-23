@@ -5,6 +5,13 @@ START HERE: read `librarian/PROGRESS.md` (newest first), then this file, then th
 `~/Skye/00-Inbox/grill-dj-librarian-app-2026-12-17.md`. Written Sat 19 Dec 2026 19:23; updated Mon 21 Dec 2026
 23:02.
 
+**23 Dec 11:29: THE FIRST RUN HAS BEGUN.** Part 0 passed (all but 0.11, Quit: the app is open, latch off). He
+moved all of Downloads to `/Volumes/Extreme SSD/Downloads from MacBook 2026-12-22` on 22 Dec, so about 196
+Rekordbox entries he uses point at missing Downloads paths; the lead asked "copy back" (recommended: copy the
+contents back into `~/Downloads`, keep the SSD copy, then scan again) or "leave". Next after his answer: the copy
+if he says so (plain `cp -Rp`, counts compared), New music scan again, 0.11 Quit, then part 1 (he needs one track
+under "New tracks" for 1.3). Notes: `~/librarian-first-run/notes.txt`. Earlier history follows.
+
 **Everything is ready for the supervised first run; it waits for him.** He wrote at about 10:20 on 19 Dec "ssd
 plugged back in, sticks out". The lead was ready at 11:36 and gave him round 1 (drag the icon to the Dock,
 double-click it, answer macOS's questions, say "open"). He had not answered by 19:21, when the Mac (on battery

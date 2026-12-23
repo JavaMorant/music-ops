@@ -2,6 +2,25 @@
 
 Newest first. Times come from the clock.
 
+## Wed 23 Dec 2026 11:29: the first run has begun; part 0 passed; one decision of his is open
+
+- At about 10:48 he wrote "ssd and charger plugged in and librarian is opened". Pre-checks pass (on mains; SSD in,
+  no stick; pinned copy at the tag, clean; Rekordbox closed, library last written 17 Dec 11:58).
+- Part 0 (the dry look, changes off): `check latch --want off` ALL PASS (10:48); Home 8,940 track files; Rekordbox
+  read as 9,316 tracks and 112 playlists; Duplicates 144 groups, 157 copies, 49 files with two entries (as
+  expected); a Sets draft "Librarian test set" with the write button off; History 39 sessions, 71 empty lists.
+  Only 0.11 (Quit) is not done: the app is still open.
+- **New fact:** on 22 Dec he moved everything in Downloads to the SSD folder `Downloads from MacBook 2026-12-22`
+  (268 audio files, 13 GB). New music therefore scans as empty, and the about 196 Rekordbox entries he uses
+  that point at Downloads paths now point at files that are not there (nothing is lost). The lead recommended
+  copying the folder's contents back into Downloads (the state the app was gated against), the SSD copy kept;
+  the other way is a relink for the new folder, which is new work. **Waiting on his "copy back" or "leave".**
+- He asked for sets planned at 1 to 2 minutes per track (today about 3): after the run, a minutes-per-track
+  setting (polish list).
+- The lead's slip: one bare `python3 -c` to print the Home JSON (no app code); told to him.
+- No battery watch can stay running in this session (a time limit stops it): power is checked at each step.
+- **ETA:** part 1 is about 25 minutes with him once he decides; then the latch and part 2 (about 40 minutes).
+
 ## Mon 21 Dec 2026 23:02: on battery at 40% with nothing running; he has been told it only awaits his test
 
 - At about 16:38 he asked "Is this just awaiting testing then". The lead answered yes: the building and the checks
