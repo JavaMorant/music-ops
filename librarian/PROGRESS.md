@@ -2,6 +2,34 @@
 
 Newest first. Times come from the clock.
 
+## Sat 26 Dec 2026 15:20: T1 and A1 are BUILT and CHECKED (pass, no must-fix); pictures to him; S9's read is running
+
+- The build (run `wf_def38a84-0f7`, 14:44 to 15:14): one Opus builder, two commits on
+  `feat/librarian-window`: c3b505b (A1) and df7d0ff (T1); the suite green at each, 1347 passed, 3 skipped, 1
+  xfailed at the tip (1340 before, 7 new tests). The independent Opus check: **pass**, nothing still open, no
+  must-fix and no should-fix, four nits (polish list, "After the check of T1 and A1"): its own suite run 1347
+  passed; trusted clicks and keys in the rig in the small and the long world; two worlds the builder had only
+  imitated (a library with no genre folders; a genre folder named with markup, which the sentence shows as
+  text); every variant of both sentences; one filing and its undo as before. No fix round. Reports:
+  `~/dev/librarian-build/out/polish1/builder-report.json` and `check-report.json`.
+- The lead's own read: the source diff (the page, three CSS rules, the two sentences and their two callers) is
+  to the ruling's letter; every shell command of both agents against the hard rules: clean (Python only through
+  the wrapper, nothing under `/Volumes` but the mount table, nothing of the real install, port 8791 never
+  used, nothing left listening). The branch is pushed (origin at df7d0ff).
+- For him: one page with the before and after pictures,
+  `~/dev/librarian-build/work/polish1/before-after.html` (made-up tracks; 22 "after" pictures in
+  `shots/after/`, the check's 20 in `shots/check/`). He was told; his own app is unchanged.
+- **Before a new pin: a whole-branch review.** Between the code the first run passed (10cb7d1) and the branch,
+  `engine.py` differs (28 lines, the last-record ruling of 19 Dec) besides `window/setwrite.py`, `routes.py` and
+  the pages. Each round was independently checked, but the whole diff since the gated tag has not been read as
+  one by the gate's model. So the order is: S9 built and checked; one whole-branch review of 10cb7d1..tip;
+  then, on his word, the merge, the lead's suite, a new tag, a new pinned checkout and the icon.
+- Running since 15:19: workflow `wf_b822b3f5-c71`, one read-only Opus skeptic of the draft of S9 (minutes per
+  track), with one timing of the largest set on a made-up pool. The Mac is busy: another session of his (Skye)
+  is running suites, load about 11 to 16, memory 35% free; a memory watch and a battery watch run; agents one
+  at a time.
+- ETA: S9 read about 15:45; built and checked about 16:45; the whole-branch review about 17:30.
+
 ## Sat 26 Dec 2026 14:45: T1 and A1 are final after two skeptics' read; the builder is running
 
 - The read (run `wf_491dd1c1-e69`, 14:23 to 14:41, two Opus skeptics one after the other; reports in
