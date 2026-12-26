@@ -25,6 +25,10 @@ What is next, in this order:
    list holds 68 other tracks (his own productions): after a batch of N clearings he would have to pick N rows
    among 68 + N; (b) a clearing gives the entry he uses the library copy's genre (ruling L1/L2), so a genre he
    gave the Downloads entry himself is dropped, as he saw on the test pair.
+The run's answers and what did not go by the sheet are in
+`~/dev/librarian-build/out/first-run/first-run-result-2026-12-26.md`; **part A is run by the sheet as amended in
+`part-a-addendum-2026-12-26.md` (same folder)**: the "before" of a batch from a copy, the lead's own read after
+each batch, A.5 for the first ten before the fifty, no Delete over the whole missing-files list.
 The safety rules below still hold outside a run with him: no real command against his home by the lead alone.
 
 History of the run, newest first. 26 Dec 07:50: part 1 had passed (every check ALL PASS, every look right) and
