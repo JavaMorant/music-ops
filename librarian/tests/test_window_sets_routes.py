@@ -94,7 +94,7 @@ def _job(client, ctx, r):
 
 def _proposed(client, ctx, **inputs):
     d = client.post("/api/sets", json={"name": inputs.pop("name", "Friday")}).json()
-    r = client.put(f"/api/sets/{d['id']}", json={"minutes": 30, **inputs})
+    r = client.put(f"/api/sets/{d['id']}", json={"minutes": 30, "minutes_each": 3, **inputs})
     assert r.status_code == 200, r.text
     _job(client, ctx, client.post(f"/api/sets/{d['id']}/propose", json={}))
     return client.get(f"/api/sets/{d['id']}").json()
@@ -160,7 +160,7 @@ def test_the_minutes_of_each_track_are_kept_as_he_chose_them(tmp_path, lib, live
     assert client.get("/api/sets").json()["limits"] == {"minutes": [15, 360], "must": 30, "each": [1, 1.5, 2, 3]}
     d = client.post("/api/sets", json={"name": "Friday"}).json()
     url = f"/api/sets/{d['id']}"
-    assert d["minutes_each"] == 3  # a new set starts at 3
+    assert d["minutes_each"] == 2  # a new set starts at 2
     for each in (1, 2, 3, 1.5):
         assert client.put(url, json={"minutes_each": each}).json()["minutes_each"] == each
     client2, ctx2 = _client(home, lib, live)  # the app started again
@@ -170,6 +170,20 @@ def test_the_minutes_of_each_track_are_kept_as_he_chose_them(tmp_path, lib, live
     v = client2.get(url).json()
     assert len(v["rows"]) == 20 and v["minutes_each"] == 1.5
     assert v["total"]["words"].startswith("20 tracks for 30 minutes: about 1.5 min of each as you mix. ")
+
+
+@pytest.mark.parametrize("minutes, places", [(60, 30), (15, 8)])
+def test_a_new_set_made_on_the_page_starts_at_two_minutes_of_each_track(tmp_path, lib, live, minutes, places):
+    """S9.1 amended by his answer of 26 Dec: "New set" starts at 2, and its first proposal is planned at 2."""
+    client, ctx = _client(tmp_path / "home", lib, live)
+    d = client.post("/api/sets", json={"name": "New"}).json()
+    url = f"/api/sets/{d['id']}"
+    assert d["minutes_each"] == 2 and client.get(url).json()["minutes_each"] == 2
+    client.put(url, json={"minutes": minutes})
+    _job(client, ctx, client.post(f"{url}/propose", json={}))
+    v = client.get(url).json()
+    assert len(v["rows"]) == places and v["minutes_each"] == 2
+    assert v["total"]["words"].startswith(f"{places} tracks for {minutes} minutes: about ")
 
 
 def test_minutes_of_each_track_that_are_not_in_the_list_are_refused(tmp_path, lib, live):

@@ -45,7 +45,7 @@ MIN_MINUTES, MAX_MINUTES = 15, 360
 # Minutes of each track (after the first run, S9): the values he can choose, and where a new set starts.
 # A saved set without one of these values is read as 3, whatever a new set starts at (Draft.from_dict).
 MINUTES_EACH = (1, 1.5, 2, 3)
-NEW_SET_EACH = 3
+NEW_SET_EACH = 2
 BEAM = 4
 SWAP_CHOICES = 5
 NAME_MAX = 80
