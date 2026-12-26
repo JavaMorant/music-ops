@@ -160,7 +160,8 @@ def describe_setaside(j, *, rekordbox: bool, both: set, left: list[dict], notice
     if rekordbox and left_cues:
         notes.append(f"{_plural(left_cues, 'cue')} stayed with the spare {'entry' if left_cues == 1 else 'entries'} "
                      "in the set-aside folder, as the preview said: cues do not move.")
-    todo = missing_todo(follow_counts(j, kinds=("quarantine",)), "set-aside folder") if rekordbox else None
+    todo = (missing_todo(follow_counts(j, kinds=("quarantine",)), "set-aside folder", QUARANTINE_DIRNAME)
+            if rekordbox else None)
     if todo:
         notes.append(todo)
     from .undowords import undo_question

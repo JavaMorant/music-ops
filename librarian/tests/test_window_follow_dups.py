@@ -15,7 +15,7 @@ from test_window_newmusic import PL_AMA, PL_HIPHOP, PL_HOUSE, dj_library, mp3
 from test_window_routes import _client
 from test_window_setaside import _apply, _idle, _q
 
-from librarian.window.clearing import MISSING_TODO, cues_behind
+from librarian.window.clearing import cues_behind
 from librarian.window.duplicates import LINE_BOTH
 
 SONG = "Kaya Bloom - Night Drive.mp3"
@@ -121,7 +121,9 @@ def test_setting_aside_moves_my_tags_and_history_and_undo_puts_them_back(tmp_pat
     assert r["rekordbox"] == ("Rekordbox was updated: its entry followed it into the set-aside folder, so nothing "
                               "points at a missing file; playlist places moved to the copy that stays: 1; plays and "
                               "ratings merged: 1; My Tags moved: 1; history entries moved: 1.")
-    assert MISSING_TODO.format(folder="set-aside folder", entries="entry") in r["notes"]
+    assert ("After you empty the set-aside folder, Rekordbox lists the spare entry as missing. In Rekordbox, choose "
+            "File > Display All Missing Files. That window can list other tracks of yours too: select only rows with "
+            "\"_quarantine\" in their location, then press Delete.") in r["notes"]
     assert _q(live, "SELECT ContentID FROM djmdSongMyTag WHERE ID = 'mt-3'") == [("1",)]
     assert _q(live, "SELECT ContentID FROM djmdSongHistory WHERE ID = 'h-3'") == [("1",)]
     assert _q(live, "SELECT * FROM djmdCue") == cues
@@ -151,8 +153,10 @@ def test_a_set_aside_copy_that_is_gone_keeps_its_my_tags_with_the_copy_that_stay
     assert u["message"] == "Undone, but the set-aside copy could not be put back (see below)."
     assert u["files"][0]["why"].endswith("In Rekordbox, its playlist places, plays, rating, My Tags and history stay "
                                          "with the copy that stays.")
-    assert u["notes"] == ["Rekordbox now lists the spare entry of the copy you removed from the set-aside folder as "
-                          "missing: in Rekordbox, choose File > Display All Missing Files, then Delete."]
+    assert u["notes"] == [
+        "Rekordbox now lists the spare entry of the copy you removed from the set-aside folder as missing. In "
+        "Rekordbox, choose File > Display All Missing Files. That window can list other tracks of yours too: select "
+        "only rows with \"_quarantine\" in their location, then press Delete."]
     assert _q(live, "SELECT ContentID FROM djmdSongMyTag WHERE ID = 'mt-3'") == [("1",)]
 
 

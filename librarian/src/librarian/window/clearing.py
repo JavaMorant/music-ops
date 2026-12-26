@@ -42,8 +42,11 @@ CLEAR_BLOCK = ("Rekordbox knows this copy and not your library copy, so it is no
 LINE_NO_RB = "No Rekordbox library on this Mac: only the file moves."
 LINE_FILE = "Not in your Collection: only the file moves."
 LINE_PLAIN = f"Its entry follows it into the holding folder; its {EVERYTHING} move to your library copy."
-MISSING_TODO = ("After you empty the {folder}, Rekordbox lists the spare {entries} as missing: in Rekordbox, choose "
-                "File > Display All Missing Files, then Delete.")
+# A1: Rekordbox's list of missing files can hold other tracks of his, so the advice says which
+# rows are the spare entries: those with the folder's own name on disk in their location.
+MISSING_TAIL = ("In Rekordbox, choose File > Display All Missing Files. That window can list other tracks of yours "
+                "too: select only rows with {names} in their location, then press Delete.")
+MISSING_TODO = "After you empty the {folder}, Rekordbox lists the spare {entries} as missing. {tail}"
 
 
 def _n(n: int, one: str, many: str | None = None) -> str:
@@ -334,15 +337,22 @@ def took_words(c: dict) -> str | None:
     return said
 
 
-def missing_todo(c: dict, folder: str = "holding folder") -> str | None:
-    """Said once (L5): what to do with spare entries after he empties the folder."""
+def missing_tail(*names: str) -> str:
+    """A1: what to do in Rekordbox, the same for one entry or many. ``names``: the folders'
+    own names on disk, from the paths the caller holds."""
+    return MISSING_TAIL.format(names=" or ".join(f'"{n}"' for n in names))
+
+
+def missing_todo(c: dict, folder: str, on_disk: str) -> str | None:
+    """Said once (L5, A1): what to do with spare entries after he empties the folder
+    (``on_disk``: that folder's own name)."""
     n = c["followed"] + c["spare"]
     if not n:
         return None
-    return MISSING_TODO.format(folder=folder, entries="entry" if n == 1 else "entries")
+    return MISSING_TODO.format(folder=folder, entries="entry" if n == 1 else "entries", tail=missing_tail(on_disk))
 
 
 __all__ = ["TAKE", "PLAIN", "FILE", "BLOCK", "Decision", "decide", "uses", "cues_behind", "staying_entry",
            "more_behind", "fewer_behind", "not_as_shown", "PLACES_CHANGED",
-           "follow_counts", "moved_words", "took_words", "missing_todo",
-           "CLEAR_BLOCK", "EVERYTHING", "MISSING_TODO", "LINE_PLAIN", "LINE_FILE", "LINE_NO_RB"]
+           "follow_counts", "moved_words", "took_words", "missing_tail", "missing_todo",
+           "CLEAR_BLOCK", "EVERYTHING", "MISSING_TAIL", "MISSING_TODO", "LINE_PLAIN", "LINE_FILE", "LINE_NO_RB"]

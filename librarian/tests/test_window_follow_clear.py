@@ -216,13 +216,15 @@ def test_the_entry_he_uses_moves_onto_his_library_copy_and_undo_puts_it_back(tmp
                               "library copy with its cues, and the spare entry of your library copy went into the "
                               "holding folder; playlist places moved to your library copies: 1; plays and ratings "
                               "merged: 1; My Tags moved: 1; history entries moved: 1.")
-    assert r["notes"] == [C.MISSING_TODO.format(folder="holding folder", entries="entry")]
+    assert r["notes"] == [
+        "After you empty the holding folder, Rekordbox lists the spare entry as missing. In Rekordbox, choose File > "
+        "Display All Missing Files. That window can list other tracks of yours too: select only rows with "
+        "\"Librarian holding\" in their location, then press Delete."]
     assert r["undo_question"] == (
         "Undo this clearing? Copies still in the holding folder go back where they were, with their playlist places, "
         "plays, ratings, My Tags and history in Rekordbox, and each Rekordbox entry that moved onto your library copy "
         "goes back with its copy (your library copy gets its own entry back); copies that are no longer there stay "
         "as they are. Nothing is deleted.")
-    assert "File > Display All Missing Files, then Delete" in r["notes"][0]
     after = _state(live)
     assert after["paths"] == {"20": str(b), "10": str(hold)}  # the entry he uses is on the library copy
     assert after["genre"]["20"] == before["genre"]["10"]       # with the library entry's Genre
@@ -260,10 +262,33 @@ def test_emptied_holding_folder_nothing_goes_back_onto_the_spare_entry(tmp_path,
     assert line["where"] == "not found (it was in ~/Downloads)"
     assert ("In Rekordbox, the entry you use stays on your library copy (Ana Sol - Song.mp3) with its cues, "
             "playlist places, plays, rating, My Tags and history.") in line["why"]
-    assert u["notes"] == ["Rekordbox now lists the spare entry of the copy you removed from the holding folder as "
-                          "missing: in Rekordbox, choose File > Display All Missing Files, then Delete."]
+    assert u["notes"] == [
+        "Rekordbox now lists the spare entry of the copy you removed from the holding folder as missing. In Rekordbox, "
+        "choose File > Display All Missing Files. That window can list other tracks of yours too: select only rows with "
+        "\"Librarian holding\" in their location, then press Delete."]
     assert _state(live) == after  # nothing went back onto the spare entry
     assert not a.exists() and b.exists()
+
+
+def test_the_spare_entry_advice_names_the_holding_folder_his_settings_name(tmp_path, home, pair):
+    """A1: the name he looks for in Rekordbox is the folder's own, from the path the run used."""
+    lib, live, a, b = pair
+    client, ctx = _client(tmp_path, library=lib, live=live, home=home)
+    ctx.settings.holding = home / "Music" / "Cleared copies"
+    _scan(client)
+    client.post("/api/newmusic/clear-all", json={"ticked": True})
+    r = _file(client, client.post("/api/newmusic/preview").json()["id"])
+    assert r["notes"] == [
+        "After you empty the holding folder, Rekordbox lists the spare entry as missing. In Rekordbox, choose File > "
+        "Display All Missing Files. That window can list other tracks of yours too: select only rows with \"Cleared "
+        "copies\" in their location, then press Delete."]
+    (home / "Music" / "Cleared copies" / r["run_id"] / SONG).unlink()  # a made-up file in a test folder
+    _idle(client)
+    u = client.post("/api/window/undo", json={"run_id": r["run_id"]}).json()
+    assert u["notes"] == [
+        "Rekordbox now lists the spare entry of the copy you removed from the holding folder as missing. In Rekordbox, "
+        "choose File > Display All Missing Files. That window can list other tracks of yours too: select only rows with "
+        "\"Cleared copies\" in their location, then press Delete."]
 
 
 def test_a_pair_that_no_longer_matches_is_left_out_and_nothing_else_changes(tmp_path, home, pair):

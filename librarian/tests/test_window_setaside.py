@@ -75,8 +75,10 @@ def test_a_whole_set_aside_run_and_its_undo_with_rekordbox(tmp_path, home, lib, 
                               "points at a missing file; playlist places moved to the copy that stays: 1 (1 of them "
                               "was already there, so the extra entry was taken out); plays and ratings merged: 1.")
     assert r["notes"] == ["1 copy was not in your Collection: only the file moved.",
-                          "After you empty the set-aside folder, Rekordbox lists the spare entry as missing: in "
-                          "Rekordbox, choose File > Display All Missing Files, then Delete."]
+                          "After you empty the set-aside folder, Rekordbox lists the spare entry as missing. In "
+                          "Rekordbox, choose File > Display All Missing Files. That window can list other tracks "
+                          "of yours too: select only rows with \"_quarantine\" in their location, then press "
+                          "Delete."]
     # left alone: the doubtful pair he did not tick
     assert r["left_alone"] == [{"name": "Tumi Vale - Sunday.mp3 (Amapiano) and Tumi Vale - Sunday.mp3 (House)",
                                 "why": "A pair to check that you did not tick: both stay."}]
