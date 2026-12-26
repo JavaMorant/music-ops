@@ -85,7 +85,8 @@
         <span class="muted">Your sets</span><select id="drafts"></select>
         <button class="secondary small" id="newSet">New set</button></div>
       <label for="minutes">Length</label>
-      <div class="row"><input type="number" id="minutes" min="15" max="360" step="5" /> <span class="muted">minutes</span></div>
+      <div class="row"><input type="number" id="minutes" min="15" max="360" step="5" /> <span class="muted">minutes, about</span>
+        <select id="each" aria-label="Minutes of each track"></select> <span class="muted">min of each track</span></div>
       <label>Crowd</label>
       <div class="row"><span class="seg" id="crowds"></span><span class="faint" id="crowdHelp"></span></div>
       <label>Genres</label>
@@ -163,6 +164,10 @@ function inputs() {
   $("inputs").hidden = false;
   $("name").value = d.name;
   $("minutes").value = d.minutes;
+  // Minutes of each track (after the first run, S9): the options are the server's and are made once, so a
+  // redraw never rebuilds a list he has open; the choice is the saved one at every redraw.
+  if (!$("each").options.length) $("each").innerHTML = over.limits.each.map((m) => `<option value="${esc(m)}">${esc(m)}</option>`).join("");
+  $("each").value = d.minutes_each;
   $("dial").value = d.dial;
   dialWords();
   const cur = over.drafts.find((x) => x.id === d.id);
@@ -178,7 +183,7 @@ function inputs() {
   musts();
   $("proposeBtn").textContent = d.rows.length ? "Propose again" : "Propose a set";
   $("proposeNote").textContent = d.rows.length
-    ? "Locked tracks stay where they are; the others change. Tracks you removed stay out." : "";
+    ? "The set below stays as it is until you propose again. Locked tracks stay where they are; the others change. Tracks you removed stay out." : "";
   $("proposeBtn").disabled = !!d.busy;
 }
 
@@ -450,7 +455,7 @@ async function propose() {
   const again = draft.rows.length > 0;
   try {
     await send("PUT", `/api/sets/${draft.id}`, { name: $("name").value, minutes: Number($("minutes").value),
-      dial: Number($("dial").value) });
+      minutes_each: Number($("each").value), dial: Number($("dial").value) });
     const j = await send("POST", `/api/sets/${draft.id}/propose`, { again });
     lastJob = j.id;
     say("", "");
@@ -476,6 +481,7 @@ async function load(id, result) {
 
 $("name").onchange = () => change({ name: $("name").value });
 $("minutes").onchange = () => change({ minutes: Number($("minutes").value) });
+$("each").onchange = () => change({ minutes_each: Number($("each").value) });
 $("dial").oninput = dialWords;
 $("dial").onchange = () => change({ dial: Number($("dial").value) });
 $("search").oninput = searchSoon;

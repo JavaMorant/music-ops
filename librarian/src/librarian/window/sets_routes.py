@@ -34,6 +34,7 @@ class NewSet(BaseModel):
 class Inputs(BaseModel):
     name: str | None = None
     minutes: int | None = None
+    minutes_each: float | None = None  # checked in the route, so that a refusal is a sentence (S9)
     crowd: str | None = None
     genres: list[tuple[str, float]] | None = None
     must: list[str] | None = None
@@ -99,7 +100,7 @@ def install_sets(app: FastAPI, ctx) -> None:
                         "written": bool(d.written)} for d in store.all()],
             "problems": list(store.problems),
             "job": job.to_dict() if job and job.kind in ("propose-set", "write-set") else None,
-            "limits": {"minutes": [S.MIN_MINUTES, S.MAX_MINUTES], "must": MUST_MAX},
+            "limits": {"minutes": [S.MIN_MINUTES, S.MAX_MINUTES], "must": MUST_MAX, "each": list(S.MINUTES_EACH)},
         }
 
     @app.post("/api/sets")
@@ -155,6 +156,11 @@ def install_sets(app: FastAPI, ctx) -> None:
                     raise HTTPException(400, f"The length must be between {S.MIN_MINUTES} and {S.MAX_MINUTES} "
                                              "minutes.")
                 d.minutes = req.minutes
+            if req.minutes_each is not None:  # minutes of each track (after the first run, S9)
+                each = S.each_in_list(req.minutes_each)
+                if each is None:
+                    raise HTTPException(400, "The minutes of each track must be 1, 1.5, 2 or 3.")
+                d.minutes_each = each
             if req.crowd is not None:
                 if req.crowd not in S.CROWD_ARC:
                     raise HTTPException(400, "Choose one of the five crowds.")

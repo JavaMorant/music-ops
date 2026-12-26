@@ -21,6 +21,7 @@ from librarian import rb_db
 from librarian.paths import db_runs_dir
 from librarian.webapp.app import create_app
 from librarian.webapp.state import AppConfig
+from librarian.window import sets as S
 from librarian.window import settings as st
 from librarian.window import setwrite as W
 from librarian.window.routes import PLUG_IN, WindowContext
@@ -150,6 +151,97 @@ def test_inputs_are_checked_and_kept(tmp_path, lib, live):
     found = client.get("/api/sets/search", params={"q": "artist 17"}).json()["results"]
     assert [(r["id"], r["title"], r["problem"]) for r in found] == [("17", "Track 17", None)]
     assert client.get("/api/sets/search", params={"q": "  "}).json()["results"] == []
+
+
+def test_the_minutes_of_each_track_are_kept_as_he_chose_them(tmp_path, lib, live):
+    """Minutes of each track (after the first run, S9): one of the overview's list, kept with the set."""
+    home = tmp_path / "home"
+    client, ctx = _client(home, lib, live)
+    assert client.get("/api/sets").json()["limits"] == {"minutes": [15, 360], "must": 30, "each": [1, 1.5, 2, 3]}
+    d = client.post("/api/sets", json={"name": "Friday"}).json()
+    url = f"/api/sets/{d['id']}"
+    assert d["minutes_each"] == 3  # a new set starts at 3
+    for each in (1, 2, 3, 1.5):
+        assert client.put(url, json={"minutes_each": each}).json()["minutes_each"] == each
+    client2, ctx2 = _client(home, lib, live)  # the app started again
+    assert client2.get(url).json()["minutes_each"] == 1.5
+    assert client2.put(url, json={"minutes": 30}).json()["minutes_each"] == 1.5  # another input leaves it
+    _job(client2, ctx2, client2.post(f"{url}/propose", json={}))
+    v = client2.get(url).json()
+    assert len(v["rows"]) == 20 and v["minutes_each"] == 1.5
+    assert v["total"]["words"].startswith("20 tracks for 30 minutes: about 1.5 min of each as you mix. ")
+
+
+def test_minutes_of_each_track_that_are_not_in_the_list_are_refused(tmp_path, lib, live):
+    home = tmp_path / "home"
+    client, _ = _client(home, lib, live)
+    url = f"/api/sets/{client.post('/api/sets', json={'name': 'Friday'}).json()['id']}"
+    client.put(url, json={"minutes_each": 1.5})
+    for wrong in (4, 0, 2.5):
+        r = client.put(url, json={"minutes_each": wrong})
+        assert r.status_code == 400 and r.json()["detail"] == "The minutes of each track must be 1, 1.5, 2 or 3.", wrong
+        assert client.get(url).json()["minutes_each"] == 1.5
+    assert json.loads((st.support_dir(home) / "sets" / "Friday.json").read_text())["minutes_each"] == 1.5
+    sets = client.app.state.sets  # while the set is being proposed or written: refused like every input
+    sets.busy.add(url.rsplit("/", 1)[-1])
+    r = client.put(url, json={"minutes_each": 2})
+    assert r.status_code == 409 and r.json()["detail"] == S.BUSY
+    sets.busy.clear()
+    assert client.get(url).json()["minutes_each"] == 1.5
+
+
+def test_the_set_stays_as_it_is_until_he_proposes_again(tmp_path, lib, live):
+    """S9.5: a change of the minutes of each track moves nothing in the set on the page."""
+    client, ctx = _client(tmp_path / "home", lib, live)
+    v = _proposed(client, ctx, minutes=15, must=["4", "5", "6", "7", "8", "9"])  # one more than the 5 places
+    url = f"/api/sets/{v['id']}"
+    v = client.post(f"{url}/places/1/lock", json={"entry": v["rows"][1]["id"], "locked": True}).json()
+    assert len(v["rows"]) == 5 and v["total"]["words"].startswith("5 tracks for 15 minutes: about 3 min of each")
+    assert len(v["notes"]) == 1 and "did not fit" in v["notes"][0]
+    after = client.put(url, json={"minutes_each": 1}).json()
+    assert after["minutes_each"] == 1
+    assert {k: x for k, x in after.items() if k != "minutes_each"} == {
+        k: x for k, x in v.items() if k != "minutes_each"}  # the rows, the locks, the notes, the total, when
+    assert client.get(f"{url}/write").json()["enabled"]  # and it can still be written as it is
+    _job(client, ctx, client.post(f"{url}/propose", json={"again": True}))
+    now = client.get(url).json()
+    assert len(now["rows"]) == 15 and now["rows"][1]["id"] == v["rows"][1]["id"] and now["rows"][1]["locked"]
+    assert {"4", "5", "6", "7", "8", "9"} <= {r["id"] for r in now["rows"]} and now["notes"] == []
+    assert now["total"]["words"].startswith("15 tracks for 15 minutes: about 1 min of each as you mix. ")
+
+
+def _fifteen_then_five(client, ctx, lock_at: int, **inputs):
+    """A set of 15 tracks for 15 minutes with place ``lock_at`` locked, proposed again at 3 minutes each."""
+    v = _proposed(client, ctx, minutes=15, minutes_each=1, **inputs)
+    assert len(v["rows"]) == 15
+    url, row = f"/api/sets/{v['id']}", v["rows"][lock_at - 1]
+    client.post(f"{url}/places/{lock_at - 1}/lock", json={"entry": row["id"], "locked": True})
+    client.put(url, json={"minutes_each": 3})
+    _job(client, ctx, client.post(f"{url}/propose", json={"again": True}))
+    return row, client.get(url).json()
+
+
+def test_a_lock_past_the_last_place_is_named_with_the_number_of_places(tmp_path, lib, live):
+    client, ctx = _client(tmp_path / "home", lib, live)
+    row, v = _fifteen_then_five(client, ctx, 9, crowd="closing")
+    assert len(v["rows"]) == 5 and row["id"] not in [r["id"] for r in v["rows"]]
+    assert v["notes"] == [f"Locked track {row['artist']} – {row['title']} did not fit in a set of 5 tracks, "
+                          "so it is out."]
+
+
+def test_a_dropped_lock_that_is_chosen_again_for_another_place_is_not_said_to_be_out(tmp_path, lib, live):
+    """With few tracks the search can choose it again, unlocked, for a place in the new set: then it is not out."""
+    client, ctx = _client(tmp_path / "home", lib, live)
+    row, v = _fifteen_then_five(client, ctx, 9, crowd="peak")
+    now = {r["id"]: r for r in v["rows"]}
+    assert len(now) == 5 and row["id"] in now and not now[row["id"]]["locked"] and v["notes"] == []
+
+
+def test_a_locked_must_play_that_is_in_the_new_set_is_not_said_to_be_out(tmp_path, lib, live):
+    client, ctx = _client(tmp_path / "home", lib, live)
+    row, v = _fifteen_then_five(client, ctx, 8, must=["4"])
+    assert row["id"] == "4" and row["must"]  # the must-play stood at place 8 of 15, past the last place of 5
+    assert len(v["rows"]) == 5 and "4" in [r["id"] for r in v["rows"]] and v["notes"] == []
 
 
 def test_lock_swap_remove_and_propose_again(tmp_path, lib, live):
@@ -452,6 +544,28 @@ def test_the_nav_opens_the_sets_page_in_plain_words(tmp_path, lib):
     for word in FORBIDDEN:
         assert not re.search(rf"\b{word}\b", page, re.I), word
     assert "innerHTML = `" not in page or "esc(" in page
+
+
+def test_the_page_has_the_minutes_of_each_track_beside_the_length(tmp_path, lib):
+    """Minutes of each track (after the first run, S9): the list, its options, both sends and the new sentence."""
+    client, _ = _client(tmp_path / "home", lib, None)
+    page = client.get("/sets.html").text
+    row = page[page.index('<label for="minutes">Length</label>'):page.index("<label>Crowd</label>")]
+    assert re.sub(r"\s+", " ", re.sub(r"<select[^>]*></select>", "[list]", re.sub(r"<input[^>]*>", "[number]", row))
+                  ).endswith('<div class="row">[number] <span class="muted">minutes, about</span> [list] '
+                             '<span class="muted">min of each track</span></div> ')
+    assert '<select id="each" aria-label="Minutes of each track"></select>' in row  # its options come from the limits
+    inputs = page[page.index("function inputs()"):page.index("function dialWords()")]
+    assert "over.limits.each.map(" in inputs and '$("each").value = d.minutes_each;' in inputs
+    assert '$("each").onchange = () => change({ minutes_each: Number($("each").value) });' in page  # by itself
+    propose = page[page.index("async function propose()"):page.index("// --- loading")]
+    sent = propose[propose.index('send("PUT"'):propose.index('send("POST"')]
+    for field in ('name: $("name").value', 'minutes: Number($("minutes").value)', 'dial: Number($("dial").value)',
+                  'minutes_each: Number($("each").value)'):
+        assert field in sent, field
+    assert ('$("proposeNote").textContent = d.rows.length\n'
+            '    ? "The set below stays as it is until you propose again. Locked tracks stay where they are; the others '
+            'change. Tracks you removed stay out." : "";') in inputs
 
 
 def test_the_api_says_none_of_the_engines_words(tmp_path, lib, live):

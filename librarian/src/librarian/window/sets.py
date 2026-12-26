@@ -1,11 +1,11 @@
 """The Sets page: what he gives, the proposal, changing it, and the drafts (rulings S3 to S6, S8).
 
-A draft holds what he gave (a name, a length, the crowd, his genres in order with a
-share each, must-plays by entry ID, one dial from favourites to fresh) and the
-proposal (the places in order, each an entry ID, locked or not). It is kept in
-memory and as a small file under Application Support (``sets/<name>.json``), so a
-restart loses nothing; it is only the app's own note, and nothing in Rekordbox or
-the library changes because of it (S6).
+A draft holds what he gave (a name, a length, the minutes of each track, the crowd,
+his genres in order with a share each, must-plays by entry ID, one dial from
+favourites to fresh) and the proposal (the places in order, each an entry ID, locked
+or not). It is kept in memory and as a small file under Application Support
+(``sets/<name>.json``), so a restart loses nothing; it is only the app's own note, and
+nothing in Rekordbox or the library changes because of it (S6).
 
 Proposing runs the existing engine (``setplan.search``) over the pool of
 ``setpool`` as a job with progress that can be cancelled (S8). Locks and must-plays
@@ -42,6 +42,10 @@ CROWD_HELP = {"warmup": "starts low and stays easy", "build": "starts low and cl
               "peak": "up fast and kept high", "closing": "starts high and winds down",
               "twopeaks": "up, a breather in the middle, up again"}
 MIN_MINUTES, MAX_MINUTES = 15, 360
+# Minutes of each track (after the first run, S9): the values he can choose, and where a new set starts.
+# A saved set without one of these values is read as 3, whatever a new set starts at (Draft.from_dict).
+MINUTES_EACH = (1, 1.5, 2, 3)
+NEW_SET_EACH = 3
 BEAM = 4
 SWAP_CHOICES = 5
 NAME_MAX = 80
@@ -60,11 +64,17 @@ class SetError(Exception):
 
 
 # --- the draft ----------------------------------------------------------------------------------
+def each_in_list(value) -> float | None:
+    """The value of ``MINUTES_EACH`` that ``value`` is (S9), or None when it is none of them."""
+    return next((m for m in MINUTES_EACH if type(value) in (int, float) and value == m), None)
+
+
 @dataclass
 class Draft:
     id: str
     name: str
     minutes: int = 60
+    minutes_each: float = 3                         # minutes of each track (after the first run, S9)
     crowd: str = "peak"
     genres: list = field(default_factory=list)      # [[genre name, share in per cent], ...] in his order
     must: list = field(default_factory=list)        # must-play entry IDs
@@ -88,6 +98,7 @@ class Draft:
     @classmethod
     def from_dict(cls, d: dict) -> Draft:
         known = {k: v for k, v in d.items() if k in cls.__dataclass_fields__}
+        known["minutes_each"] = each_in_list(d.get("minutes_each")) or 3  # S9: not there, or not in the list
         return cls(**known)
 
 
@@ -157,7 +168,7 @@ class SetStore:
             pick, n = base, 2
             while self.name_taken(pick):
                 pick, n = f"{base} ({n})", n + 1
-            d = Draft(id=uuid4().hex[:10], name=pick)
+            d = Draft(id=uuid4().hex[:10], name=pick, minutes_each=NEW_SET_EACH)
             self.drafts[d.id] = d
             self.save(d)
             return d
@@ -282,8 +293,9 @@ def track_words(c) -> str:
 def spec_of(d: Draft) -> GigSpec:
     total = sum(max(0.0, float(s)) for _g, s in d.genres) or 0.0
     journey = [(g, float(s) / total) for g, s in d.genres if float(s) > 0] if total else []
-    return GigSpec(minutes=int(d.minutes), journey=journey, arc=CROWD_ARC.get(d.crowd, "peak"),
-                   freshness=max(0, min(100, int(d.dial))) / 100.0, seed=d.seed or None)
+    return GigSpec(minutes=int(d.minutes), tracks_per_hour=int(60 / d.minutes_each), journey=journey,
+                   arc=CROWD_ARC.get(d.crowd, "peak"), freshness=max(0, min(100, int(d.dial))) / 100.0,
+                   seed=d.seed or None)
 
 
 def _title_of(pool: SP.Pool, pf, entry_id: str) -> str:
@@ -339,12 +351,14 @@ def propose(d: Draft, pool: SP.Pool, *, again: bool, step=None, pf=None) -> dict
         why = pool.must_missing.get(str(m))
         if why:
             notes.append(f"Must-play {_title_of(pool, pf, m)} cannot be in a set: {SP.reason_words(why, n=1)}.")
+    placed = {p["id"] for p in d.places}
     for u in plan.unmatched:
         c = pool.candidate(u)
         if c is None:
             continue
         if c.entry_id in pinned.values():
-            notes.append(f"Locked track {track_words(c)} did not fit in a set this long, so it is out.")
+            if c.entry_id not in placed:  # S9: a locked must-play can be in the set all the same
+                notes.append(f"Locked track {track_words(c)} did not fit in a set of {n} tracks, so it is out.")
         else:
             notes.append(f"Must-play {track_words(c)} did not fit: there are more must-plays and locked tracks "
                          "than places.")
@@ -388,7 +402,8 @@ def view(d: Draft, pool: SP.Pool | None, *, pf=None, problem: str | None = None)
                      "why": follow_words(prev, c, pool.follows), "problem": None})
         prev = c
     n = len(rows)
-    out = {"id": d.id, "name": d.name, "minutes": d.minutes, "crowd": d.crowd, "genres": d.genres,
+    out = {"id": d.id, "name": d.name, "minutes": d.minutes, "minutes_each": d.minutes_each,
+           "crowd": d.crowd, "genres": d.genres,
            "must": [{"id": m, "title": _title_of(pool, pf, m) if pool is not None else m} for m in d.must],
            "dial": d.dial, "rows": rows, "notes": list(d.notes), "proposed": d.proposed, "written": d.written,
            "removed": len(d.removed), "problem": problem}
