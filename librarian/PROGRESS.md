@@ -2,6 +2,27 @@
 
 Newest first. Times come from the clock.
 
+## Sat 26 Dec 2026 14:45: T1 and A1 are final after two skeptics' read; the builder is running
+
+- The read (run `wf_491dd1c1-e69`, 14:23 to 14:41, two Opus skeptics one after the other; reports in
+  `~/dev/librarian-build/out/polish1/skeptic-facts.json` and `skeptic-eyes.json`; the lead read every shell
+  command of both against the hard rules: clean, nothing left listening, the branch untouched). It changed the
+  draft in ways the lead had missed: choosing a genre already ticks a New track, so "then tick" was a wrong
+  step; a row with a best guess shows the guess in its list and choosing the genre already shown sends
+  nothing, so the answer names the Use button; a greyed box and an empty box that can be ticked have the same
+  fill today, so the greyed box is dimmed; the sentence sits beside the box, not five columns away; no
+  `showPicker`, no timer, no Enter. For A1: the tail quotes the folder's own name on disk ("Librarian holding",
+  "_quarantine"), one form for one entry or many.
+- The rig: `~/dev/librarian-build/work/polish1/rig/` (made-up world, the app on port 8795 behind the guard, a
+  headless Chrome of its own); 12 "before" pictures in `work/polish1/shots/before/`, the ruled look drawn by a
+  mock in `shots/experiment/` (06, 08).
+- Rulings: `window-rulings.md`, last section, T1 (8 points) and A1 (7 points) FINAL at 14:41; S9 a draft.
+- Running since 14:44: workflow `wf_def38a84-0f7`: one Opus builder (two commits on `feat/librarian-window`,
+  the suite green at each, the driven run's "after" pictures), then one independent Opus check (the diff, the
+  suite once, the page driven in the rig), one fix round at most.
+- ETA: built and checked about 15:45. Then the lead's own suite, the pictures to him, and S9 (a skeptic of the
+  draft, a builder, a check): about 17:30. The icon is switched only on his word.
+
 ## Sat 26 Dec 2026 14:22: the after-run build has begun (his tick-box request first); agents one at a time
 
 - Rulings drafted in `~/dev/librarian-build/notes/window-rulings.md`, last section "After the first run": **T1**
