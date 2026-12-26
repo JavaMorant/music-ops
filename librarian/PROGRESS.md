@@ -2,6 +2,27 @@
 
 Newest first. Times come from the clock.
 
+## Sat 26 Dec 2026 15:30: S9 is final after a skeptic's read; its builder is running
+
+- The read (run `wf_b822b3f5-c71`, 15:19 to 15:27, one Opus skeptic, read-only; report
+  `~/dev/librarian-build/out/polish1/skeptic-s9.json`; its commands read against the hard rules: clean). The
+  formula, the default and the old-draft claim of the lead's draft held; four things changed: (1) after a
+  change of the new value nothing on the page would move, so the words beside "Propose again" now say that the
+  set stays until he proposes again; (2) the page's Propose sends the inputs again and must send this one too;
+  (3) the page reads no limits today, so the list's options are drawn from them; (4) the lock note "did not fit
+  in a set this long" would be false when the length did not change (and is false today for a locked must-play
+  that is in the set): new words, and no note for a track that is in. The values are 1, 1.5, 2 and 3 (4 and 5
+  left out: nobody asked, and only they make a set shorter than today's). Measured on a made-up pool of 8,450
+  tracks on the busy Mac: 120 places (today's longest set) 15.5 s, 360 places 44.9 s: no cap.
+- Ruling S9 FINAL at 15:28 (`window-rulings.md`, last section, 11 points). One question is his: whether a new
+  set should start at 3 (as built: today's set) or at 1.5 or 2.
+- Running since 15:29: workflow `wf_f31295b7-06b`: one Opus builder (one commit, the suite green, a new world in
+  the rig that can propose sets, the driven pictures), then one independent Opus check, one fix round at most.
+- The Mac is very busy (load 13 to 23; the other session's suites and system jobs), memory 44% free; agents
+  one at a time; the memory watch and the battery watch run.
+- ETA: S9 built and checked about 16:30 (slower than T1: the machine is busy); the whole-branch review after
+  it; then his word for the switch.
+
 ## Sat 26 Dec 2026 15:20: T1 and A1 are BUILT and CHECKED (pass, no must-fix); pictures to him; S9's read is running
 
 - The build (run `wf_def38a84-0f7`, 14:44 to 15:14): one Opus builder, two commits on
