@@ -5,6 +5,16 @@ START HERE: read `librarian/PROGRESS.md` (newest first), then this file, then th
 `~/Skye/00-Inbox/grill-dj-librarian-app-2026-12-17.md`. Written Sat 19 Dec 2026 19:23; updated Mon 21 Dec 2026
 23:02 and Sat 26 Dec 2026 14:12 (the first run has passed; the sheet now matters for its part A only).
 
+**Sat 26 Dec 2026 21:50: THE DAY ENDS HERE. His app (the Dock icon, the pinned checkout `~/dev/librarian-app`) runs tag
+`librarian-2026-12-26-2` (5f07c45), switched on his word; the suite there: 1362 passed, 3 skipped, 1 xfailed.**
+It holds the code the first run passed plus T1, A1, S9 (a new set starts at 2 minutes of each track, his
+answer), the four small rulings of 19 Dec and S8. Nothing of ours is running. **What is left:** (1) with him,
+when he wants: the sheet's part A (the first real batches of his Downloads), by
+`~/dev/librarian-build/out/first-run/part-a-addendum-2026-12-26.md`; on this pin B.1's commit is the new tag's;
+the genre question is settled (the library's genre wins, his answer); (2) without him: the polish list
+(`~/dev/librarian-build/notes/polish-list.md`). The ways back are in `PROGRESS.md` (the top block). The
+paragraphs below are the day's history, newest first.
+
 **26 Dec 14:12: THE SUPERVISED FIRST RUN HAS PASSED (part 1 at 07:50, part 2 at 14:11). THE LATCH IS ON FOR
 GOOD** (`first_run_passed: true`): the app at the pinned checkout (`~/dev/librarian-app`, tag
 `librarian-first-run`) is his to use on his real library; nobody sets the latch back. In effect on his library:

@@ -2,6 +2,27 @@
 
 Newest first. Times come from the clock.
 
+## Sat 26 Dec 2026 21:50: HIS APP RUNS `librarian-2026-12-26-2`; everything he asked on 23 and 26 Dec is in it; part A is what is left
+
+- The second switch, on his word ("Switch now", a dialog, about 21:44), Librarian and Rekordbox closed, on mains,
+  the SSD in: the pinned checkout went from e8aa8f84 to 5f07c456649804fa4090a1770de05ef8eb48b485 in place,
+  status clean, the same 48 package versions. **The suite in the pinned checkout through `bin/lpy-app`: 1362
+  passed, 3 skipped, 1 xfailed** (21:44 to 21:49). He was told he can open the app.
+- **What his app holds now, beyond the code the first run passed:** T1 (New music: the greyed tick box answers a
+  click and says what to do, and is dimmed), A1 (the advice about spare entries says which rows), S9 (Sets: the
+  minutes of each track, 1, 1.5, 2 or 3; a new set starts at 2 by his answer; his sets saved before stay at 3),
+  the four small rulings of 19 Dec and S8. Every piece: rules read by skeptics first, one Opus builder, one
+  independent Opus check with a pass, no fix round; the lead's suite on each merge and in the pinned checkout.
+- The ways back, each in place and in seconds, Librarian quit (`work/first-run-session/switch-pin.sh`):
+  `librarian-2026-12-26 e8aa8f84572662a8381d82605ce509c7016ff797` (new sets start at 3), or
+  `librarian-first-run d120ad0e17c57d66665d21eb9d07f2e01e48d6a8` (the code of the first run).
+- His decisions of the day: "Copy music back"; "Go" for the first real change; "Carry on with part 2"; "Switch
+  now" twice; a new set starts at "2 minutes"; on a clearing the "Library's genre" wins.
+- **Left:** with him, when he wants (about 30 minutes at the Mac, mains, the SSD in): part A, the first real
+  batches of his Downloads, by the sheet as amended in
+  `~/dev/librarian-build/out/first-run/part-a-addendum-2026-12-26.md` (on this pin the sheet's B.1 expects the
+  new tag's commit). Without him: the polish list. Nothing of ours is running; no watch, no agent, no rig.
+
 ## Sat 26 Dec 2026 21:42: "a new set starts at 2" is built, checked, merged and tagged; the second switch waits for his word
 
 - Run `wf_cff3b1ed-4d8` (21:21 to 21:35): one Opus builder, commit ada8834 on `feat/librarian-window`: in the
