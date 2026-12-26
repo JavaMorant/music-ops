@@ -2,6 +2,25 @@
 
 Newest first. Times come from the clock.
 
+## Sat 26 Dec 2026 21:20: HIS APP IS SWITCHED to `librarian-2026-12-26`; his three answers; one small follow-up to build
+
+- At 16:07 the lead put three questions to him in a dialog; his answers came at about 21:13: **"Switch now"**;
+  a new set starts at **"2 minutes"**; on a clearing the **"Library's genre"** wins (ruling L1/L2 stands; settled
+  for part A).
+- The switch, 21:14, Librarian and Rekordbox closed, on mains, the SSD in:
+  `switch-pin.sh librarian-2026-12-26 e8aa8f84572662a8381d82605ce509c7016ff797`: the pinned checkout went from
+  d120ad0e to e8aa8f84 in place, status clean, the same 48 package versions. **The suite in the pinned checkout
+  through `bin/lpy-app`: 1358 passed, 3 skipped, 1 xfailed** (21:14 to 21:19). The icon's script is unchanged
+  (the same folder and venv), so `app-bundle` was not run (it refuses while an icon is there). The way back:
+  the same script with `librarian-first-run d120ad0e17c57d66665d21eb9d07f2e01e48d6a8`.
+- So his app now has: T1 (the greyed tick box answers), A1 (the spare-entry advice names the rows), S9 (minutes
+  of each track; new sets still start at 3 in this version), the four small rulings of 19 Dec and S8. He was
+  told to open it and to reload the page once if it looks unchanged.
+- To build now (ruling "S9.1 amended", `window-rulings.md`, end of the last section): a new set starts at 2
+  (`NEW_SET_EACH`), his sets saved before stay at 3. One Opus builder, one independent check, then a merge, a
+  tag and a second switch in place (Librarian closed for about six minutes, on his word).
+- Still with him: part A (the first real batches of his Downloads), by the amended sheet.
+
 ## Sat 26 Dec 2026 16:05: EVERYTHING ASKED IS BUILT, CHECKED, MERGED AND TAGGED; only the switch of his icon waits for his word
 
 - S9 (the minutes of each track on Sets: 1, 1.5, 2 or 3): run `wf_f31295b7-06b`, 15:29 to 15:58: one Opus

@@ -11,7 +11,14 @@ GOOD** (`first_run_passed: true`): the app at the pinned checkout (`~/dev/librar
 one copy cleared for good (RUN4 `20261226-140302-998b3b`; its spare entry removed in Rekordbox); the three other
 runs of the day are undone. The whole record is in `PROGRESS.md` (the blocks of 26 Dec) and in
 `~/librarian-first-run/` (notes, safety copies, check outputs, screenshots; track names live there only).
-What is next, in this order (state of 26 Dec 16:05):
+**Sat 26 Dec 2026 21:20: HIS APP IS SWITCHED.** On his word ("Switch now", about 21:13) the pinned checkout was moved in place
+to tag `librarian-2026-12-26` (e8aa8f8); the suite there: 1358 passed, 3 skipped, 1 xfailed. His other two
+answers: a new set starts at 2 minutes of each track (to build: `NEW_SET_EACH`, ruling "S9.1 amended"; then a
+merge, a tag and a second switch in place, on his word, Librarian closed); on a clearing the library's genre
+wins (L1/L2 stands). Items 1 and 2 below are therefore done but for that follow-up; item 3 (part A) is next
+with him.
+
+What was next, in this order (state of 26 Dec 16:05):
 1. **The switch of his icon, on his word only.** Everything he asked is built, independently checked, merged
    into `main` (e8aa8f8) and tagged **`librarian-2026-12-26`** (the lead's suite on the merge: 1358 passed, 3
    skipped, 1 xfailed): T1 (New music: the greyed tick box answers a click and says what to do), A1 (the advice
