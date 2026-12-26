@@ -2,6 +2,36 @@
 
 Newest first. Times come from the clock.
 
+## Sat 26 Dec 2026 16:05: EVERYTHING ASKED IS BUILT, CHECKED, MERGED AND TAGGED; only the switch of his icon waits for his word
+
+- S9 (the minutes of each track on Sets: 1, 1.5, 2 or 3): run `wf_f31295b7-06b`, 15:29 to 15:58: one Opus
+  builder, one commit 8f52590; the independent Opus check: **pass**, no must-fix, no should-fix, two nits from
+  how locks behaved before (polish list). At 3 every set is today's set (the check compared 1,344 proposals,
+  29,016 places, between the old and the new code: identical but for the ruled lock note). The lead read the
+  diff (three source files, 57 lines) and both agents' commands against the hard rules (clean).
+- The lead's whole-branch read (`window-rulings.md`, end of the last section): between the code the first run
+  passed (10cb7d1) and the tip only `librarian/src` and `librarian/tests` differ, no dependency; in `engine.py`
+  only the run's last record is wrapped to carry the run's id when the disk fails at that instant; nothing
+  changes how a file is moved or how Rekordbox's library is written when a run goes through.
+- **Merged into `main`: e8aa8f8** (the five commits built ahead, T1, A1, S9). **The lead's suite on the merge:
+  1358 passed, 3 skipped, 1 xfailed** (16:00 to 16:05, the SSD in). **Tag `librarian-2026-12-26`** at
+  e8aa8f84572662a8381d82605ce509c7016ff797. `main`, the branch and the tag are pushed.
+- For him: `~/dev/librarian-build/work/polish1/before-after.html` (seven sections, made-up tracks).
+- **NOT DONE, ON HIS WORD ONLY: the switch.** His icon still runs the pinned checkout at `librarian-first-run`
+  (d120ad0), the code the first run passed. The switch, with Librarian quit:
+  `sh ~/dev/librarian-build/work/first-run-session/switch-pin.sh librarian-2026-12-26 e8aa8f84572662a8381d82605ce509c7016ff797`
+  (in place: the same folder and venv; it refuses while port 8791 listens, checks the tag's commit and the
+  packages); then the suite in the pinned checkout through `bin/lpy-app` (expect 1358 passed, 3 skipped, 1
+  xfailed); then `~/dev/librarian-app/librarian/.venv/bin/librarian app-bundle` (the icon written again; it
+  names the folder and its commit); then he opens the app and reloads the page once. Going back: the same
+  script with `librarian-first-run d120ad0e17c57d66665d21eb9d07f2e01e48d6a8`.
+- Open with him: the go for the switch; whether a new set starts at 3 (as built) or at 1, 1.5 or 2; whether a
+  clearing keeps giving the library copy's genre (ruling L1/L2) or keeps his own; part A (the real batches) by
+  the sheet as amended in `out/first-run/part-a-addendum-2026-12-26.md`.
+- The day's agent runs: `wf_491dd1c1-e69` (two skeptics, T1 and A1), `wf_def38a84-0f7` (build and check, T1
+  and A1), `wf_b822b3f5-c71` (skeptic, S9), `wf_f31295b7-06b` (build and check, S9): seven Opus agents, one at a
+  time, no fix round needed.
+
 ## Sat 26 Dec 2026 15:30: S9 is final after a skeptic's read; its builder is running
 
 - The read (run `wf_b822b3f5-c71`, 15:19 to 15:27, one Opus skeptic, read-only; report

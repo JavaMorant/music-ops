@@ -11,20 +11,28 @@ GOOD** (`first_run_passed: true`): the app at the pinned checkout (`~/dev/librar
 one copy cleared for good (RUN4 `20261226-140302-998b3b`; its spare entry removed in Rekordbox); the three other
 runs of the day are undone. The whole record is in `PROGRESS.md` (the blocks of 26 Dec) and in
 `~/librarian-first-run/` (notes, safety copies, check outputs, screenshots; track names live there only).
-What is next, in this order:
-1. His request of 26 Dec and the polish list (`~/dev/librarian-build/notes/polish-list.md`, section "From the
-   first run with him"): the New music tick box that will not tick until a genre is chosen must say so in the
-   row; minutes per track on Sets. Built by agents behind the guard on `feat/librarian-window`, one builder and
-   one reviewer, a screenshot before and after.
-2. "After the first run", step 1 below: the merge, the lead's suite, a new tag, a new pinned checkout, the icon
-   written again. **Until the new pin is made and checked, the icon runs the code the first run passed; do not
-   change `~/dev/librarian-app` under him while he may be using the app.**
+What is next, in this order (state of 26 Dec 16:05):
+1. **The switch of his icon, on his word only.** Everything he asked is built, independently checked, merged
+   into `main` (e8aa8f8) and tagged **`librarian-2026-12-26`** (the lead's suite on the merge: 1358 passed, 3
+   skipped, 1 xfailed): T1 (New music: the greyed tick box answers a click and says what to do), A1 (the advice
+   about spare entries says which rows), S9 (Sets: the minutes of each track, 1, 1.5, 2 or 3), with the four
+   small rulings of 19 Dec and S8 that were built ahead. **His icon still runs the pinned checkout at
+   `librarian-first-run`**, the code the first run passed. With Librarian quit:
+   `sh ~/dev/librarian-build/work/first-run-session/switch-pin.sh librarian-2026-12-26 e8aa8f84572662a8381d82605ce509c7016ff797`,
+   then the suite there through `bin/lpy-app`, then `app-bundle` from the pinned venv, then he opens the app
+   and reloads the page once (`PROGRESS.md`, 26 Dec 16:05, has the steps and the way back). Never change
+   `~/dev/librarian-app` while he may be using the app. He has the before and after pictures:
+   `~/dev/librarian-build/work/polish1/before-after.html`.
+2. His answers still open: whether a new set starts at 3 minutes of each track (as built) or at 1, 1.5 or 2
+   (one value, `NEW_SET_EACH` in `window/sets.py`); whether a clearing keeps giving the entry the library copy's
+   genre (ruling L1/L2) or keeps his own.
 3. With him, when he wants (about 30 minutes): the sheet's part A, the first real batches of his Downloads (ten,
    fifty, the rest, then filing the new tracks). Two things to settle with him BEFORE a large batch: (a) the
    advice "File > Display All Missing Files, then Delete" is not safe as worded for his library, whose missing
    list holds 68 other tracks (his own productions): after a batch of N clearings he would have to pick N rows
-   among 68 + N; (b) a clearing gives the entry he uses the library copy's genre (ruling L1/L2), so a genre he
-   gave the Downloads entry himself is dropped, as he saw on the test pair.
+   among 68 + N (the new pin's sentence says which rows; the old pin's does not); (b) the genre, above.
+4. The polish list (`~/dev/librarian-build/notes/polish-list.md`): the nits of today's three checks and what
+   the first run itself showed.
 The run's answers and what did not go by the sheet are in
 `~/dev/librarian-build/out/first-run/first-run-result-2026-12-26.md`; **part A is run by the sheet as amended in
 `part-a-addendum-2026-12-26.md` (same folder)**: the "before" of a batch from a copy, the lead's own read after
