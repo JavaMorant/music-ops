@@ -119,3 +119,73 @@ def test_the_sets_page_says_a_write_once():
     assert "result.headline" in banner and "ws.words" not in banner and "${undoBtn}" in banner
     assert "ws.words" in rest and "${undoBtn}" in rest
     assert not re.search(r"\b(const|let|var)\s+undo\b", fn)  # the page's undo() must stay callable from here
+
+
+# --- T1 (after the first run, 26 Dec 2026): the greyed box of a track with no genre answers a click -------
+NEEDS = "This track needs a genre before it can be ticked."
+
+
+def _between(page: str, start: str, end: str) -> str:
+    body = page[page.index(start):]
+    return body[:body.index(end)]
+
+
+def test_new_music_says_choose_a_genre_and_nowhere_pick():
+    page = _page("newmusic.html")
+    assert "Pick a genre" not in page and "pick a genre" not in page
+    assert 'new: "choosing a genre ticks the track; ticked tracks are filed into the genre shown",' in page
+    assert 'possible: "not ticked: check them against the copy you have",' in page  # as before
+    # when the cell says it does not change: a track with nowhere to go yet
+    assert "if (!r.dest) return '<span class=\"muted\">Choose a genre first</span>';" in page
+    # the note of New tracks, and no other, is in the muted colour
+    assert '<span class="note${g.id === "new" ? " muted" : ""}">${esc(NOTES[g.id])}</span>' in page
+    assert ".group h2 .note.muted { color:var(--dim); }" in _page("window.css")
+
+
+def test_the_greyed_box_takes_a_click_and_never_carries_a_tick():
+    page = _page("newmusic.html")
+    assert f'const NEEDS_GENRE = "{NEEDS}";' in page
+    box = _between(page, "function tickBox(r)", "\n}")
+    with_genre, no_list, greyed = [x for x in box.splitlines() if "<input" in x]
+    # a row with a genre: the markup of before, to the character
+    assert with_genre == ('  if (r.genre) return `<input type="checkbox" data-tick="${esc(r.id)}" '
+                          '${r.ticked ? "checked" : ""} >`;')
+    # no genres to choose from: natively disabled, as before, with the new words
+    assert no_list == ('  if (!(page.scan.genres.names || []).length) return '
+                       '`<input type="checkbox" disabled title="${NEEDS_GENRE}">`;')
+    # else: the same checkbox, reachable, marked as disabled, never ticked, never wired to a tick
+    assert greyed == ('  return `<input type="checkbox" data-needs="${esc(r.id)}" aria-disabled="true" '
+                      'title="${NEEDS_GENRE}" aria-label="${NEEDS_GENRE}">`;')
+    assert "<td>${r.tickable ? tickBox(r) : \"\"}</td>" in _between(page, "function trackTable(", "\n}")
+
+
+def test_the_greyed_box_answers_with_one_of_four_sentences_and_sends_nothing():
+    page = _page("newmusic.html")
+    says = _between(page, "function genreFirst(r)", "\n}")
+    for words in ('"Choose a genre first: the box then ticks itself."',
+                  "`Press Use for ${r.guess}, or choose another genre: the box then ticks itself.`",
+                  '"Choose a genre first: then you can tick the box."',
+                  "`Press Use for ${r.guess}, or choose another genre: then you can tick the box.`"):
+        assert says.count(words) == 1, words
+    ask = _between(page, "function askGenre(box)", "\n}")
+    assert '<div class="reason warm" id="genreFirst">${esc(genreFirst(r))}</div>' in ask  # the genre as text
+    assert "box.closest(\"tr\").cells[1].insertAdjacentHTML(\"beforeend\"" in ask  # the Track cell's last line
+    assert '$("genreFirst").remove()' in ask and 'el.classList.remove("asked")' in ask  # one answer at a time
+    assert 'list.classList.add("asked");' in ask and "list.focus({ preventScroll: true });" in ask
+    assert '$("genreFirst").scrollIntoView({ block: "nearest" });' in ask and "smooth" not in ask
+    wired = [x for x in page.splitlines() if "[data-needs]" in x]
+    assert wired == ['  document.querySelectorAll("[data-needs]").forEach((el) => { el.onclick = (e) => '
+                     "{ e.preventDefault(); askGenre(el); }; });"]
+    for no in ("post(", "api(", "fetch(", "tick(", "setTimeout", "showPicker", "groups()"):
+        assert no not in ask and no not in says, no
+
+
+def test_the_greyed_box_is_dimmed_and_its_list_is_outlined_in_amber():
+    """Plain rules on an attribute and a class: the stylesheet switches animations off for
+    reduced motion, so neither may be one."""
+    css = _page("window.css")
+    dimmed = re.search(r"input\[aria-disabled=true\] \{([^}]*)\}", css).group(1)
+    assert dimmed.strip() == "opacity:.4;" and "button:disabled { opacity:.4;" in css
+    outline = re.search(r"select\.asked \{([^}]*)\}", css).group(1)
+    assert "outline:2px solid var(--warm);" in outline
+    assert "animation" not in outline and "transition" not in outline

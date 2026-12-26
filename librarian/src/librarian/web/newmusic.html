@@ -102,7 +102,7 @@ function countsLine(scan) {
 
 // --- the groups --------------------------------------------------------------------------------
 const NOTES = {
-  new: "ticked tracks are filed into the genre shown",
+  new: "choosing a genre ticks the track; ticked tracks are filed into the genre shown",
   possible: "not ticked: check them against the copy you have",
   have: "not filed again; tick the ones to clear from your Downloads into the holding folder (never deleted)",
   samples: "left alone",
@@ -122,7 +122,7 @@ function genreControl(r) {
 }
 
 function destCell(r) {
-  if (!r.dest) return '<span class="faint">Pick a genre first</span>';
+  if (!r.dest) return '<span class="muted">Choose a genre first</span>';
   return `<div class="dest"><span class="folder">${esc(r.dest_folder)}/</span>${esc(r.dest_name)}</div>`;
 }
 
@@ -136,12 +136,22 @@ function nameCell(r) {
   return `<div>${esc(r.name)}</div>${tags}${extra.join("")}`;
 }
 
+// The tick box of a track. One with no genre cannot be ticked yet (T1): its box is greyed but
+// not natively disabled, so that a click, Tab and Space reach it and it can say what to do; it
+// has no data-tick, so a tick is never sent for it. With no genres to choose from it stays disabled.
+const NEEDS_GENRE = "This track needs a genre before it can be ticked.";
+function tickBox(r) {
+  if (r.genre) return `<input type="checkbox" data-tick="${esc(r.id)}" ${r.ticked ? "checked" : ""} >`;
+  if (!(page.scan.genres.names || []).length) return `<input type="checkbox" disabled title="${NEEDS_GENRE}">`;
+  return `<input type="checkbox" data-needs="${esc(r.id)}" aria-disabled="true" title="${NEEDS_GENRE}" aria-label="${NEEDS_GENRE}">`;
+}
+
 function trackTable(rows, withGenre) {
   return `<table><thead><tr>
       <th style="width:34px"></th><th>Track</th><th style="width:62px">Length</th><th style="width:62px">Format</th>
       <th style="width:150px">Where it is</th>${withGenre ? '<th style="width:215px">Genre</th><th style="width:220px">Goes to</th>' : ""}
     </tr></thead><tbody>${rows.map((r) => `<tr>
-      <td>${r.tickable ? `<input type="checkbox" data-tick="${esc(r.id)}" ${r.ticked ? "checked" : ""} ${r.genre ? "" : "disabled title=\"Pick a genre first\""}>` : ""}</td>
+      <td>${r.tickable ? tickBox(r) : ""}</td>
       <td>${nameCell(r)}</td><td>${mins(r.length_s)}</td><td>${esc(r.format)}</td><td class="muted">${esc(r.where)}</td>
       ${withGenre ? `<td>${genreControl(r)}</td><td>${destCell(r)}</td>` : ""}
     </tr>`).join("")}</tbody></table>`;
@@ -184,7 +194,7 @@ function groups() {
   if (!scan) { $("groups").innerHTML = ""; $("bar").hidden = true; return; }
   const html = scan.groups.map((g) => {
     if (!g.rows.length) return "";
-    const head = `<h2>${esc(g.title)} <span class="n">${g.rows.length}</span><span class="note">${esc(NOTES[g.id])}</span></h2>`;
+    const head = `<h2>${esc(g.title)} <span class="n">${g.rows.length}</span><span class="note${g.id === "new" ? " muted" : ""}">${esc(NOTES[g.id])}</span></h2>`;
     const body = g.id === "new" || g.id === "possible" ? trackTable(g.rows, true)
       : g.id === "have" ? haveTable(g.rows) : reasonTable(g.rows);
     if (g.id === "samples") return `<details class="panel group"><summary>${head}</summary>${body}</details>`;
@@ -200,6 +210,7 @@ function groups() {
         `<tr><td class="path">${esc(e.folder)}</td><td>${e.count}</td></tr>`).join("")}</tbody></table></details>` : "";
   $("groups").innerHTML = nothing + html + away + arch + notes;
   document.querySelectorAll("[data-tick]").forEach((el) => { el.onchange = () => tick(el.dataset.tick, el.checked); });
+  document.querySelectorAll("[data-needs]").forEach((el) => { el.onclick = (e) => { e.preventDefault(); askGenre(el); }; });
   document.querySelectorAll("[data-clear]").forEach((el) => { el.onchange = () => clearTick(el.dataset.clear, el.checked); });
   if ($("clearAll")) $("clearAll").onchange = () => clearAll($("clearAll").checked);
   document.querySelectorAll("[data-genre]").forEach((el) => { el.onchange = () => pickGenre(el.dataset.genre, el.value, false); });
@@ -215,6 +226,28 @@ function groups() {
 function genresNote() {
   const g = page.scan ? page.scan.genres : page.genres;
   $("genresNote").innerHTML = g && g.message ? `<div class="banner warm">${esc(g.message)}</div>` : "";
+}
+
+// --- the greyed box answers (T1) ---------------------------------------------------------------
+// What to do first. Choosing a genre ticks a New track by itself; a Possible duplicate he ticks.
+function genreFirst(r) {
+  const isNew = r.group === "new";
+  if (!r.guess) return isNew ? "Choose a genre first: the box then ticks itself." : "Choose a genre first: then you can tick the box.";
+  return isNew ? `Press Use for ${r.guess}, or choose another genre: the box then ticks itself.`
+    : `Press Use for ${r.guess}, or choose another genre: then you can tick the box.`;
+}
+
+// One sentence beside the box and an amber outline on the row's genre list, which takes the
+// focus. One such answer at a time; the next draw of the groups takes it away.
+function askGenre(box) {
+  const r = page.scan.groups.flatMap((g) => g.rows).find((x) => x.id === box.dataset.needs);
+  const list = document.querySelector(`[data-genre="${box.dataset.needs}"]`);
+  if ($("genreFirst")) $("genreFirst").remove();
+  document.querySelectorAll("select.asked").forEach((el) => el.classList.remove("asked"));
+  box.closest("tr").cells[1].insertAdjacentHTML("beforeend", `<div class="reason warm" id="genreFirst">${esc(genreFirst(r))}</div>`);
+  list.classList.add("asked");
+  list.focus({ preventScroll: true });
+  $("genreFirst").scrollIntoView({ block: "nearest" });
 }
 
 // --- changing rows -----------------------------------------------------------------------------
