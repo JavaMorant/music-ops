@@ -2,6 +2,21 @@
 
 Newest first. Times come from the clock.
 
+## Sat 26 Dec 2026 21:42: "a new set starts at 2" is built, checked, merged and tagged; the second switch waits for his word
+
+- Run `wf_cff3b1ed-4d8` (21:21 to 21:35): one Opus builder, commit ada8834 on `feat/librarian-window`: in the
+  source one line, `NEW_SET_EACH` 2; 21 existing test cases mended in five places as ruled, 4 new cases; the
+  independent Opus check: **pass**, no finding of any kind. The lead read the diff and both agents' commands
+  (clean). Rules and result: `window-rulings.md`, end of the last section.
+- Merged into `main`: 5f07c45. **The lead's suite on the merge: 1362 passed, 3 skipped, 1 xfailed** (21:35 to
+  21:41). **Tag `librarian-2026-12-26-2`** at 5f07c456649804fa4090a1770de05ef8eb48b485. All pushed.
+- **His app runs `librarian-2026-12-26`** (switched at 21:14): everything but this start value, so a new set
+  there still starts at 3 and he can choose 2 himself. The second switch, on his word, Librarian quit:
+  `sh ~/dev/librarian-build/work/first-run-session/switch-pin.sh librarian-2026-12-26-2 5f07c456649804fa4090a1770de05ef8eb48b485`
+  then the suite in the pinned checkout through `bin/lpy-app` (expect 1362 passed, 3 skipped, 1 xfailed).
+- Then only part A is left with him (the first real batches of his Downloads), by the amended sheet, and the
+  polish list.
+
 ## Sat 26 Dec 2026 21:20: HIS APP IS SWITCHED to `librarian-2026-12-26`; his three answers; one small follow-up to build
 
 - At 16:07 the lead put three questions to him in a dialog; his answers came at about 21:13: **"Switch now"**;

@@ -18,6 +18,12 @@ merge, a tag and a second switch in place, on his word, Librarian closed); on a 
 wins (L1/L2 stands). Items 1 and 2 below are therefore done but for that follow-up; item 3 (part A) is next
 with him.
 
+**Sat 26 Dec 2026 21:42: the follow-up is built, checked, merged (5f07c45) and tagged `librarian-2026-12-26-2`** (the lead's
+suite on the merge: 1362 passed, 3 skipped, 1 xfailed). **Owed: the second switch, on his word, Librarian quit:**
+`sh ~/dev/librarian-build/work/first-run-session/switch-pin.sh librarian-2026-12-26-2 5f07c456649804fa4090a1770de05ef8eb48b485`,
+then the suite in the pinned checkout through `bin/lpy-app`. Until then his app (tag `librarian-2026-12-26`)
+starts a new set at 3.
+
 What was next, in this order (state of 26 Dec 16:05):
 1. **The switch of his icon, on his word only.** Everything he asked is built, independently checked, merged
    into `main` (e8aa8f8) and tagged **`librarian-2026-12-26`** (the lead's suite on the merge: 1358 passed, 3
