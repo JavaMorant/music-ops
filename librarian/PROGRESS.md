@@ -2,6 +2,24 @@
 
 Newest first. Times come from the clock.
 
+## Sat 26 Dec 2026 14:22: the after-run build has begun (his tick-box request first); agents one at a time
+
+- Rulings drafted in `~/dev/librarian-build/notes/window-rulings.md`, last section "After the first run": **T1**
+  (the greyed tick box of a new track answers a click and says why; his words of 26 Dec), **A1** (the advice
+  about spare entries says which rows to delete; found at C6.4), **S9** (minutes per track on Sets; asked 23
+  Dec; the lead read the engine: 20 tracks an hour is fixed in `setplan/spec.py`, so the setting is one number
+  handed to the engine).
+- Running: workflow `wf_491dd1c1-e69`, two read-only skeptics of T1 and A1, one after the other (FL Studio is
+  open on his Mac, so one agent at a time); the second builds the screenshot rig on made-up data (app on port
+  8795, its own headless Chrome) and takes the "before" pictures. A battery watch runs (stop at 40% on
+  battery).
+- Then: the lead applies the read and makes the rulings final; one builder and one independent check for T1
+  and A1; the same for S9. Everything on `feat/librarian-window` behind the guard; his real app (the pinned
+  checkout, port 8791) is not touched.
+- ETA: T1 and A1 built and checked about 16:00, S9 about 17:30. **The icon is switched to the new code only on
+  his word, after he has seen the before and after pictures** (then: the merge, the lead's suite, a new tag, a
+  new pinned checkout, the icon written again; the app must be quit for that minute).
+
 ## Sat 26 Dec 2026 14:12: THE SUPERVISED FIRST RUN HAS PASSED (part 2 at 14:11); the latch stays on; the app is his to use
 
 - The set (C5): he wrote the test set through the app at 13:52 (RUN3 `20261226-135206-f1aab2`).
