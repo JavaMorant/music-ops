@@ -5,7 +5,19 @@ START HERE: read `librarian/PROGRESS.md` (newest first), then this file, then th
 `~/Skye/00-Inbox/grill-dj-librarian-app-2026-12-17.md`. Written Sat 19 Dec 2026 19:23; updated Mon 21 Dec 2026
 23:02.
 
-**26 Dec 07:50: PART 1 HAS PASSED (every check ALL PASS, every look right). The latch is still off.** Next is
+**26 Dec 13:40: PART 2 IS UNDER WAY AND THE LATCH IS ON** (`first_run_passed: true` since 07:53, by `sed`,
+sheet L.3). Passed so far in part 2, every check ALL PASS: the pair chosen and looked at (C0 to C1.6), cleared
+through the app (C2, RUN2 `20261226-081056-87bbcb`), looked at in Rekordbox (C3), undone through the app (C4),
+and the set's "before" (C5.0, C5.1). Owed, about 20 minutes with him: C5.2 to C5.7 (the set written, looked
+at, undone) and C6 (the pair cleared again for good, its holding file to the Trash, the spare entry deleted in
+Rekordbox). The lead's rulings: C4.4's look is made in C5.5's session, C5.7's deleting in C6.4's session; the
+`Sets` folder exists already (made in C1). **If a session finds this paragraph still on top and no later one:
+part 2 has NOT passed. Check that Librarian is quit, then put the latch back to `false` (sheet L.6) before
+anything else, and read `~/librarian-first-run/notes.txt` for the last step done.** The pair, the run ids and
+the file paths are in `~/librarian-first-run/vars.sh` (track names live there only).
+
+Earlier, 26 Dec 07:50 (where the paragraph above differs, it rules): part 1 had passed (every check ALL PASS,
+every look right) and the latch was still off. Next was
 the latch (sheet L.1 to L.5: Librarian quit, `sed` true, `check latch --want on`, he opens the app) and part 2,
 about 40 minutes with him; until then the app previews and changes nothing. How the run goes with him since
 today: he found the Rekordbox steps confusing, so the lead does everything a command or a read of a copy can do

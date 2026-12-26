@@ -2,6 +2,40 @@
 
 Newest first. Times come from the clock.
 
+## Sat 26 Dec 2026 13:40: PART 2 IS UNDER WAY; THE LATCH IS ON; one pair cleared, looked at and undone, every check passed; the set is next
+
+- The latch: 07:53, Librarian quit, `first_run_passed` set to `true` by `sed` (sheet L.3);
+  `check latch --want on`: ALL PASS, and again at 08:10 asked of the running app.
+- The pair (C0 to C1.6): `check pairs`: ALL PASS with the sheet's numbers (34 listed). The lead chose listed
+  pair 31 from a copy (a search word that finds exactly its two entries): Downloads entry 110675863, library
+  entry 228793465, both files 3,419,872 bytes. His look at 07:56 (two screenshots): the Downloads entry on the
+  player with its hot cue; All Tracks 9367; the missing-files window lists 68, the check's own count. He made
+  the top-level playlist folder `Sets` (id 3515524813) in that session (a ruling of the lead: moved here from
+  C4.4 to save a Rekordbox session). `check pair-before`: ALL PASS 07:57. Safety copy 2: sha256 `f60c79ff…`.
+- The clearing (C2), 08:10: the preview read by GET was the sheet's, word for word (1 to clear, 0 to file, the
+  button enabled); he pressed `Clear 1 copy`. RUN2 = `20261226-081056-87bbcb`. `check pair-after-run`:
+  ALL PASS (31 lines). The Downloads copy was in the holding folder, the library copy untouched.
+- His look (C3), 08:13 (three screenshots): the entry he uses loads from the library copy with its hot cue
+  and waveform, no analysing, the library entry's genre; the spare entry loads from the holding folder; All
+  Tracks 9367; missing files 68. `check pair-after-rekordbox`: ALL PASS 08:14.
+- A gap from 08:14 to 13:38 (he was away; the app not running; the latch on and RUN2 applied all that time).
+- The undo (C4), 13:38: he pressed Undo on the Runs page; the app: "Undone: 1 cleared copy back where it
+  was", "Rekordbox was put back too". `check pair-after-undo`: ALL PASS (21 lines); the copy is back in
+  Downloads, the holding folder of RUN2 is empty.
+- The set, so far (C5.0, C5.1): safety copy 3: sha256 `8ce27242…`. `check set-before`: ALL PASS (one
+  top-level folder named Sets; no playlist of the test set's name). The write panel read by GET: enabled, 5
+  tracks, "It goes into your "Sets" folder in Rekordbox." He has the clicks for C5.2 and C5.3 now.
+- More rulings of the lead, to save sessions: C4.4's look in Rekordbox is made in C5.5's session; C5.7's
+  deleting of the empty playlist is made in C6.4's session; the app stays open from C4 to C5.3 and from C5.6
+  to C6.1. Every check stage keeps the sheet's place around its run.
+- Asked by him, on the polish list (`~/dev/librarian-build/notes/polish-list.md`), to be built after the
+  run: the New music tick box that will not tick until a genre is chosen must say so in the row.
+
+STATE: on mains, the SSD in, Rekordbox closed and Ready, Librarian open (his), THE LATCH IS ON, nothing of
+ours applied (RUN1 and RUN2 both undone). NEXT, about 20 minutes with him: the set written (RUN3), his look,
+its undo; the pair cleared again for good (RUN4), its holding file to the Trash, the spare entry deleted in
+Rekordbox. If he leaves before part 2 has passed: Quit Librarian, then the latch back to `false` (L.6).
+
 ## Sat 26 Dec 2026 07:50: PART 1 HAS PASSED on his real Rekordbox library; the latch is still off
 
 - Part 0's last look (0.7, not possible on 23 Dec): New music scanned in 8 s (15 new, 4 possible, 195 he has,
