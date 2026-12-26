@@ -2,6 +2,58 @@
 
 Newest first. Times come from the clock.
 
+## Sat 26 Dec 2026 14:12: THE SUPERVISED FIRST RUN HAS PASSED (part 2 at 14:11); the latch stays on; the app is his to use
+
+- The set (C5): he wrote the test set through the app at 13:52 (RUN3 `20261226-135206-f1aab2`).
+  `check set-after-write`: ALL PASS, 14 lines (one playlist inside the folder `Sets`, places 1 to 5, the set's
+  tracks in its order, nothing else changed in any column, no file moved). His look in Rekordbox, 13:56
+  (screenshot): the playlist inside `Sets` with the app's five tracks in the app's order, the first loads with
+  its cue. `check set-after-rekordbox`: ALL PASS. Undo through the app at 14:00; `check set-after-undo`:
+  ALL PASS (the playlist there, empty).
+- The undone pair as Rekordbox shows it (C4.4, in the same session, screenshot): the entry he uses is back on
+  its Downloads copy with its own genre and hot cue; the library entry has its genre back.
+- The pair cleared for good (C6): `check pair-before` into a new state file: ALL PASS; safety copy 4. The
+  preview read by GET was the sheet's, word for word; he pressed `Clear 1 copy` at 14:03 (RUN4
+  `20261226-140302-998b3b`). `check pair-after-run`: ALL PASS, 31 lines. The cleared copy, byte-identical to
+  the library copy, moved from the holding folder to the Trash by the lead's command (a ruling: he asked the
+  lead to do what a command can). `check pair-emptied`: ALL PASS (68 tracks without a file before, 69 now,
+  the one more is the spare entry).
+- The last look (C6.4), 14:06 to 14:09 (two screenshots): Rekordbox's missing-files window listed 69; he sent
+  a screenshot with only the spare entry's row selected before he pressed Delete there; then he deleted the
+  empty test playlist. After: one entry of that track, on the library copy, loads with its hot cue; All
+  Tracks 9366.
+- No sheet stage follows C6.4, so the lead compared a copy taken after it with the copy taken before it,
+  read-only behind the guard, table by table: tracks 9367 to 9366, gone exactly the spare entry (228793465),
+  no other track row changed in any content column; cue rows 7886, My Tags 10719, history 592, playlist
+  places 20011: none gone, none new, none changed; playlists 124 to 123, gone exactly the test set;
+  analysis-file rows 44100 to 44095, the five gone are the spare's own; genres 91 to 90 (one genre no track
+  used any more after RUN4: Rekordbox's own housekeeping). The entry he uses (110675863): on the library
+  copy, 1 cue, 1 My Tag, 3 history, 3 playlist places, 3 plays. Tracks without a file: 68 again.
+- What did not go by the sheet, and how it was settled:
+  1. At 13:44 he opened Rekordbox while Librarian was open (the lead had written "In the Rekordbox box, press
+     Refresh", meaning the card on the app's Home page). Nothing was written; the app refuses to change
+     anything while Rekordbox runs.
+  2. He then quit Rekordbox and did the set's clicks before the lead had taken `set-before` again, so
+     `set-after-write` failed on one line, the before-hash (every content line passed). The lead took the
+     baseline again from RUN3's own backup (its sha256 is the journal's before-hash) with the check script's
+     `--db` option; `set-after-write` then passed in full. The first baseline is kept as
+     `set-unused-1339.json`.
+  3. Rulings that saved him sessions: C4.4's look in C5.5's session; C5.7's deleting in C6.4's session; one
+     of the set's five tracks loaded (the strict check covers the others' rows).
+- Found on the way, for the polish list: the app's advice "File > Display All Missing Files, then Delete" is
+  not safe as worded for his library, which lists 68 other missing tracks there (his own productions); the
+  Sets page gave one genre for all five tracks where Rekordbox shows another for two of them; the proposed
+  set stepped from 112 to 132 BPM between places 3 and 4.
+
+STATE: on mains, the SSD in, Rekordbox closed and Ready, Librarian quit. **The latch is ON for good**
+(`first_run_passed: true`): the app at the pinned checkout (tag `librarian-first-run`) may file, clear and
+write sets on his real library. In effect on his library: RUN4 only (one copy cleared, its spare entry
+removed). RUN1, RUN2 and RUN3 are undone. The session folder `~/librarian-first-run/` holds the notes, five
+safety copies, every check's output and 14 screenshots.
+NEXT: his tick-box request and the polish list (built by agents, behind the guard, on the dev branch); the
+merge of `feat/librarian-window`, a new tag and a new pinned checkout; with him, when he wants: the first
+real batches of his Downloads (sheet part A: ten, fifty, the rest, then filing the new tracks).
+
 ## Sat 26 Dec 2026 13:40: PART 2 IS UNDER WAY; THE LATCH IS ON; one pair cleared, looked at and undone, every check passed; the set is next
 
 - The latch: 07:53, Librarian quit, `first_run_passed` set to `true` by `sed` (sheet L.3);

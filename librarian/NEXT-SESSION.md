@@ -3,21 +3,32 @@
 START HERE: read `librarian/PROGRESS.md` (newest first), then this file, then the whole sheet
 `~/dev/librarian-build/out/first-run/runbook.md` before anything is run with him. The Decision Spec is
 `~/Skye/00-Inbox/grill-dj-librarian-app-2026-12-17.md`. Written Sat 19 Dec 2026 19:23; updated Mon 21 Dec 2026
-23:02.
+23:02 and Sat 26 Dec 2026 14:12 (the first run has passed; the sheet now matters for its part A only).
 
-**26 Dec 13:40: PART 2 IS UNDER WAY AND THE LATCH IS ON** (`first_run_passed: true` since 07:53, by `sed`,
-sheet L.3). Passed so far in part 2, every check ALL PASS: the pair chosen and looked at (C0 to C1.6), cleared
-through the app (C2, RUN2 `20261226-081056-87bbcb`), looked at in Rekordbox (C3), undone through the app (C4),
-and the set's "before" (C5.0, C5.1). Owed, about 20 minutes with him: C5.2 to C5.7 (the set written, looked
-at, undone) and C6 (the pair cleared again for good, its holding file to the Trash, the spare entry deleted in
-Rekordbox). The lead's rulings: C4.4's look is made in C5.5's session, C5.7's deleting in C6.4's session; the
-`Sets` folder exists already (made in C1). **If a session finds this paragraph still on top and no later one:
-part 2 has NOT passed. Check that Librarian is quit, then put the latch back to `false` (sheet L.6) before
-anything else, and read `~/librarian-first-run/notes.txt` for the last step done.** The pair, the run ids and
-the file paths are in `~/librarian-first-run/vars.sh` (track names live there only).
+**26 Dec 14:12: THE SUPERVISED FIRST RUN HAS PASSED (part 1 at 07:50, part 2 at 14:11). THE LATCH IS ON FOR
+GOOD** (`first_run_passed: true`): the app at the pinned checkout (`~/dev/librarian-app`, tag
+`librarian-first-run`) is his to use on his real library; nobody sets the latch back. In effect on his library:
+one copy cleared for good (RUN4 `20261226-140302-998b3b`; its spare entry removed in Rekordbox); the three other
+runs of the day are undone. The whole record is in `PROGRESS.md` (the blocks of 26 Dec) and in
+`~/librarian-first-run/` (notes, safety copies, check outputs, screenshots; track names live there only).
+What is next, in this order:
+1. His request of 26 Dec and the polish list (`~/dev/librarian-build/notes/polish-list.md`, section "From the
+   first run with him"): the New music tick box that will not tick until a genre is chosen must say so in the
+   row; minutes per track on Sets. Built by agents behind the guard on `feat/librarian-window`, one builder and
+   one reviewer, a screenshot before and after.
+2. "After the first run", step 1 below: the merge, the lead's suite, a new tag, a new pinned checkout, the icon
+   written again. **Until the new pin is made and checked, the icon runs the code the first run passed; do not
+   change `~/dev/librarian-app` under him while he may be using the app.**
+3. With him, when he wants (about 30 minutes): the sheet's part A, the first real batches of his Downloads (ten,
+   fifty, the rest, then filing the new tracks). Two things to settle with him BEFORE a large batch: (a) the
+   advice "File > Display All Missing Files, then Delete" is not safe as worded for his library, whose missing
+   list holds 68 other tracks (his own productions): after a batch of N clearings he would have to pick N rows
+   among 68 + N; (b) a clearing gives the entry he uses the library copy's genre (ruling L1/L2), so a genre he
+   gave the Downloads entry himself is dropped, as he saw on the test pair.
+The safety rules below still hold outside a run with him: no real command against his home by the lead alone.
 
-Earlier, 26 Dec 07:50 (where the paragraph above differs, it rules): part 1 had passed (every check ALL PASS,
-every look right) and the latch was still off. Next was
+History of the run, newest first. 26 Dec 07:50: part 1 had passed (every check ALL PASS, every look right) and
+the latch was still off. Next was
 the latch (sheet L.1 to L.5: Librarian quit, `sed` true, `check latch --want on`, he opens the app) and part 2,
 about 40 minutes with him; until then the app previews and changes nothing. How the run goes with him since
 today: he found the Rekordbox steps confusing, so the lead does everything a command or a read of a copy can do
@@ -76,7 +87,8 @@ battery watch (`~/dev/librarian-build/work/battery-watch-19.sh`), then B.1, B.4,
 - Step 1, duplicate rules: DONE, on `main` since 17 Dec (merge 5dc758e).
 - Step 2, Rekordbox writer: DONE, on `main` since 18 Dec (merge c00e8d1). Rules:
   `~/dev/librarian-build/notes/rb-writer-rulings.md` (version 4, then "Version 5 additions"). Gate review:
-  `~/dev/librarian-build/notes/rb-gate-fable.json`. It has NOT run on his real library.
+  `~/dev/librarian-build/notes/rb-gate-fable.json`. It ran on his real library for the first time on 26 Dec, in the
+  supervised first run (four runs, three of them undone; every check passed).
 - Steps 3 and 4, the app: ON `main` since 19 Dec (merge d120ad0, tag **`librarian-first-run`**, both pushed). The
   code is `feat/librarian-window` at 10cb7d1 (`~/dev/music-ops-wt-lib-win`, wrapper
   `~/dev/librarian-build/bin/lpy-win`; pushed). Rules: `~/dev/librarian-build/notes/window-rulings.md` (read its
@@ -98,8 +110,9 @@ battery watch (`~/dev/librarian-build/work/battery-watch-19.sh`), then B.1, B.4,
     content (`out/gate2/fix4-check-report.txt`; `window-rulings.md`, "After the check of S8"). The lead's suite on
     fa2bbab: 1340 passed, 3 skipped, 1 xfailed. Origin's branch is at fa2bbab since 21 Dec 02:20. The check's one
     should-fix and two nits are on the polish list; no further round (S8 ruled one round).
-  - **Not merged, not tagged, not pinned until the first run has passed.** The tag and `~/dev/librarian-app`
-    stay at d120ad0 (code 10cb7d1): what the gate and the recheck passed is what the first run uses.
+  - **Not merged, not tagged, not pinned yet. The first run passed on 26 Dec, so the merge is now next** ("After
+    the first run", step 1). Until then the tag and `~/dev/librarian-app` stay at d120ad0 (code 10cb7d1): what
+    the gate, the recheck and the first run passed is what the icon runs.
 - **The first-run sheet: FINAL** (run `wf_7d016dc3-4c4`, ended 19 Dec 11:26; three stages: writer, independent
   reader, mender). Files in `~/dev/librarian-build/out/first-run/`: `runbook.md` (the sheet), `first_run_check.py`
   (the checks; sha256 begins `a009876a`, noted in the session notes), `rehearsal.md` (the record). Last whole
@@ -112,9 +125,9 @@ battery watch (`~/dev/librarian-build/work/battery-watch-19.sh`), then B.1, B.4,
   `~/dev/librarian-build/bin/lpy-app`, with the SSD in: **1307 passed, 3 skipped, 1 xfailed** (11:29 to 11:34).
   The sheet's B.1 to B.6 are done; if more than a day passes or the Mac restarts, run B.1, B.4 and B.5 again
   (seconds), not the suite.
-- **The icon: WRITTEN, not yet used** (sheet step 0.1, 11:34): `~/Applications/Librarian.app`; it runs the pinned
-  folder at d120ad0 (0.2 checked). Until the latch is set by hand, every change in the app is switched off, so a
-  double-click by him alone can read and preview but change nothing.
+- **The icon: in use** (written 19 Dec, sheet step 0.1; in his Dock since 23 Dec): `~/Applications/Librarian.app`;
+  it runs the pinned folder at d120ad0. **The latch is on since 26 Dec 07:53 and stays on since the first run
+  passed (14:11): a double-click by him alone can now file, clear and write sets.**
 - **The session folder:** `~/librarian-first-run/` on his Mac: `b2.sh` (the sheet's B.2 as a file; every command
   of the run starts with `source ~/librarian-first-run/b2.sh`), `notes.txt` (timed notes), later `vars.sh` and
   the check script's state files. His track names may be in there and nowhere else.
@@ -165,8 +178,8 @@ battery watch (`~/dev/librarian-build/work/battery-watch-19.sh`), then B.1, B.4,
 
 ## Waiting on him
 
-- **The run itself:** he does round 1 (or says when). Charger in (or, by his word, on battery well above 40%), SSD
-  in, sticks out. He has to be at the Mac for it: about 15, 25 and 40 minutes for the three parts.
+- **The run itself: DONE, passed on 26 Dec.** Owed with him now only if he wants it: the sheet's part A (the first
+  real batches), about 30 minutes, on mains, SSD in, sticks out.
 - Whether he objects to ruling G16: the app keeps no hidden second copy of a file it only moves (the holding folder
   and the set-aside folder hold the only copy until he empties them). Told on 18 Dec; no answer; built as ruled.
 - "copy": whether to copy the surviving versions off the sticks onto the SSD. 30 of the 35 are on DIBSSS (207 MB),
