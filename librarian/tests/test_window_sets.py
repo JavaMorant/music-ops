@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from librarian.setplan.spec import GigSpec
 from librarian.window import setpool as SP
 from librarian.window import sets as S
 from librarian.window.jobs import CANCELLED, DONE, JobRunner
@@ -76,6 +77,18 @@ def test_the_crowd_words_pick_the_engines_shapes_without_its_words():
     assert spec.journey == [("Amapiano", 0.6), ("House", 0.4)] and spec.freshness == 0.7 and spec.n_slots() == 30
 
 
+def test_the_minutes_of_each_track_give_the_number_of_places():
+    """Minutes of each track (after the first run, S9): 1, 1.5, 2 and 3 are 60, 40, 30 and 20 tracks an hour."""
+    places = {15: (15, 10, 8, 5), 60: (60, 40, 30, 20), 360: (360, 240, 180, 120)}
+    for minutes, asked in places.items():
+        specs = [S.spec_of(S.Draft(id="x", name="x", minutes=minutes, minutes_each=each)) for each in (1, 1.5, 2, 3)]
+        assert tuple(spec.n_slots() for spec in specs) == asked, minutes
+        assert [spec.tracks_per_hour for spec in specs] == [60, 40, 30, 20]
+        assert all(type(spec.tracks_per_hour) is int for spec in specs)  # the engine's own field is a whole number
+    for minutes in range(S.MIN_MINUTES, S.MAX_MINUTES + 1):  # at 3 every length has the engine's own places, as before
+        assert S.spec_of(S.Draft(id="x", name="x", minutes=minutes)).n_slots() == GigSpec(minutes=minutes).n_slots()
+
+
 # --- the drafts (S6) -----------------------------------------------------------------------------------
 def test_drafts_are_kept_under_application_support_and_survive_a_restart(tmp_path):
     home = tmp_path / "home"
@@ -92,6 +105,63 @@ def test_drafts_are_kept_under_application_support_and_survive_a_restart(tmp_pat
     (support_dir(home) / "sets" / "broken.json").write_text("{ no")
     third = S.SetStore(home)
     assert len(third.all()) == 2 and "broken.json" in third.problems[0]
+
+
+def _saved(home: Path, name: str, **changes) -> dict:
+    """The saved set's file as another version of the app left it: a value of ... takes the key out."""
+    path = support_dir(home) / "sets" / f"{name}.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    for k, v in changes.items():
+        if v is ...:
+            del data[k]
+        else:
+            data[k] = v
+    path.write_text(json.dumps(data), encoding="utf-8")
+    return data
+
+
+def test_a_saved_set_without_the_minutes_of_each_track_is_read_as_three(tmp_path):
+    """S9: a file saved before the value was there, or holding one that is not in the list, reads as 3."""
+    home = tmp_path / "home"
+    d = S.SetStore(home).new("Friday")
+    assert d.minutes_each == 3 and json.loads(
+        (support_dir(home) / "sets" / "Friday.json").read_text(encoding="utf-8"))["minutes_each"] == 3
+    for bad in (..., 0, None, 2.5, "2", "", True, [2], -1, 4):
+        _saved(home, "Friday", minutes_each=2)
+        _saved(home, "Friday", minutes_each=bad)
+        store = S.SetStore(home)
+        assert store.get(d.id).minutes_each == 3 and store.problems == [], bad
+        assert S.spec_of(store.get(d.id)).n_slots() == 20, bad
+    for good in (1, 1.5, 2, 3):
+        _saved(home, "Friday", minutes_each=good)
+        assert S.SetStore(home).get(d.id).minutes_each == good
+
+
+def test_a_set_saved_before_the_minutes_of_each_track_proposes_the_set_it_did(tmp_path):
+    home = tmp_path / "home"
+    facts = _facts(80)
+    pool = _pool(facts)
+    store = S.SetStore(home)
+    d = store.new("Friday")
+    d.genres, d.must, d.dial = [["House", 60], ["Amapiano", 40]], ["7", "12"], 55
+    store.save(d)
+    three = S.SetStore(home).get(d.id)
+    assert "minutes_each" not in _saved(home, "Friday", minutes_each=...)
+    old = S.SetStore(home).get(d.id)
+    for again in (False, True):
+        for x in (three, old):
+            S.propose(x, pool, again=again, pf=facts.play)
+        assert len(old.places) == 20 and old.places == three.places and old.notes == three.notes
+
+
+def test_where_a_new_set_starts_is_one_value_and_not_what_an_old_set_reads_as(tmp_path, monkeypatch):
+    """S9.1: another start can be chosen later in one place; a set saved without the value stays at 3."""
+    home = tmp_path / "home"
+    old = S.SetStore(home).new("Old")
+    _saved(home, "Old", minutes_each=...)
+    monkeypatch.setattr(S, "NEW_SET_EACH", 2)
+    store = S.SetStore(home)
+    assert store.new("New").minutes_each == 2 and store.get(old.id).minutes_each == 3
 
 
 # --- proposing, locking, swapping, removing (S4, S5) -------------------------------------------------

@@ -16,7 +16,7 @@ from test_window_newmusic import PL_AMA, PL_HOUSE, _rows, _scan, home, lib, live
 from test_window_routes import _client, _wait
 
 from librarian import rb_db
-from librarian.window.clearing import LINE_PLAIN, MISSING_TODO, cues_behind
+from librarian.window.clearing import LINE_PLAIN, cues_behind
 from librarian.window.newmusic import CLEAR_BLOCK, HAVE
 from librarian.window.routes import PLUG_IN
 
@@ -123,7 +123,11 @@ def test_clearing_and_filing_in_one_run_then_undo_with_rekordbox(tmp_path, home,
                                    "extra entry was taken out); plays and ratings merged: 1; My Tags moved: 1; "
                                    "history entries moved: 1.")
     assert r["notes"] == ["1 cue stayed with the spare entry in the holding folder, as the preview said: cues do "
-                          "not move.", MISSING_TODO.format(folder="holding folder", entries="entry")]
+                          "not move.",
+                          "After you empty the holding folder, Rekordbox lists the spare entry as missing. In "
+                          "Rekordbox, choose File > Display All Missing Files. That window can list other tracks "
+                          "of yours too: select only rows with \"Librarian holding\" in their location, then "
+                          "press Delete."]
     assert not nd.exists() and not lift.exists() and (hold / nd.name).exists() and (hold / lift.name).exists()
     assert sunday.exists()  # not ticked: left alone
     assert any(x["name"] == "sunday copy.mp3" and CLEAR_BLOCK in x["why"] for x in r["left_alone"])

@@ -34,6 +34,7 @@ class NewSet(BaseModel):
 class Inputs(BaseModel):
     name: str | None = None
     minutes: int | None = None
+    minutes_each: float | None = None  # checked in the route, so that a refusal is a sentence (S9)
     crowd: str | None = None
     genres: list[tuple[str, float]] | None = None
     must: list[str] | None = None
@@ -77,6 +78,7 @@ def install_sets(app: FastAPI, ctx) -> None:
             raise HTTPException(409, S.BUSY)
 
     def full_view(d: S.Draft) -> dict:
+        W.check_mark(ctx, store, d)  # S8: a mark is read from its run's record before any view of the draft
         pool, problem = pool_or_problem(d.must)
         pf = getattr(ctx.facts.facts, "play", None) if pool is not None else None
         v = S.view(d, pool, pf=pf, problem=problem)
@@ -88,6 +90,8 @@ def install_sets(app: FastAPI, ctx) -> None:
     def sets_overview() -> dict:
         pool, problem = pool_or_problem()
         job = ctx.jobs.current()
+        for d in store.all():  # S8.5: the list's "written" agrees with the draft's own view
+            W.check_mark(ctx, store, d)
         return {
             "state": "ready" if pool is not None else "none", "message": problem,
             "genres": [g.name for g in pool.genres] if pool is not None else [],
@@ -96,7 +100,7 @@ def install_sets(app: FastAPI, ctx) -> None:
                         "written": bool(d.written)} for d in store.all()],
             "problems": list(store.problems),
             "job": job.to_dict() if job and job.kind in ("propose-set", "write-set") else None,
-            "limits": {"minutes": [S.MIN_MINUTES, S.MAX_MINUTES], "must": MUST_MAX},
+            "limits": {"minutes": [S.MIN_MINUTES, S.MAX_MINUTES], "must": MUST_MAX, "each": list(S.MINUTES_EACH)},
         }
 
     @app.post("/api/sets")
@@ -152,6 +156,11 @@ def install_sets(app: FastAPI, ctx) -> None:
                     raise HTTPException(400, f"The length must be between {S.MIN_MINUTES} and {S.MAX_MINUTES} "
                                              "minutes.")
                 d.minutes = req.minutes
+            if req.minutes_each is not None:  # minutes of each track (after the first run, S9)
+                each = S.each_in_list(req.minutes_each)
+                if each is None:
+                    raise HTTPException(400, "The minutes of each track must be 1, 1.5, 2 or 3.")
+                d.minutes_each = each
             if req.crowd is not None:
                 if req.crowd not in S.CROWD_ARC:
                     raise HTTPException(400, "Choose one of the five crowds.")
@@ -245,6 +254,7 @@ def install_sets(app: FastAPI, ctx) -> None:
     def sets_write_check(draft_id: str) -> dict:
         """S7: everything the write button needs, the guard included ("Check again")."""
         d = draft(draft_id)
+        W.check_mark(ctx, store, d)
         pool, _problem = pool_or_problem(d.must)
         return W.write_view(ctx, d, pool)
 
@@ -254,6 +264,7 @@ def install_sets(app: FastAPI, ctx) -> None:
     @app.post("/api/sets/{draft_id}/write", dependencies=[Depends(_changes_on)])
     def sets_write(draft_id: str) -> dict:
         d = draft(draft_id)
+        W.check_mark(ctx, store, d)
         pool, problem = pool_or_problem(d.must)
         if pool is None:
             raise HTTPException(409, problem)

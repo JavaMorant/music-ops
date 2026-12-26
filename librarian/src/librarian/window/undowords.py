@@ -16,7 +16,9 @@ from pathlib import Path
 from ..engine import COPY_CHANGED, ORIGINAL_GONE, ORIGINAL_TAKEN
 from ..journal import DONE, PENDING, REVERTED
 from ..model import COPY_IN, HOLD, MOVE, QUARANTINE
+from ..paths import QUARANTINE_DIRNAME
 from ..rb_undo import GONE, LIBRARY_COPY_GONE, RB_AT_PLACE, RB_MOVED, TAKEN
+from .clearing import missing_tail
 
 ORDER = (COPY_IN, HOLD, QUARANTINE, MOVE)
 NOUNS = {COPY_IN: ("filed track", "filed tracks"), HOLD: ("cleared copy", "cleared copies"),
@@ -327,11 +329,15 @@ def notes(j) -> list[str]:
             and rep["rekordbox"]["changed_by_run"] and norm_key(Path(f["dest"])) in spare
             and not f.get("spare_unlisted")]
     if gone:
-        folders = sorted({FOLDER[f["kind"]] for f in gone})
+        # A1: each folder as a sentence says it, with its own name on disk (a held copy is
+        # at <holding>/<run id>/<file>)
+        on_disk = {FOLDER[f["kind"]]: Path(f["dest"]).parent.parent.name if f["kind"] == HOLD else QUARANTINE_DIRNAME
+                   for f in gone}
+        folders = sorted(on_disk)
         n = len(gone)
         out.append(f"Rekordbox now lists the spare {'entry' if n == 1 else 'entries'} of the "
-                   f"{'copy' if n == 1 else 'copies'} you removed from {' and '.join(folders)} as missing: in "
-                   "Rekordbox, choose File > Display All Missing Files, then Delete.")
+                   f"{'copy' if n == 1 else 'copies'} you removed from {' and '.join(folders)} as missing. "
+                   + missing_tail(*(on_disk[f] for f in folders)))
     return out + list(rep.get("notes") or [])
 
 

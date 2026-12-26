@@ -959,8 +959,12 @@ def app_bundle(
                    "~/Library/Logs/Librarian/app.log.")
         return
     typer.echo(f"The icon runs the code in {code}")
-    typer.echo(f"That folder's commit: {commit}" if commit
-               else "That folder is not in a git checkout, so it has no commit to show.")
+    if not commit:
+        typer.echo("That folder is not in a git checkout, so it has no commit to show.")
+        return
+    dirty = launcher.uncommitted(code)  # the lead's reading at the install is exact (after the recheck)
+    state = "" if dirty is False else f" {launcher.UNCOMMITTED if dirty else launcher.UNCOMMITTED_UNKNOWN}"
+    typer.echo(f"That folder's commit: {commit}{state}")
 
 
 if __name__ == "__main__":

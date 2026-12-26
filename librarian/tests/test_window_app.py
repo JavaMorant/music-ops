@@ -465,6 +465,48 @@ def test_code_folder_when_the_folder_is_no_checkout_or_the_python_cannot_answer(
     assert launcher.code_folder([str(tmp_path / "bin" / "missing"), "-m", "librarian.cli", "app"]) == (None, None)
 
 
+def test_app_bundle_says_when_the_icons_folder_has_uncommitted_changes(tmp_path, monkeypatch):
+    """After the recheck (FINAL): the commit is followed by "with uncommitted changes" when
+    `git status --porcelain` in that folder is not empty (an untracked file that is not ignored
+    counts); an ignored file leaves it clean; when git cannot answer, the state could not be told,
+    never clean by default. Small git repositories under the test's own temp folder."""
+    (tmp_path / "bin").mkdir()
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
+    pkg = _code_tree(tmp_path, git=False)
+    top = tmp_path / "pinned"
+    (top / ".gitignore").write_text("*.log\n")
+    for args in (["init", "-q"], ["add", "-A"],
+                 ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "x"]):
+        subprocess.run(["git", "-C", str(top), *args], check=True, capture_output=True)
+    py = _icon_python(tmp_path, pkg)
+    head = subprocess.run(["git", "-C", str(pkg), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    monkeypatch.setattr(launcher, "launcher_command",
+                        lambda python=None: [str(py), "-m", "librarian.cli", "app", "--background"])
+
+    def commit_line() -> str:
+        out = tmp_path / f"out-{len(list(tmp_path.glob('out-*')))}"
+        out.mkdir()
+        r = CliRunner().invoke(cli, ["app-bundle", str(out)])
+        assert r.exit_code == 0 and f"The icon runs the code in {pkg}" in r.output, r.output
+        return next(x for x in r.output.splitlines() if x.startswith("That folder's commit:"))
+
+    clean = f"That folder's commit: {head}"
+    assert commit_line() == clean
+    (pkg / "debug.log").write_text("ignored")  # an ignored file: still clean
+    assert commit_line() == clean
+    (pkg / "new.py").write_text("x = 1\n")  # an untracked file that is not ignored
+    assert commit_line() == f"{clean} with uncommitted changes"
+    (pkg / "new.py").unlink()
+    assert commit_line() == clean
+    (pkg / "__init__.py").write_text("# edited\n")  # a tracked file edited
+    assert commit_line() == f"{clean} with uncommitted changes"
+    subprocess.run(["git", "-C", str(top), "checkout", "-q", "--", "."], check=True)
+    assert commit_line() == clean
+    (top / ".git" / "index").write_bytes(b"not an index")  # git cannot answer: never "clean" by default
+    assert commit_line() == f"{clean} {launcher.UNCOMMITTED_UNKNOWN}"
+    assert launcher.uncommitted(str(pkg)) is None and launcher.uncommitted(str(tmp_path / "nowhere")) is None
+
+
 def test_app_bundle_prints_the_code_folder_and_its_commit(tmp_path, monkeypatch):
     (tmp_path / "bin").mkdir()
     out = tmp_path / "out"

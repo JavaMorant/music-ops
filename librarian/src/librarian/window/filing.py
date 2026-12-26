@@ -384,7 +384,7 @@ def describe_filing(j, *, rekordbox: bool, known: dict, left: list[dict], notice
             notices = list(notices) + [
                 f"{_plural(left_cues, 'cue')} stayed with the spare {'entry' if left_cues == 1 else 'entries'} in the "
                 f"holding folder{', as the preview said' if as_previewed else ''}: cues do not move."]
-        todo = missing_todo(c)
+        todo = missing_todo(c, "holding folder", holding.name)
         if todo:
             notices = list(notices) + [todo]
     from .undowords import undo_question

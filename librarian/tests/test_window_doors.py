@@ -228,6 +228,33 @@ def test_the_static_pages_serve_only_the_six_pages_and_what_they_load(tmp_path, 
         assert r.status_code == 410 and "This page has closed" in r.text, name
 
 
+def test_every_page_and_file_served_asks_the_server_each_time_and_the_closed_stay_closed(tmp_path, lib, live):
+    """After the recheck (FINAL): every page, script and stylesheet the app serves carries
+    "Cache-Control: no-cache", on a 200 and on the 304 that answers a matching If-None-Match or
+    If-Modified-Since, so after an update the pages are the running server's. Every closed
+    address still answers 410 with its sentence, a conditional request to a closed page too."""
+    client, _ = _app(tmp_path, lib, live)
+    for name in sorted(SERVED):
+        for method in ("get", "head"):
+            r = getattr(client, method)(f"/{name}")
+            assert r.status_code == 200 and r.headers.get("cache-control") == "no-cache", (method, name, r.headers)
+        etag, modified = r.headers["etag"], r.headers["last-modified"]
+        for asked in ({"If-None-Match": etag}, {"If-Modified-Since": modified}):
+            r = client.get(f"/{name}", headers=asked)
+            assert r.status_code == 304 and r.headers.get("cache-control") == "no-cache", (name, asked, r.headers)
+            assert r.headers.get("etag") == etag, name
+    for path, sentence in CLOSED.items():
+        r = client.get(_example(path))
+        assert r.status_code == 410, (path, r.status_code)
+        if path.endswith(".html"):
+            assert "This page has closed" in r.text and sentence.replace("'", "&#x27;") in r.text, path
+            for asked in ({"If-None-Match": "*"}, {"If-Modified-Since": "Fri, 01 Jan 2100 00:00:00 GMT"}):
+                r = client.get(path, headers=asked)
+                assert r.status_code == 410 and "This page has closed" in r.text, (path, asked)
+        else:
+            assert r.json() == {"detail": sentence}, path
+
+
 def test_every_closed_address_answers_410_with_its_sentence_and_changes_nothing(tmp_path, lib, live):
     """GET and POST, under every spelling: 410 with its sentence. Requests that the old routes
     would have acted on (an apply of a cached plan, an upload, a duplicates apply, an undo)

@@ -281,6 +281,25 @@ def code_folder(command: list[str]) -> tuple[str | None, str | None]:
     return folder, (commit if git.returncode == 0 and commit else None)
 
 
+UNCOMMITTED = "with uncommitted changes"
+UNCOMMITTED_UNKNOWN = "(whether it has uncommitted changes could not be told: run git status in that folder)"
+
+
+def uncommitted(folder: str) -> bool | None:
+    """Has the checkout of ``folder`` changes that are not committed (after the recheck,
+    FINAL)? True when ``git status --porcelain`` there is not empty (an untracked file that is
+    not ignored counts), False when it is empty, None when git cannot answer (never "clean"
+    by default)."""
+    try:
+        git = subprocess.run(["git", "-C", folder, "status", "--porcelain", "--untracked-files=normal"],
+                             capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if git.returncode != 0:
+        return None
+    return bool(git.stdout.strip())
+
+
 # The dialog's text comes in as osascript's arguments (data), never spliced into the
 # AppleScript, so quotes and apostrophes in the sentence cannot break it.
 _DIALOG = """on run argv
