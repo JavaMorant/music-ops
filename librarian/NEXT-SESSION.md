@@ -5,6 +5,13 @@ START HERE: read `librarian/PROGRESS.md` (newest first), then this file, then th
 `~/Skye/00-Inbox/grill-dj-librarian-app-2026-12-17.md`. Written Sat 19 Dec 2026 19:23; updated Mon 21 Dec 2026
 23:02.
 
+**26 Dec 06:53: the open decision is settled and the run goes on.** He chose "Copy music back": the 268 audio
+files (2.10 GB) are back at their old paths under `~/Downloads` (the SSD folder kept; its other 11 GB stays there),
+and `check pairs` gives the sheet's numbers again. The app is quit (it stops itself after two idle hours), latch
+off. He said he has about 75 minutes (parts 1 and 2). Next: he opens the app, New music scan (0.7, not possible on
+23 Dec), names one "New tracks" track, Quit, then part 1 from 1.1. 1.5's "before" hash is in the notes. If this
+session ended mid-part: read the tail of `~/librarian-first-run/notes.txt` and `vars.sh` first.
+
 **23 Dec 11:29: THE FIRST RUN HAS BEGUN.** Part 0 passed (all but 0.11, Quit: the app is open, latch off). He
 moved all of Downloads to `/Volumes/Extreme SSD/Downloads from MacBook 2026-12-22` on 22 Dec, so about 196
 Rekordbox entries he uses point at missing Downloads paths; the lead asked "copy back" (recommended: copy the

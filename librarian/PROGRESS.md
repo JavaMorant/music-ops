@@ -2,6 +2,22 @@
 
 Newest first. Times come from the clock.
 
+## Sat 26 Dec 2026 06:53: the first run goes on; his music is back in Downloads; he has about 75 minutes
+
+- At 06:48 he wrote "lets progress with the librarin". Pre-checks pass: on mains at 100%; SSD in, no stick (the two
+  extra volumes are installer disk images); pinned copy at the tag, clean; Mac 65 GB free; Rekordbox closed and
+  not opened since 17 Dec 11:58. The app had stopped by itself after two idle hours on 23 Dec 13:10, so 0.11 is met;
+  `check latch --want off` ALL PASS.
+- Asked once, two questions. His answers: **"Copy music back"** and **"About 75 min"** (parts 1 and 2).
+- The copy back (06:52, 8 s): only the audio, 268 files, 2.10 GB (the folder's other 11 GB is not music and stays
+  on the SSD), with `cp -p` to the same relative paths under `~/Downloads`; nothing skipped or overwritten; each
+  compared with `cmp`: 268 identical; the SSD folder is untouched. List: `~/librarian-first-run/copyback-2026-12-26.tsv`.
+- `check pairs` (screen only) then gave the sheet's C0.1 numbers exactly (196 entries on their file, 183 with a
+  twin, 106, 34, 0; 34 pairs listed): the state the app was gated against is back.
+- 1.5's "before" is taken (the library's hash and inode, in the session notes).
+- **Next:** round 1 with him (open the app, New music scan, one "New tracks" track named, preview with the grey
+  button), then part 1 in Rekordbox. **ETA:** part 1 about 25 minutes, the latch and part 2 about 40.
+
 ## Wed 23 Dec 2026 11:29: the first run has begun; part 0 passed; one decision of his is open
 
 - At about 10:48 he wrote "ssd and charger plugged in and librarian is opened". Pre-checks pass (on mains; SSD in,
