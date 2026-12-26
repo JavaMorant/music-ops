@@ -2,6 +2,42 @@
 
 Newest first. Times come from the clock.
 
+## Sat 26 Dec 2026 07:50: PART 1 HAS PASSED on his real Rekordbox library; the latch is still off
+
+- Part 0's last look (0.7, not possible on 23 Dec): New music scanned in 8 s (15 new, 4 possible, 195 he has,
+  54 samples); the preview's File button is grey with the amber line (his words: "its grey with the yellow box").
+  `check latch --want off` asked of the running app: ALL PASS.
+- He asked for less to do in Rekordbox ("can you do some of these rekord box steps? slightly confused"). The
+  lead's rulings for part 1: the lead chose the cued track from a copy of the 17 Dec fixture (the same hash as
+  the library before he opened Rekordbox), read behind the guard, a track whose title is unique in his
+  Collection; the lead made `Librarian test` and the copy by command (1.3); 1.2's counts and missing-files list
+  were not asked of him (the check stages cover them by content); he sent screenshots, which the lead read.
+- The run (ids and counts only): 1.8 `before` ALL PASS (9367 tracks, 7886 cues, 20011 playlist entries, 10719
+  My Tags, 592 history rows; 68 tracks with no file). 1.9 the six expected lines. His go by a dialog. 1.10 apply
+  07:37:39, 3 s, run `20261226-073739-a4f852`. 1.11 `after-run` ALL PASS. 1.12 his look: no dialog, the cued
+  track loads with its waveform, grid and hot cue and no analysing; the test playlist shows with both tracks in
+  order; the added track loads and was analysed; Collection 9368. 1.13 `after-rekordbox` ALL PASS. 1.14 undo
+  07:40:45, 4 s. 1.15 `after-undo` ALL PASS. 1.16 as written. 1.17 his look and tidy-up: the cued track back at
+  its old place with its cue; he removed the added track and deleted the test playlist. Read from a copy after
+  he quit (07:49:32): the five counts equal `before`, no row for the added file, no test playlist or genre. The
+  test folder is in the SSD's Trash; the library has 8,940 track files again.
+- What only this run could show, answered: Rekordbox 7 opens a library the tool swapped in (new inode) with no
+  repair or restore dialog; a relinked track keeps its analysis (4 analysis-file rows, no re-analysis); a
+  playlist with no node in `masterPlaylists6.xml` shows (top level, last); an added row is completed by
+  Rekordbox at load (Analysed 105, 5 analysis-file rows, BPM set); Rekordbox counts on above the tool's update
+  counter (588893 to 588919); it writes in place at launch and quit (new hash, same inode); its processes and
+  side files are gone under 30 s after Cmd-Q; Remove from Collection deletes the row outright and Rekordbox
+  drops the unused genre itself.
+- Found on the way: 3 of his 15 "New tracks" are already in his Rekordbox Collection (the sheet's 1.3 and A.4
+  say "the ones not in Rekordbox"); his first pick was one of them, so another was used. The undo takes the test
+  genre off the added track again (the lead's sentence to him said otherwise; corrected). Rekordbox's All Tracks
+  reads 9367, the check's count too; Home's card read 9,316 on 23 Dec: to be looked at after the run.
+- His request of 06:58 (the tick box of a new track must say that a genre comes first) and his 23 Dec request
+  (minutes per track on Sets) are on the polish list, to be built after the run.
+- **Status:** parts 0 and 1 passed. Changes are still switched off. **Next:** the latch (L.1 to L.5) and part 2
+  (about 40 minutes with him), today if he goes on, else another day: a safe stop. Session record:
+  `~/librarian-first-run/notes.txt` and the kept outputs and screenshots beside it.
+
 ## Sat 26 Dec 2026 06:53: the first run goes on; his music is back in Downloads; he has about 75 minutes
 
 - At 06:48 he wrote "lets progress with the librarin". Pre-checks pass: on mains at 100%; SSD in, no stick (the two

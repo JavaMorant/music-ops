@@ -5,6 +5,17 @@ START HERE: read `librarian/PROGRESS.md` (newest first), then this file, then th
 `~/Skye/00-Inbox/grill-dj-librarian-app-2026-12-17.md`. Written Sat 19 Dec 2026 19:23; updated Mon 21 Dec 2026
 23:02.
 
+**26 Dec 07:50: PART 1 HAS PASSED (every check ALL PASS, every look right). The latch is still off.** Next is
+the latch (sheet L.1 to L.5: Librarian quit, `sed` true, `check latch --want on`, he opens the app) and part 2,
+about 40 minutes with him; until then the app previews and changes nothing. How the run goes with him since
+today: he found the Rekordbox steps confusing, so the lead does everything a command or a read of a copy can do
+(choosing the track or the pair from a copy behind the guard, a unique title; folders and copies by command;
+"before" facts from the copy) and he only opens Rekordbox, loads the named track, sends a screenshot (he drops
+it into the chat; copy it from its temp path into `~/librarian-first-run/` at once) and quits. Rounds of at
+most five small steps; never tell him what a look "should" show unless the journal or the code says so. For part
+2 the same: choose the pair from `check pairs` (title unique in his Collection), give him one screen at a time.
+The earlier paragraph follows.
+
 **26 Dec 06:53: the open decision is settled and the run goes on.** He chose "Copy music back": the 268 audio
 files (2.10 GB) are back at their old paths under `~/Downloads` (the SSD folder kept; its other 11 GB stays there),
 and `check pairs` gives the sheet's numbers again. The app is quit (it stops itself after two idle hours), latch
