@@ -124,8 +124,8 @@ def test_a_saved_set_without_the_minutes_of_each_track_is_read_as_three(tmp_path
     """S9: a file saved before the value was there, or holding one that is not in the list, reads as 3."""
     home = tmp_path / "home"
     d = S.SetStore(home).new("Friday")
-    assert d.minutes_each == 3 and json.loads(
-        (support_dir(home) / "sets" / "Friday.json").read_text(encoding="utf-8"))["minutes_each"] == 3
+    assert d.minutes_each == 2 and json.loads(
+        (support_dir(home) / "sets" / "Friday.json").read_text(encoding="utf-8"))["minutes_each"] == 2
     for bad in (..., 0, None, 2.5, "2", "", True, [2], -1, 4):
         _saved(home, "Friday", minutes_each=2)
         _saved(home, "Friday", minutes_each=bad)
@@ -144,6 +144,7 @@ def test_a_set_saved_before_the_minutes_of_each_track_proposes_the_set_it_did(tm
     store = S.SetStore(home)
     d = store.new("Friday")
     d.genres, d.must, d.dial = [["House", 60], ["Amapiano", 40]], ["7", "12"], 55
+    d.minutes_each = 3
     store.save(d)
     three = S.SetStore(home).get(d.id)
     assert "minutes_each" not in _saved(home, "Friday", minutes_each=...)
@@ -159,9 +160,24 @@ def test_where_a_new_set_starts_is_one_value_and_not_what_an_old_set_reads_as(tm
     home = tmp_path / "home"
     old = S.SetStore(home).new("Old")
     _saved(home, "Old", minutes_each=...)
-    monkeypatch.setattr(S, "NEW_SET_EACH", 2)
+    monkeypatch.setattr(S, "NEW_SET_EACH", 1.5)
     store = S.SetStore(home)
-    assert store.new("New").minutes_each == 2 and store.get(old.id).minutes_each == 3
+    assert store.new("New").minutes_each == 1.5 and store.get(old.id).minutes_each == 3
+
+
+@pytest.mark.parametrize("minutes, places", [(60, 30), (15, 8)])
+def test_a_new_set_starts_at_two_minutes_of_each_track(tmp_path, minutes, places):
+    """S9.1 amended by his answer of 26 Dec: the first proposal of a new set has a place for every 2 minutes."""
+    facts = _facts(80)
+    store = S.SetStore(tmp_path / "home")
+    d = store.new("New")
+    assert d.minutes_each == 2
+    d.minutes = minutes
+    store.save(d)
+    again = S.SetStore(tmp_path / "home").get(d.id)
+    assert again.minutes_each == 2 and S.spec_of(again).n_slots() == places
+    S.propose(again, _pool(facts), again=False, pf=facts.play)
+    assert len(again.places) == places
 
 
 # --- proposing, locking, swapping, removing (S4, S5) -------------------------------------------------
@@ -288,7 +304,7 @@ def test_proposing_is_a_job_with_progress_and_cancel_changes_nothing(tmp_path):
     ctx = _ctx(facts, tmp_path / "home")
     store, cache, jobs = S.SetStore(ctx.home), S.PoolCache(), JobRunner()
     d = store.new("F")
-    d.minutes = 60
+    d.minutes, d.minutes_each = 60, 3
     store.save(d)
     job = jobs.start("propose-set", "Propose a set", S.propose_job(ctx, store, cache, d.id, again=False))
     j = jobs.wait(job.id)
