@@ -2,6 +2,13 @@
 
 Newest first. Times come from the clock.
 
+## 31 Dec 2026, 23:04: his first real filing, done by him, checked
+
+- He opened Librarian from the Dock, scanned Downloads, chose genres and filed **14 new tracks** himself (run `20261231-230250-ba84cc`, 23:02). The lead had taken a safety copy at 21:13 (`~/librarian-first-run/safety6`, equal to the journal's before-hash).
+- The lead's read of a copy after the run (`A4-filecheck-1231.out`): 12 new Rekordbox entries, each on its filed file, with its folder's genre and at the end of its genre playlist; 2 entries already in his Collection followed their files; no cue, My Tag, history or playlist row changed; 14 originals in the holding folder; missing files 68 as before.
+- Left in his Downloads by the app's scan (23:03): 195 copies he already has (clearable), 13 new without a genre, 4 possible duplicates, 54 samples.
+- **Owed with him:** his look in Rekordbox at two of the filed tracks; then the clearing of the 195 copies (ten first, by the part A addendum). ETA: one sitting of about 30 minutes, when he wants.
+
 ## Sat 26 Dec 2026 21:50: HIS APP RUNS `librarian-2026-12-26-2`; everything he asked on 23 and 26 Dec is in it; part A is what is left
 
 - The second switch, on his word ("Switch now", a dialog, about 21:44), Librarian and Rekordbox closed, on mains,
